@@ -4019,7 +4019,34 @@ static void MenuBrowse(int menu)
 			playlistAddBtn.ResetState();
 			BROWSERENTRY *addIndex = browser.selIndex;
 
-			if(addIndex && addIndex != browser.first)
+			// Select All: + on the ".." row queues every song in this folder,
+			// or unqueues them all if they are already queued.
+			if(addIndex && addIndex == browser.first && browser.first->next)
+			{
+				bool allQueued = true;
+				for(BROWSERENTRY *e = browser.first->next; e; e = e->next)
+				{
+					if(e->type != TYPE_FOLDER && e->icon != ICON_FILE_CHECKED)
+					{
+						allQueued = false;
+						break;
+					}
+				}
+
+				ShowAction(allQueued ? "Removing folder from playlist..." : "Adding folder to playlist...");
+				for(BROWSERENTRY *e = browser.first->next; e; e = e->next)
+				{
+					if(e->type == TYPE_FOLDER)
+						continue;
+					if(allQueued)
+						MusicPlaylistDequeue(e);
+					else if(e->icon != ICON_FILE_CHECKED)
+						MusicPlaylistEnqueue(e);
+				}
+				CancelAction();
+				fileBrowser->TriggerUpdate();
+			}
+			else if(addIndex && addIndex != browser.first)
 			{
 				if(addIndex->icon == ICON_FILE_CHECKED || 
 					addIndex->icon == ICON_FOLDER_CHECKED)
