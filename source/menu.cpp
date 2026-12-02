@@ -301,6 +301,7 @@ static int progressTotal = 0;
 bool menuMode = 0; // 0 - normal GUI, 1 - GUI for MPlayer
 static int slideshow = 0; // slideshow mode
 static u64 ssTimer = 0;
+static bool ssStartNow = false; // Wiimote 1 in the music menu: start the screensaver right away
 static u64 ssTimer_2 = 0; // banner ss
 u16 cnt_tes = 0;
 static vu32* HW_VIDIM = (vu32*)0xCD80001C;
@@ -1095,7 +1096,12 @@ static void *GuiThread (void *arg)
 
 		if(mainWindow->GetState() != STATE_DISABLED)
 		{
-			if(userInput[0].wpad->btns_d & (WPAD_BUTTON_1 | WPAD_CLASSIC_BUTTON_X) ||
+			if(menuCurrent == MENU_BROWSE_MUSIC && (userInput[0].wpad->btns_d & WPAD_BUTTON_1) && screensaverThreadHalt != 0)
+			{
+				// Screensaver button: starts as soon as the remote is idle (button released)
+				ssStartNow = true;
+			}
+			else if(userInput[0].wpad->btns_d & (WPAD_BUTTON_1 | WPAD_CLASSIC_BUTTON_X) ||
 				userInput[0].pad.btns_d & PAD_TRIGGER_R || userInput[0].cpad.data.down & CTR_BUTTON_R)
 			{
 				int newMenu = menuCurrent + 1;
@@ -1313,8 +1319,11 @@ static void *GuiThread (void *arg)
 			if(ssTimer == 0)
 				ssTimer = gettime();
 
-			if(diff_sec(ssTimer, gettime()) > (u32)(WiiSettings.screensaverDelay-60)) //-50 for quick test
+			if(ssStartNow || diff_sec(ssTimer, gettime()) > (u32)(WiiSettings.screensaverDelay-60)) //-50 for quick test
+			{
+				ssStartNow = false;
 				ResumeScreensaverThread();
+			}
 			if(WiiSettings.screenDim == 1 && !dontdim) {
 				if(diff_sec(ssTimer, gettime()) > (u32)(WiiSettings.screensaverDelay-60+4)) {
 					*HW_VIDIM |= 1 << 7; // Enable dimming
