@@ -261,7 +261,7 @@ static u8 *MakeBlurTex(u8 *src, int w, int h)
 	if(!src || w < 8 || h < 8) return NULL;
 	int padW = (w + 3) & ~3;
 
-	float grid[BLUR][BLUR][3];
+	static float grid[BLUR][BLUR][3]; // static: GUI thread only, keeps 3 KB off its stack
 	for(int cy = 0; cy < BLUR; cy++)
 	for(int cx = 0; cx < BLUR; cx++)
 	{
@@ -381,7 +381,7 @@ void GuiArtSaver::Poll()
 	if(pendingReady)
 		return; // the GUI thread hasn't taken the last song yet
 
-	char file[1024];
+	static char file[1024]; // static: only the screensaver thread calls Poll()
 	strncpy(file, loadedFile, sizeof(file)-1);
 	file[sizeof(file)-1] = 0;
 	u64 now = gettime();
@@ -507,8 +507,10 @@ static int TextW(GuiText *m, const char *t) { m->SetText(t); return m->GetTextWi
 
 static int Wrap(GuiText *measure, const char *text, int size, int maxW, int maxLines, char out[][256])
 {
+	// static buffers: only the GUI thread lays out text, and its stack is small
 	int n = 0;
-	char cur[256] = "";
+	static char cur[256], test[512], part[256], tmp[300];
+	cur[0] = 0;
 	const char *p = text;
 	measure->SetFontSize(size);
 
@@ -519,7 +521,6 @@ static int Wrap(GuiText *measure, const char *text, int size, int maxW, int maxL
 		int wl = 0;
 		while(p[wl] && p[wl] != ' ' && wl < 200) wl++;
 
-		char test[512];
 		if(cur[0]) snprintf(test, sizeof(test), "%s %.*s", cur, wl, p);
 		else snprintf(test, sizeof(test), "%.*s", wl, p);
 
@@ -537,7 +538,6 @@ static int Wrap(GuiText *measure, const char *text, int size, int maxW, int maxL
 		{
 			// one word wider than the column: cut it on a character boundary
 			int len = wl;
-			char part[256];
 			for(;;)
 			{
 				do { len--; } while(len > 1 && (p[len] & 0xC0) == 0x80);
@@ -562,7 +562,6 @@ static int Wrap(GuiText *measure, const char *text, int size, int maxW, int maxL
 	if(more && n > 0)
 	{
 		char *last = out[n-1];
-		char tmp[300];
 		for(;;)
 		{
 			snprintf(tmp, sizeof(tmp), "%s...", last);
@@ -602,7 +601,7 @@ void GuiArtSaver::LayoutText()
 	int maxW = (mode == ART_REFLECT) ? ArtLeft() - x - 28 : screenwidth - 2*x;
 	if(maxW > 470) maxW = 470;
 
-	char tl[3][256], al[2][256], bl[2][256];
+	static char tl[3][256], al[2][256], bl[2][256];
 	int nt = Wrap(measure, title, TITLE_SIZE, maxW, 3, tl);
 	int na = artist[0] ? Wrap(measure, artist, ARTIST_SIZE, maxW, 2, al) : 0;
 	int nb = album[0] ? Wrap(measure, album, INFO_SIZE, maxW, 2, bl) : 0;

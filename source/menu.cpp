@@ -57,12 +57,15 @@ u32 getipbyname(char *domain)
 }
 
 #define THREAD_SLEEP 	200
-#define GSTACK 			(16384)
+#define GSTACK 			(64*1024)	// Tim's build: was 16384, but the thread was created with 24576
+#define SSTACK 			(48*1024)	// screensaver thread (reads tags and decodes covers)
+#define TSTACK 			(32*1024)	// thumbnail thread (file I/O + image decoding; was the 8 KB default)
 #define GUITH_STACK 	(16384)
 
 static u8 guistack[GSTACK] ATTRIBUTE_ALIGN (32);
 static u8 progressstack[GUITH_STACK] ATTRIBUTE_ALIGN (32);
-static u8 screensaverstack[GUITH_STACK] ATTRIBUTE_ALIGN (32);
+static u8 screensaverstack[SSTACK] ATTRIBUTE_ALIGN (32);
+static u8 thumbstack[TSTACK] ATTRIBUTE_ALIGN (32);
 static u8 creditsstack[GUITH_STACK] ATTRIBUTE_ALIGN (32);
 
 extern char streamtitle[128]; // ICY data (http.c)
@@ -3091,12 +3094,12 @@ static void *ThumbThread (void *arg)
 				else if(!bannerSSactive) {
 					StripExt(loadIndex->image);
 					StripExt(loadIndex->xml);
-					sprintf(art_disp, loadIndex->image); // Copy regular path
+					snprintf(art_disp, sizeof(art_disp), "%s", loadIndex->image); // Copy regular path (Tim's build: a % in a file name was read as a format)
 					char *slash = strrchr(loadIndex->image, '/');
 					if(slash) snprintf(loadIndex->image, 256, "%s", slash+1);
 					char *slash_2 = strrchr(loadIndex->xml, '/');
 					if(slash_2) snprintf(loadIndex->xml, 256, "%s", slash_2+1);
-					sprintf(art_disp_2, loadIndex->xml); // For LoadThumbsFile to always load xml
+					snprintf(art_disp_2, sizeof(art_disp_2), "%s", loadIndex->xml); // For LoadThumbsFile to always load xml
 					
 					sprintf(locate_paths, "%s%s.xml", WiiSettings.artworkFolder, art_disp_2);
 				//	usleep(6000);
@@ -3142,7 +3145,16 @@ static void *ThumbThread (void *arg)
 					}
 					loadIndex->year = mem2_strdup(year_txt, MEM2_DESC);
 					loadIndex->desc = mem2_strdup(desc_txt, MEM2_DESC);
-					loadIndex->image = mem2_strdup(actual_path, MEM2_BROWSER);
+					{
+						// Tim's build: free the old string; this used to leak a little of the
+						// browser memory pool on every thumbnail load
+						char *newImage = mem2_strdup(actual_path, MEM2_BROWSER);
+						if(newImage) {
+							char *oldImage = loadIndex->image;
+							loadIndex->image = newImage;
+							mem2_free(oldImage, MEM2_BROWSER);
+						}
+					}
 					read = LoadFile(thumbBuffer, 880*1024, actual_path, SILENT);
 					mem2_free(loadIndex->year, MEM2_DESC);
 					mem2_free(loadIndex->desc, MEM2_DESC);
@@ -3543,7 +3555,7 @@ static void MenuBrowse(int menu)
 	{
 		fileBrowser = new GuiFileBrowser(screenwidth-200, pagesize);
 		fileBrowser->SetRightCutoff();
-		LWP_CreateThread (&thumbthread, ThumbThread, NULL, NULL, 0, 60);
+		LWP_CreateThread (&thumbthread, ThumbThread, NULL, thumbstack, TSTACK, 60);
 	}
 	else
 	{
@@ -3929,7 +3941,7 @@ static void MenuBrowse(int menu)
 						// let's load this one file
 						if(numItems == 2 && IsPlaylistExt(ext) && !IsPlaylistExt(ext2)) 
 						{
-							sprintf(loadedFile, browser.first->next->file);
+							snprintf(loadedFile, 1024, "%s", browser.first->next->file);
 							GetDisplay(browser.first->next, loadedFileDisplay, 128);
 							// go up one level
 							browser.selIndex = 0;
@@ -8151,9 +8163,9 @@ static void StartGuiThreads()
 	screensaverThreadHalt = 1;
 	creditsThreadHalt = 1;
 
-	LWP_CreateThread (&guithread, GuiThread, NULL, guistack, 24576, 60);
+	LWP_CreateThread (&guithread, GuiThread, NULL, guistack, GSTACK, 60);
 	LWP_CreateThread (&progressthread, ProgressThread, NULL, progressstack, GUITH_STACK, 60);
-	LWP_CreateThread (&screensaverthread, ScreensaverThread, NULL, screensaverstack, GUITH_STACK, 60);
+	LWP_CreateThread (&screensaverthread, ScreensaverThread, NULL, screensaverstack, SSTACK, 60);
 	LWP_CreateThread (&creditsthread, CreditsThread, NULL, creditsstack, GUITH_STACK, 60);
 }
 
