@@ -3424,7 +3424,7 @@ static int LoadNewFile()
 		browserMusic.selIndex = NULL;
 
 		if(wii_error == 1)
-			ErrorPrompt("Resolution exceeds maximum allowed (1024x720)!");
+			ErrorPrompt("This video is too large for the Wii (maximum 1280x1024). Re-encode it at 480p.");
 		else
 			ErrorPrompt("Error loading file!");
 

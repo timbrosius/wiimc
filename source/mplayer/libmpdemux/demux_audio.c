@@ -406,6 +406,56 @@ static char* get_ucs2strII(const uint16_t* inbuf, uint16_t inlen)
   return outbuf;
 }
 
+// Tim's build: reads the ID3v2.3/2.4 text frame whose 4-letter name starts at file offset
+// `pos` and stores it as demuxer info. Bounded: at most 510 bytes of text are used.
+static void wiimc_id3_text(demuxer_t *demuxer, stream_t *s, unsigned int pos, const char *name)
+{
+	uint8_t sz[4];
+	char buf[512];
+	int size, enc, len;
+
+	stream_seek(s, pos+4);
+	if(stream_read(s, sz, 4) != 4)
+		return;
+	size = (sz[0] << 24) | (sz[1] << 16) | (sz[2] << 8) | sz[3];
+	stream_seek(s, pos+10);
+	enc = stream_read_char(s);
+	len = size - 1; // without the encoding byte
+	if(len <= 0)
+		return;
+	if(len > 510)
+		len = 510;
+
+	if(enc == 0 || enc == 3) { // Latin-1 / UTF-8: passed through as before
+		len = stream_read(s, buf, len);
+		if(len <= 0)
+			return;
+		buf[len] = 0;
+		demux_info_add(demuxer, name, buf);
+	} else { // UTF-16 -> UTF-8
+		int be = (enc == 2), i, n;
+		char out[1024 + 8];
+		char *q = out;
+		len = stream_read(s, buf, len);
+		n = 0;
+		if(enc == 1 && len >= 2) { // byte order mark
+			if((uint8_t)buf[0] == 0xFE && (uint8_t)buf[1] == 0xFF) be = 1;
+			n = 2;
+		}
+		for(i = n; i + 1 < len && q < out + 1024; i += 2) {
+			uint32_t c = be ? (((uint8_t)buf[i] << 8) | (uint8_t)buf[i+1])
+			                : (((uint8_t)buf[i+1] << 8) | (uint8_t)buf[i]);
+			uint8_t tmp;
+			if(c == 0)
+				break;
+			PUT_UTF8(c, tmp, *q++ = tmp;)
+		}
+		*q = 0;
+		if(out[0])
+			demux_info_add(demuxer, name, out);
+	}
+}
+
 static int demux_audio_open(demuxer_t* demuxer) {
   stream_t *s;
   sh_audio_t* sh_audio;
@@ -556,169 +606,50 @@ static int demux_audio_open(demuxer_t* demuxer) {
 		int val_apic_size = 0;
 		int j = 0;
 		if(found_ID3 > 0) {
-#if 1
-			//If a title, artist, or album is found, skip checking for ID3v1
-			//title
-			for(int i=4; i < loop_limit; i++) {
-				stream_seek(s, i);
-				stream_read(s, cur_bytes, 4);
-			if(!memcmp(cur_bytes,"TIT2",4)) {
-				//encoding byte, 00 is ascii, 01 is u16
-				stream_seek(s, i+10);
-				
-				if(stream_read_char(s) == 0) {
-				uint8_t size_of_TIT2[4];
-				stream_seek(s, i+4);
-				stream_read(s, size_of_TIT2, 4);
-				char buf[(size_of_TIT2[0] << 24) + (size_of_TIT2[1] << 16) + (size_of_TIT2[2] << 8) + size_of_TIT2[3]-1];
-				stream_seek(s, i+11);
-				stream_read(s,buf,sizeof(buf));
-				buf[sizeof(buf)] = '\0';
-				demux_info_add(demuxer,"Title",buf);
-				skip_id3v1 = true;
-				break;
-				}
-				else { //utf-16 string
-				uint8_t size_of_TIT2[4];
-				stream_seek(s, i+4);
-				stream_read(s, size_of_TIT2, 4);
-				char buf[(size_of_TIT2[0] << 24) + (size_of_TIT2[1] << 16) + (size_of_TIT2[2] << 8) + size_of_TIT2[3]-2];
-				stream_seek(s, i+13);
-				stream_read(s,buf,sizeof(buf));
-				buf[sizeof(buf)] = '\0';
-				//buf[2] = '\0'; // first 0xFEXX
-				
-				//convert buf to utf8
-				uint16_t* b = (uint16_t*) malloc(sizeof(buf) * sizeof(uint16_t));
-				memcpy(b, buf, sizeof(buf));
-			/*	for(int j=0;j < sizeof(buf);++j) {
-					if(buf[j] == 0)
-						buf[j] = buf[j+1];
-				} */
-				//wchar_t wc = charToWChar(buf, sizeof(buf));
-			//	wcstombs(buf, charToWChar(buf, sizeof(buf)), sizeof(buf));
-
-				//wcstombs(buf, wc, sizeof(buf));
-	//			ConvertUTF16toUTF8 (
-//	b[0], b[sizeof(buf)],
-//	buf[0], buf[sizeof(buf)], 0);
-				
-				demux_info_add(demuxer,"Title",get_ucs2strII(b, sizeof(buf)));
-				free(b);
-				skip_id3v1 = true;
-				break;
+			// Tim's build: title/artist/album/year are found in ONE pass over the tag (it used to be
+			// four byte-by-byte scans), the picture frame's data is skipped instead of scanned, and
+			// the text goes through a bounded buffer (wiimc_id3_text) instead of an unbounded stack
+			// array that was also written one byte past its end.
+			{
+				int got_title = 0, got_artist = 0, got_album = 0, got_year = 0;
+				const char *year_id = (found_ID3 == 2) ? "TDRC" : "TYER";
+				for(unsigned int i=4; i + 11 < loop_limit; i++) {
+					stream_seek(s, i);
+					if(stream_read(s, cur_bytes, 4) != 4)
+						break;
+					if(cur_bytes[0] != 'T' && cur_bytes[0] != 'A')
+						continue;
+					if(!got_title && !memcmp(cur_bytes,"TIT2",4)) {
+						wiimc_id3_text(demuxer, s, i, "Title");
+						got_title = 1; skip_id3v1 = true;
+					} else if(!got_artist && !memcmp(cur_bytes,"TPE1",4)) {
+						wiimc_id3_text(demuxer, s, i, "Artist");
+						got_artist = 1; skip_id3v1 = true;
+					} else if(!got_album && !memcmp(cur_bytes,"TALB",4)) {
+						wiimc_id3_text(demuxer, s, i, "Album");
+						got_album = 1; skip_id3v1 = true;
+					} else if(!got_year && !memcmp(cur_bytes, year_id, 4)) {
+						wiimc_id3_text(demuxer, s, i, "Year");
+						got_year = 1;
+					} else if(!memcmp(cur_bytes,"APIC",4)) {
+						// jump over the picture so its bytes are not searched for frame names
+						uint8_t sz[4];
+						unsigned int fsize;
+						stream_seek(s, i+4);
+						if(stream_read(s, sz, 4) != 4)
+							break;
+						if(found_ID3 == 2)
+							fsize = ((sz[0] & 0x7f) << 21) | ((sz[1] & 0x7f) << 14) | ((sz[2] & 0x7f) << 7) | (sz[3] & 0x7f);
+						else
+							fsize = (sz[0] << 24) | (sz[1] << 16) | (sz[2] << 8) | sz[3];
+						if(fsize > loop_limit)
+							break;
+						i += 9 + fsize; // the loop adds 1
+					}
+					if(got_title && got_artist && got_album && got_year)
+						break;
 				}
 			}
-		}
-		//artist
-		for(int i=4; i < loop_limit; i++) {
-				stream_seek(s, i);
-				stream_read(s, cur_bytes, 4);
-			if(!memcmp(cur_bytes,"TPE1",4)) {
-				//encoding byte, 00 is ascii, 01 is u16
-				stream_seek(s, i+10);
-				
-				if(stream_read_char(s) == 0) {
-				uint8_t size_of_TIT2[4];
-				stream_seek(s, i+4);
-				stream_read(s, size_of_TIT2, 4);
-				char buf[(size_of_TIT2[0] << 24) + (size_of_TIT2[1] << 16) + (size_of_TIT2[2] << 8) + size_of_TIT2[3]-1];
-				stream_seek(s, i+11);
-				stream_read(s,buf,sizeof(buf));
-				buf[sizeof(buf)] = '\0';
-				demux_info_add(demuxer,"Artist",buf);
-				skip_id3v1 = true;
-				break;
-				}
-				else {
-				uint8_t size_of_TIT2[4];
-				stream_seek(s, i+4);
-				stream_read(s, size_of_TIT2, 4);
-				char buf[(size_of_TIT2[0] << 24) + (size_of_TIT2[1] << 16) + (size_of_TIT2[2] << 8) + size_of_TIT2[3]-2];
-				stream_seek(s, i+13);
-				stream_read(s,buf,sizeof(buf));
-				buf[sizeof(buf)] = '\0';
-				uint16_t* b = (uint16_t*) malloc(sizeof(buf) * sizeof(uint16_t));
-				memcpy(b, buf, sizeof(buf));
-				
-				demux_info_add(demuxer,"Artist",get_ucs2strII(b, sizeof(buf)));
-				free(b);
-				skip_id3v1 = true;
-				break;
-			}
-			}
-		}
-		//album
-		for(int i=4; i < loop_limit; i++) {
-				stream_seek(s, i);
-				stream_read(s, cur_bytes, 4);
-			if(!memcmp(cur_bytes,"TALB",4)) {
-				//encoding byte, 00 is ascii, 01 is u16
-				stream_seek(s, i+10);
-				if(stream_read_char(s) == 0) {
-				uint8_t size_of_TIT2[4];
-				stream_seek(s, i+4);
-				stream_read(s, size_of_TIT2, 4);
-				char buf[(size_of_TIT2[0] << 24) + (size_of_TIT2[1] << 16) + (size_of_TIT2[2] << 8) + size_of_TIT2[3]-1];
-				stream_seek(s, i+11);
-				stream_read(s,buf,sizeof(buf));
-				buf[sizeof(buf)] = '\0';
-				demux_info_add(demuxer,"Album",buf);
-				skip_id3v1 = true;
-				break;
-				}
-				else {
-					uint8_t size_of_TIT2[4];
-				stream_seek(s, i+4);
-				stream_read(s, size_of_TIT2, 4);
-				char buf[(size_of_TIT2[0] << 24) + (size_of_TIT2[1] << 16) + (size_of_TIT2[2] << 8) + size_of_TIT2[3]-2];
-				stream_seek(s, i+13);
-				stream_read(s,buf,sizeof(buf));
-				buf[sizeof(buf)] = '\0';
-				uint16_t* b = (uint16_t*) malloc(sizeof(buf) * sizeof(uint16_t));
-				memcpy(b, buf, sizeof(buf));
-				demux_info_add(demuxer,"Album",get_ucs2strII(b, sizeof(buf)));
-				free(b);
-				skip_id3v1 = true;
-				break;
-				}
-			}
-		}
-		//year, TDRC should only be read in v2.4
-		for(int i=4; i < loop_limit; i++) {
-				stream_seek(s, i);
-				stream_read(s, cur_bytes, 4);
-			if((found_ID3 == 2 && !memcmp(cur_bytes,"TDRC",4)) || (found_ID3 == 1 && !memcmp(cur_bytes,"TYER",4))) {
-				//encoding byte, 00 is ascii, 01 is u16
-				stream_seek(s, i+10);
-				if(stream_read_char(s) == 0) {
-				uint8_t size_of_TIT2[4];
-				stream_seek(s, i+4);
-				stream_read(s, size_of_TIT2, 4);
-				char buf[(size_of_TIT2[0] << 24) + (size_of_TIT2[1] << 16) + (size_of_TIT2[2] << 8) + size_of_TIT2[3]-1];
-				stream_seek(s, i+11);
-				stream_read(s,buf,sizeof(buf));
-				buf[sizeof(buf)] = '\0';
-				demux_info_add(demuxer,"Year",buf);
-				break;
-				}
-				else {
-					uint8_t size_of_TIT2[4];
-				stream_seek(s, i+4);
-				stream_read(s, size_of_TIT2, 4);
-				char buf[(size_of_TIT2[0] << 24) + (size_of_TIT2[1] << 16) + (size_of_TIT2[2] << 8) + size_of_TIT2[3]-2];
-				stream_seek(s, i+13);
-				stream_read(s,buf,sizeof(buf));
-				buf[sizeof(buf)] = '\0';
-				uint16_t* b = (uint16_t*) malloc(sizeof(buf) * sizeof(uint16_t));
-				memcpy(b, buf, sizeof(buf));
-				demux_info_add(demuxer,"Year",get_ucs2strII(b, sizeof(buf)));
-				free(b);
-				break;
-				}
-			}
-		}
-#endif
 
 		for(int i=32; i < loop_limit; i++) { // start at pos 32 should speed up search
 			stream_seek(s, i);
@@ -771,9 +702,9 @@ static int demux_audio_open(demuxer_t* demuxer) {
 				uint8_t size_of_TIT2[1];
 				stream_seek(s, i+5);
 				stream_read(s, size_of_TIT2, 1);
-				char buf[size_of_TIT2[0]];
+				char buf[256] = { 0 }; // Tim's build: was an unterminated stack array
 				stream_seek(s, i+7);
-				stream_read(s,buf,sizeof(buf));
+				stream_read(s,buf,size_of_TIT2[0]);
 			//	buf[sizeof(buf)] = '\0';
 				demux_info_add(demuxer,"Title",buf);
 				skip_id3v1 = true;
@@ -788,9 +719,9 @@ static int demux_audio_open(demuxer_t* demuxer) {
 				uint8_t size_of_TIT2[1];
 				stream_seek(s, i+5);
 				stream_read(s, size_of_TIT2, 1);
-				char buf[size_of_TIT2[0]];
+				char buf[256] = { 0 }; // Tim's build: was an unterminated stack array
 				stream_seek(s, i+7);
-				stream_read(s,buf,sizeof(buf));
+				stream_read(s,buf,size_of_TIT2[0]);
 			//	buf[sizeof(buf)] = '\0';
 				demux_info_add(demuxer,"Artist",buf);
 				skip_id3v1 = true;
@@ -805,9 +736,9 @@ static int demux_audio_open(demuxer_t* demuxer) {
 				uint8_t size_of_TIT2[1];
 				stream_seek(s, i+5);
 				stream_read(s, size_of_TIT2, 1);
-				char buf[size_of_TIT2[0]];
+				char buf[256] = { 0 }; // Tim's build: was an unterminated stack array
 				stream_seek(s, i+7);
-				stream_read(s,buf,sizeof(buf));
+				stream_read(s,buf,size_of_TIT2[0]);
 			//	buf[sizeof(buf)] = '\0';
 				demux_info_add(demuxer,"Album",buf);
 				skip_id3v1 = true;
@@ -822,9 +753,9 @@ static int demux_audio_open(demuxer_t* demuxer) {
 				uint8_t size_of_TIT2[1];
 				stream_seek(s, i+5);
 				stream_read(s, size_of_TIT2, 1);
-				char buf[size_of_TIT2[0]];
+				char buf[256] = { 0 }; // Tim's build: was an unterminated stack array
 				stream_seek(s, i+7);
-				stream_read(s,buf,sizeof(buf));
+				stream_read(s,buf,size_of_TIT2[0]);
 			//	buf[sizeof(buf)] = '\0';
 				demux_info_add(demuxer,"Year",buf);
 				skip_id3v1 = true;

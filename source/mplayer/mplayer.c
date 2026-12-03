@@ -4186,14 +4186,14 @@ stream_cache_min_percent=0.2;
      wiiTiledRender = false;
   }
 
-/*
+  // Tim's build: this check was commented out, so a video bigger than the 1280x1024 texture
+  // buffers (any 1080p file) was decoded and copied anyway, overrunning them.
   // check if video has a higher resolution than the Wii can handle
   if(mpctx->sh_video && (mpctx->sh_video->disp_w > MAX_WIDTH || mpctx->sh_video->disp_h > MAX_HEIGHT))
   {
 	wii_error = 1; // resolution too large
 	goto goto_next_file;
   }
- */
 #endif
 
     if (mpctx->sh_video)

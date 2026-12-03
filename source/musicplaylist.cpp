@@ -384,7 +384,7 @@ static bool EnqueueFolder(char * path, int silent)
 	}
 	
 	filepath = (char*)mem2_malloc((MAXPATHLEN+1)*sizeof(char), MEM2_BROWSER);
-	if(!filepath) return false;
+	if(!filepath) { closedir(dir); return false; }
 
 	while ((entry=readdir(dir))!=NULL)
 	{
