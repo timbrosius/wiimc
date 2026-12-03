@@ -2454,8 +2454,8 @@ static void CreditsWindow()
 	int numEntries = 15;
 	GuiText *txt[numEntries];
 
-	wchar_t appVersion[20];
-	swprintf(appVersion, 20, L"%s %s", gettext("Version"), APPVERSION);
+	wchar_t appVersion[48];
+	swprintf(appVersion, 48, L"%s %s-%s", gettext("Version"), APPVERSION, APPBUILD);
 
 	char iosVersion[30];
 
