@@ -172,6 +172,7 @@ static int mov_read_mac_string(MOVContext *c, AVIOContext *pb, int len,
 //extern int wiim_inf;
 extern int embedded_pic;
 extern u8 *pos_pic;
+extern u8 *wiimc_pic_buffer(void);
 
 static int mov_read_covr(MOVContext *c, AVIOContext *pb, int type, int len)
 {
@@ -216,7 +217,7 @@ static int mov_read_covr(MOVContext *c, AVIOContext *pb, int type, int len)
     st->codec->codec_id   = id;
 */
 	//pos_pic = (u8 *)mem2_memalign(32, 900*1024, MEM2_OTHER);
-	pos_pic = (u8 *)mem2_memalign(32, 1.5*1024*1024, MEM2_OTHER);
+	pos_pic = wiimc_pic_buffer(); // Tim's build: one permanent buffer (was a new 1.5 MB block per song)
 	//avio_seek(pb, -len, SEEK_CUR);
 	
 	//If the len is higher than the allocated buffer fix it

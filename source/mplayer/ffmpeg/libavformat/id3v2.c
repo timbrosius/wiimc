@@ -783,6 +783,7 @@ void ff_id3v2_free_extra_meta(ID3v2ExtraMeta **extra_meta)
 #include "../../utils/mem2_manager.h"
 extern int embedded_pic;
 extern u8 *pos_pic;
+extern u8 *wiimc_pic_buffer(void);
 //extern int wiim_inf;
 
 int ff_id3v2_parse_apic(AVFormatContext *s, ID3v2ExtraMeta **extra_meta)
@@ -817,7 +818,7 @@ int ff_id3v2_parse_apic(AVFormatContext *s, ID3v2ExtraMeta **extra_meta)
 */
 
 		if(apic->len > 0 && apic->len <= 1.5*1024*1024) {
-			pos_pic = (u8 *)mem2_memalign(32, 1.5*1024*1024, MEM2_OTHER);
+			pos_pic = wiimc_pic_buffer(); // Tim's build: one permanent buffer (was a new 1.5 MB block per song)
 			//avio_seek(s->pb, -picsize, SEEK_CUR);
 			//avio_read(st->pb, pos_pic, st->attached_pic.size);
 			

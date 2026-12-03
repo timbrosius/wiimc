@@ -308,7 +308,8 @@ static u8 *MakeBlurTex(u8 *src, int w, int h)
 }
 
 static float Clamp01(float v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
-static float MsSince(u64 t) { return diff_usec(t, gettime()) / 1000.0f; }
+// 64-bit: diff_usec() is 32-bit and wraps after 71.6 minutes
+static float MsSince(u64 t) { return (float)(ticks_to_microsecs(diff_ticks(t, gettime())) / 1000.0); }
 static GXColor Col(u8 r, u8 g, u8 b, u8 a) { GXColor c = {r, g, b, a}; return c; }
 
 /****************************************************************************

@@ -73,6 +73,7 @@ return 0;
 
 #include "../../utils/mem2_manager.h"
 extern u8 *pos_pic;
+extern u8 *wiimc_pic_buffer(void);
 extern int embedded_pic;
 //extern int wiim_inf;
 extern double loop_st_point;
@@ -180,7 +181,7 @@ ff_vorbis_comment(AVFormatContext * as, AVDictionary **m, const uint8_t *buf, in
 					avio_skip(pb, 8); // blank
 					len_pic = avio_rb32(pb); //pic size
 
-					pos_pic = (u8 *)mem2_memalign(32, 1.5*1024*1024, MEM2_OTHER);
+					pos_pic = wiimc_pic_buffer(); // Tim's build: one permanent buffer (was a new 1.5 MB block per song)
 					
 					//if the length is higher memleak will occur, or crash
 					if(len_pic > 1.5*1024*1024)

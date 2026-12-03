@@ -47,6 +47,7 @@ bool isReload = false;
 u8 iosVal = 58;
 
 extern "C" {
+u8 *wiimc_pic_buffer(void); // demux_audio.c
 extern void __exception_setreload(int t);
 extern char *network_useragent;
 }
@@ -1138,6 +1139,7 @@ int main(int argc, char *argv[])
 	AddMem2Area (4*1024*1024, MEM2_BROWSER); // was 2 MB: folder list and queue share this pool
 	AddMem2Area (7.5*1024*1024, MEM2_GUI);
 	AddMem2Area (5*1024*1024, MEM2_OTHER); // vars + ttf
+	wiimc_pic_buffer(); // Tim's build: reserve the embedded-art buffer while the pool is empty
 	AddMem2Area (.125*1024*1024, MEM2_DESC); // desc test
 	AddMem2Area (3.5*1024*1024, MEM2_PICTURE); // Tim's build: screensaver covers (artsaver.cpp)
 

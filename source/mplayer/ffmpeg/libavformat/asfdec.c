@@ -167,6 +167,7 @@ static int get_value(AVIOContext *pb, int type){
 
 #include "../../utils/mem2_manager.h"
 extern u8 *pos_pic;
+extern u8 *wiimc_pic_buffer(void);
 extern int embedded_pic;
 //extern int wiim_inf;
 int wm_picture_type2 = 0;
@@ -248,7 +249,7 @@ static int asf_read_picture(AVFormatContext *s, int len)
         goto fail;
     }
 
-	pos_pic = (u8 *)mem2_memalign(32, 1.5*1024*1024, MEM2_OTHER);
+	pos_pic = wiimc_pic_buffer(); // Tim's build: one permanent buffer (was a new 1.5 MB block per song)
 	avio_seek(s->pb, -picsize, SEEK_CUR);
 	
 	//limit length to avoid crash

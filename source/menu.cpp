@@ -3245,8 +3245,7 @@ static void *ThumbThread (void *arg)
 						
 						// avoid embedded pictures from showing up.
 						if(embedded_pic) {
-							embedded_pic = 0;
-							if(pos_pic) mem2_free(pos_pic, MEM2_OTHER);
+							embedded_pic = 0; // pos_pic is a permanent buffer now; nothing to free
 						}
 					}
 
@@ -3257,9 +3256,9 @@ static void *ThumbThread (void *arg)
 						thumb = new GuiImageData((u8 *)thumbBuffer, read, GX_TF_RGBA8);
 					else {
 						thumb = new GuiImageData((u8 *)pos_pic, 1.5*1024*1024, GX_TF_RGBA8);
-						if(pos_pic) mem2_free(pos_pic, MEM2_OTHER);
+						embedded_pic = 0; // Tim's build: only clear the flag when the picture was used,
+						                  // so a song that starts during a JPG load keeps its art
 					}
-					embedded_pic = 0;
 					banner_pic = 0;
 					
 					if(thumb->GetImage())

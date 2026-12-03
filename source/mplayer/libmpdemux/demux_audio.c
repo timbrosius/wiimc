@@ -355,6 +355,19 @@ static unsigned int id3v2_tag_size(uint8_t maj_ver, stream_t *s) {
 
 #include "../../utils/mem2_manager.h"
 u8 *pos_pic = NULL;
+
+// Tim's build: every file with embedded art used to allocate a fresh 1.5 MB block here and
+// rely on the GUI's thumbnail thread to free it. When that thread missed one (a timing race,
+// or it isn't running because another menu is open), the block leaked; after two or three the
+// pool was empty, the next allocation returned NULL and the read into it crashed (DSI).
+// Now there is one buffer, allocated at startup and never freed.
+static u8 *pic_buffer = NULL;
+u8 *wiimc_pic_buffer(void)
+{
+	if(!pic_buffer)
+		pic_buffer = (u8 *)mem2_memalign(32, 1.5*1024*1024, MEM2_OTHER);
+	return pic_buffer;
+}
 extern int embedded_pic;
 //extern int wiim_inf;
 //extern bool thumbLoad;
@@ -739,7 +752,7 @@ static int demux_audio_open(demuxer_t* demuxer) {
 				}
 				//wiim_inf = apic_datstep+j;
 				
-				pos_pic = (u8 *)mem2_memalign(32, 1.5*1024*1024, MEM2_OTHER);
+				pos_pic = wiimc_pic_buffer(); // Tim's build: one permanent buffer (was a new 1.5 MB block per song)
 				stream_seek(s, i+apic_datstep+j); // Get pic data
 				stream_read(s, pos_pic, val_apic_size);
 				//enable cover art in gui
@@ -836,7 +849,7 @@ static int demux_audio_open(demuxer_t* demuxer) {
 				else
 					apic_datstep = 0xE; // JPEG mimetype, not sure if it exists.
 				
-				pos_pic = (u8 *)mem2_memalign(32, 1.5*1024*1024, MEM2_OTHER);
+				pos_pic = wiimc_pic_buffer(); // Tim's build: one permanent buffer (was a new 1.5 MB block per song)
 				stream_seek(s, i+apic_datstep); // Get pic data
 				stream_read(s, pos_pic, val_apic_size);
 				embedded_pic = 1;
@@ -1065,7 +1078,7 @@ static int demux_audio_open(demuxer_t* demuxer) {
 					break;
 				//wiim_inf = val_apic_size; // For debug
 				
-				pos_pic = (u8 *)mem2_memalign(32, 1.5*1024*1024, MEM2_OTHER);
+				pos_pic = wiimc_pic_buffer(); // Tim's build: one permanent buffer (was a new 1.5 MB block per song)
 				stream_seek(s, (i-0xA)+8+len_mimetype+len_desc+24); // Get pic data
 				stream_read(s, pos_pic, val_apic_size);
 				//enable cover art in gui
