@@ -205,6 +205,8 @@ static char partitionlabelplaying[50];
 
 static int enable_restore_points=1;
 static int end_film_error=0;
+static int end_film_played=0; // the file that just ended had been opened
+static int end_film_retry=0;  // files in a row that ended with a read error (or would not open after one)
 
 static float online_stream_cache_min_percent=20;
 static float orig_stream_cache_min_percent=-1;
@@ -3592,13 +3594,24 @@ if(partitionlabel)
   partitionlabel = NULL;
 }
 
-if(end_film_error==0)
+// Tim's build: a song that ends with a drive read error used to stop the music
+// (nothing was loaded next). Now the next song is tried, up to 3 times in a row.
+if(end_film_error!=0 || (end_film_retry>0 && !end_film_played))
+  end_film_retry++;
+else
+  end_film_retry=0;
+
+if((end_film_error==0 && end_film_retry==0) || (controlledbygui==1 && end_film_retry<=3))
 {
   if(!FindNextFile(true))
   controlledbygui = 1; // send control back to GUI
 }
 else //end film by error
+{
+	end_film_retry=0;
 	controlledbygui = 1; // send control back to GUI
+}
+end_film_played=0;
 
 do 
 {
@@ -4868,6 +4881,7 @@ sync_interlace = 0;
 DisableVideoImg();
 save_restore_point(fileplaying, partitionlabelplaying);
 end_film_error=stream_error(mpctx->stream);
+end_film_played=(mpctx->stream!=NULL);
 printf("mplayer: end film. UNINIT. err: %i\n",stream_error(mpctx->stream));
 
 uninit_player(INITIALIZED_ALL);

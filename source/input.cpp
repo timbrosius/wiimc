@@ -124,9 +124,15 @@ void EnableRumble()
 	rumbleDisabled = false;
 }
 
+extern bool ssIsActive; // menu.cpp: the screensaver is showing
+
 void RequestRumble(int i)
 {
 	if(CONF_GetPadMotorMode() == 0 || !WiiSettings.rumble || rumbleDisabled || i < 0)
+		return;
+
+	// no rumble from the hidden buttons under the screensaver
+	if(ssIsActive)
 		return;
 
 	now[i] = gettime();

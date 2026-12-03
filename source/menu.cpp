@@ -1103,6 +1103,7 @@ static void *GuiThread (void *arg)
 			SetVIscale();
 		}
 		UpdatePads();
+		DoRumble(0); // this path never switched the rumble off: it could run until the screensaver ended
 		mainWindow->Update(&userInput[3]);
 		mainWindow->Update(&userInput[2]);
 		mainWindow->Update(&userInput[1]);
