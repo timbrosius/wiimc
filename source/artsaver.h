@@ -1,0 +1,74 @@
+/****************************************************************************
+ * WiiMC - Tim's build
+ * artsaver.h
+ *
+ * Music screensaver modes that draw the playing song's embedded cover art
+ * full screen, with the song text in the bottom-left corner:
+ *   ART_REFLECT - cover with a fading mirror reflection over a blurred,
+ *                 darkened copy of the cover that fills the screen
+ *   ART_PAN     - cover scaled to the full screen width, panning slowly
+ *                 top to bottom and back (30 s each way, eased)
+ ***************************************************************************/
+
+#ifndef _ARTSAVER_H_
+#define _ARTSAVER_H_
+
+#include "libwiigui/gui.h"
+
+#define ARTSAVER_MAX_LINES 8
+
+class GuiArtSaver : public GuiElement
+{
+	public:
+		GuiArtSaver(GuiImage *fallbackArt);
+		~GuiArtSaver();
+		//! Call when the screensaver starts (mode = ART_REFLECT or ART_PAN)
+		void Start(int mode);
+		//! Call when the screensaver ends; frees the art
+		void Stop();
+		//! Call regularly from the screensaver thread: picks up song changes
+		//! and loads the new cover and tags (does file I/O, never call it
+		//! from the GUI thread)
+		void Poll();
+		void Draw();
+
+	private:
+		struct Line { GuiText *text; int x, y; bool bold; GXColor color; };
+
+		void TakePending();
+		void LayoutText();
+		void ClearText();
+		void DrawArt(u8 *data, int w, int h, u8 *bl, u8 alpha, float panMs);
+		int ArtLeft();
+		int ArtSize();
+		int Margin();
+		void DrawText(u8 alpha);
+
+		GuiImage *fallback;      // the browser's thumbnail image (used when a song has no embedded art)
+		int mode;
+		u64 startTime;
+		u64 changeTime;          // when the current cover arrived (for the crossfade)
+
+		GuiImageData *art;       // current cover (embedded art), or NULL to use the fallback
+		GuiImageData *prevArt;   // previous cover while crossfading
+		u8 *blur;                // tiny blurred copy of the cover for the backdrop
+		u8 *prevBlur;
+		u8 *blurKey;             // image the current blur was made from
+
+		// handoff from the screensaver thread to the GUI thread
+		volatile bool pendingReady;
+		GuiImageData *pendingArt;
+		char pendingTitle[256], pendingArtist[256], pendingAlbum[256], pendingYear[16];
+
+		char title[256], artist[256], album[256], year[16];
+		char lastFile[1024];
+		bool textDirty;
+		u64 textTime;
+
+		Line lines[ARTSAVER_MAX_LINES];
+		int numLines;
+		int dividerX, dividerY;
+		GuiText *measure;
+};
+
+#endif

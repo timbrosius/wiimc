@@ -317,6 +317,79 @@ void Menu_DrawRectangle(f32 x, f32 y, f32 width, f32 height, GXColor color, u8 f
 	GX_End();
 }
 
+/****************************************************************************
+ * Menu_DrawTexRegion (Tim's build)
+ *
+ * Draws part of a texture into a screen rectangle. u/v are 0..1 across the
+ * real (unpadded) image; v0 > v1 flips it vertically. The top and bottom
+ * vertex colours multiply the texture, so they set brightness and fade.
+ ***************************************************************************/
+void Menu_DrawTexRegion(f32 x, f32 y, f32 w, f32 h, u8 data[], u16 texW, u16 texH, u8 format,
+	f32 u0, f32 v0, f32 u1, f32 v1, GXColor top, GXColor bottom)
+{
+	if(data == NULL || texW == 0 || texH == 0)
+		return;
+
+	u16 padW = texW, padH = texH;
+	if(padW%4) padW += (4-padW%4);
+	if(padH%4) padH += (4-padH%4);
+	f32 su = (f32)texW / padW, sv = (f32)texH / padH;
+
+	GXTexObj texObj;
+	GX_InitTexObj(&texObj, data, padW, padH, format, GX_CLAMP, GX_CLAMP, GX_FALSE);
+	GX_InitTexObjFilterMode(&texObj, GX_LINEAR, GX_LINEAR);
+	GX_LoadTexObj(&texObj, GX_TEXMAP0);
+	GX_InvalidateTexAll();
+
+	GX_SetTevOp (GX_TEVSTAGE0, GX_MODULATE);
+	GX_SetVtxDesc (GX_VA_TEX0, GX_DIRECT);
+	GX_LoadPosMtxImm (GXmodelView2D, GX_PNMTX0);
+
+	GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
+	GX_Position3f32(x, y, 0);
+	GX_Color4u8(top.r, top.g, top.b, top.a);
+	GX_TexCoord2f32(u0*su, v0*sv);
+
+	GX_Position3f32(x+w, y, 0);
+	GX_Color4u8(top.r, top.g, top.b, top.a);
+	GX_TexCoord2f32(u1*su, v0*sv);
+
+	GX_Position3f32(x+w, y+h, 0);
+	GX_Color4u8(bottom.r, bottom.g, bottom.b, bottom.a);
+	GX_TexCoord2f32(u1*su, v1*sv);
+
+	GX_Position3f32(x, y+h, 0);
+	GX_Color4u8(bottom.r, bottom.g, bottom.b, bottom.a);
+	GX_TexCoord2f32(u0*su, v1*sv);
+	GX_End();
+
+	GX_SetTevOp (GX_TEVSTAGE0, GX_PASSCLR);
+	GX_SetVtxDesc (GX_VA_TEX0, GX_NONE);
+}
+
+/****************************************************************************
+ * Menu_DrawGradient (Tim's build)
+ *
+ * Filled rectangle whose colour runs from top to bottom.
+ ***************************************************************************/
+void Menu_DrawGradient(f32 x, f32 y, f32 w, f32 h, GXColor top, GXColor bottom)
+{
+	GX_SetTevOp (GX_TEVSTAGE0, GX_PASSCLR);
+	GX_SetVtxDesc (GX_VA_TEX0, GX_NONE);
+	GX_LoadPosMtxImm (GXmodelView2D, GX_PNMTX0);
+
+	GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
+	GX_Position3f32(x, y, 0);
+	GX_Color4u8(top.r, top.g, top.b, top.a);
+	GX_Position3f32(x+w, y, 0);
+	GX_Color4u8(top.r, top.g, top.b, top.a);
+	GX_Position3f32(x+w, y+h, 0);
+	GX_Color4u8(bottom.r, bottom.g, bottom.b, bottom.a);
+	GX_Position3f32(x, y+h, 0);
+	GX_Color4u8(bottom.r, bottom.g, bottom.b, bottom.a);
+	GX_End();
+}
+
 bool safe_gc;
 extern bool point_on;
 

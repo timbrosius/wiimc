@@ -410,6 +410,8 @@ static void got_row(void *data, unsigned char *row, int len)
 
 extern bool bannerSSactive;
 
+extern bool artSaverFullRes;
+
 u8 * DecodeJPEG(const u8 *src, u32 len, int *width, int *height, u8 *dstPtr)
 {
 	struct jpeg_decompress_struct cinfo;
@@ -441,7 +443,15 @@ u8 * DecodeJPEG(const u8 *src, u32 len, int *width, int *height, u8 *dstPtr)
 	
 	// hack for 185, this scales images that were 185 to 188
 	// otherwise they get padded with alpha, causing the edges to get marked.
-	if(output_width == 185)
+	if(artSaverFullRes) {
+		// Tim's build: full-screen screensaver covers keep their resolution (max 640 px)
+		int mx = output_width > output_height ? output_width : output_height;
+		if(mx > 640) {
+			output_width = output_width * 640 / mx;
+			output_height = output_height * 640 / mx;
+		}
+	}
+	else if(output_width == 185)
 		output_width = 188;
 	else if(WiiSettings.jpegQuality && output_width > 188 && output_width != 768 && output_height != 480 && !bannerSSactive) {
 		//For slow smooth art setting

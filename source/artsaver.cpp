@@ -1,0 +1,712 @@
+/****************************************************************************
+ * WiiMC - Tim's build
+ * artsaver.cpp
+ *
+ * Full-screen music screensaver modes (see artsaver.h).
+ ***************************************************************************/
+
+#include <gccore.h>
+#include <ogc/lwp_watchdog.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <malloc.h>
+#include <math.h>
+
+#include "artsaver.h"
+#include "settings.h"
+#include "video.h"
+#include "wiimc.h"
+
+bool artSaverFullRes = false; // read by DecodeJPEG: keep covers at full resolution (up to 640 px)
+
+#define BLUR 16               // backdrop texture size (texels per side)
+#define FADE_MS 800           // crossfade between covers
+#define TEXT_FADE_MS 600
+#define START_FADE_MS 700
+#define PAN_SECONDS 30.0f     // each direction
+#define TAG_MAX (2*1024*1024)
+
+/****************************************************************************
+ * ID3 tag reading
+ ***************************************************************************/
+
+static u32 SyncSafe(const u8 *p) { return (p[0]<<21) | (p[1]<<14) | (p[2]<<7) | p[3]; }
+static u32 Plain32(const u8 *p) { return (p[0]<<24) | (p[1]<<16) | (p[2]<<8) | p[3]; }
+
+// Removes ID3 unsynchronisation (FF 00 -> FF) in place; returns the new length
+static u32 Unsync(u8 *p, u32 len)
+{
+	u32 o = 0;
+	for(u32 i = 0; i < len; i++)
+	{
+		p[o++] = p[i];
+		if(p[i] == 0xFF && i+1 < len && p[i+1] == 0x00)
+			i++;
+	}
+	return o;
+}
+
+static int PutUtf8(u32 c, char *out, int pos, int max)
+{
+	if(c < 0x80) { if(pos+1 >= max) return pos; out[pos++] = c; }
+	else if(c < 0x800) { if(pos+2 >= max) return pos; out[pos++] = 0xC0 | (c>>6); out[pos++] = 0x80 | (c & 0x3F); }
+	else if(c < 0x10000) { if(pos+3 >= max) return pos; out[pos++] = 0xE0 | (c>>12); out[pos++] = 0x80 | ((c>>6) & 0x3F); out[pos++] = 0x80 | (c & 0x3F); }
+	else { if(pos+4 >= max) return pos; out[pos++] = 0xF0 | (c>>18); out[pos++] = 0x80 | ((c>>12) & 0x3F); out[pos++] = 0x80 | ((c>>6) & 0x3F); out[pos++] = 0x80 | (c & 0x3F); }
+	return pos;
+}
+
+// Converts one ID3 text field (first string only) to UTF-8
+static void TextToUtf8(const u8 *p, int len, char *out, int max)
+{
+	int pos = 0;
+	out[0] = 0;
+	if(len < 1) return;
+	int enc = p[0];
+	p++; len--;
+
+	if(enc == 0 || enc == 3) // Latin-1 or UTF-8
+	{
+		for(int i = 0; i < len && p[i]; i++)
+		{
+			if(enc == 3) { if(pos+1 >= max) break; out[pos++] = p[i]; }
+			else pos = PutUtf8(p[i], out, pos, max);
+		}
+	}
+	else // UTF-16 with BOM (1) or UTF-16BE (2)
+	{
+		bool le = false;
+		int i = 0;
+		if(enc == 1 && len >= 2)
+		{
+			if(p[0] == 0xFF && p[1] == 0xFE) { le = true; i = 2; }
+			else if(p[0] == 0xFE && p[1] == 0xFF) { i = 2; }
+		}
+		for(; i+1 < len; i += 2)
+		{
+			u32 c = le ? (p[i] | (p[i+1]<<8)) : ((p[i]<<8) | p[i+1]);
+			if(c == 0) break;
+			if(c >= 0xD800 && c < 0xDC00 && i+3 < len)
+			{
+				u32 c2 = le ? (p[i+2] | (p[i+3]<<8)) : ((p[i+2]<<8) | p[i+3]);
+				c = 0x10000 + ((c - 0xD800) << 10) + (c2 - 0xDC00);
+				i += 2;
+			}
+			pos = PutUtf8(c, out, pos, max);
+		}
+	}
+	out[pos] = 0;
+
+	// trim trailing spaces
+	while(pos > 0 && out[pos-1] == ' ')
+		out[--pos] = 0;
+}
+
+// Picture frame: returns pointer/length of the image data inside the frame
+static bool PictureData(const u8 *p, int len, bool v22, const u8 **img, int *imgLen, int *type)
+{
+	if(len < 4) return false;
+	int enc = p[0];
+	int i = 1;
+	if(v22) i += 3; // 3-char image format
+	else { while(i < len && p[i]) i++; i++; } // mime type
+	if(i >= len) return false;
+	*type = p[i++];
+	// description
+	if(enc == 1 || enc == 2)
+	{
+		while(i+1 < len && (p[i] || p[i+1])) i += 2;
+		i += 2;
+	}
+	else
+	{
+		while(i < len && p[i]) i++;
+		i++;
+	}
+	if(i >= len) return false;
+	*img = p + i;
+	*imgLen = len - i;
+	return true;
+}
+
+// Reads title/artist/album/year and the cover from an MP3's ID3v2 tag.
+// *tag receives a malloc'd buffer that *img points into (free it after decoding).
+static void ReadTags(const char *path, char *title, char *artist, char *album, char *year,
+	u8 **tag, const u8 **img, int *imgLen)
+{
+	title[0] = artist[0] = album[0] = year[0] = 0;
+	*tag = NULL; *img = NULL; *imgLen = 0;
+
+	FILE *f = fopen(path, "rb");
+	if(!f) return;
+
+	u8 hdr[10];
+	if(fread(hdr, 1, 10, f) != 10 || memcmp(hdr, "ID3", 3) != 0)
+	{
+		fclose(f);
+		return;
+	}
+
+	int ver = hdr[3];
+	int flags = hdr[5];
+	u32 size = SyncSafe(hdr+6);
+	if(ver < 2 || ver > 4 || size == 0 || size > TAG_MAX)
+	{
+		fclose(f);
+		return;
+	}
+
+	u8 *buf = (u8 *)malloc(size);
+	if(!buf) { fclose(f); return; }
+	size = fread(buf, 1, size, f);
+	fclose(f);
+
+	if((flags & 0x80) && ver < 4)
+		size = Unsync(buf, size);
+
+	u32 pos = 0;
+	if((flags & 0x40) && ver >= 3 && size >= 4) // extended header
+		pos = (ver == 3) ? Plain32(buf) + 4 : SyncSafe(buf);
+
+	bool v22 = (ver == 2);
+	int idLen = v22 ? 3 : 4;
+	int hdrLen = v22 ? 6 : 10;
+	int bestType = -1;
+
+	while(pos + hdrLen <= size)
+	{
+		u8 *fh = buf + pos;
+		if(fh[0] == 0) break; // padding
+
+		u32 flen;
+		int fflags = 0;
+		if(v22) flen = (fh[3]<<16) | (fh[4]<<8) | fh[5];
+		else if(ver == 4) { flen = SyncSafe(fh+4); fflags = (fh[8]<<8) | fh[9]; }
+		else { flen = Plain32(fh+4); fflags = (fh[8]<<8) | fh[9]; }
+
+		if(flen == 0 || pos + hdrLen + flen > size) break;
+
+		u8 *d = fh + hdrLen;
+		int dlen = flen;
+		bool skip = false;
+
+		if(ver == 3)
+		{
+			if(fflags & 0x00C0) skip = true;           // compressed / encrypted
+			if(fflags & 0x0020) { d++; dlen--; }       // grouping id
+		}
+		else if(ver == 4)
+		{
+			if(fflags & 0x000C) skip = true;           // compressed / encrypted
+			if(fflags & 0x0040) { d++; dlen--; }       // grouping id
+			if(fflags & 0x0001) { d += 4; dlen -= 4; } // data length indicator
+			if(fflags & 0x0002 && dlen > 0) dlen = Unsync(d, dlen);
+		}
+
+		if(!skip && dlen > 0)
+		{
+			char id[5] = {0};
+			memcpy(id, fh, idLen);
+
+			if(!strcmp(id, "TIT2") || !strcmp(id, "TT2"))
+				TextToUtf8(d, dlen, title, 256);
+			else if(!strcmp(id, "TPE1") || !strcmp(id, "TP1"))
+				TextToUtf8(d, dlen, artist, 256);
+			else if(!strcmp(id, "TALB") || !strcmp(id, "TAL"))
+				TextToUtf8(d, dlen, album, 256);
+			else if(!strcmp(id, "TYER") || !strcmp(id, "TDRC") || !strcmp(id, "TYE"))
+			{
+				char tmp[32];
+				TextToUtf8(d, dlen, tmp, sizeof(tmp));
+				strncpy(year, tmp, 4);
+				year[4] = 0;
+			}
+			else if(!strcmp(id, "APIC") || !strcmp(id, "PIC"))
+			{
+				const u8 *pi; int pl, type;
+				if(PictureData(d, dlen, v22, &pi, &pl, &type) && (bestType != 3 || type == 3))
+				{
+					if(bestType == -1 || type == 3)
+					{
+						*img = pi; *imgLen = pl; bestType = type;
+					}
+				}
+			}
+		}
+		pos += hdrLen + flen;
+	}
+
+	if(*img)
+		*tag = buf;
+	else
+		free(buf);
+}
+
+/****************************************************************************
+ * Texture helpers
+ ***************************************************************************/
+
+static inline u32 TexOffset(int x, int y, int padW)
+{
+	return (((y >> 2) << 4) * padW) + ((x >> 2) << 6) + ((((y & 3) << 2) + (x & 3)) << 1);
+}
+
+// Builds a BLURxBLUR RGBA8 texture of averaged colours (bilinear upscaling turns it into a soft blur)
+static u8 *MakeBlurTex(u8 *src, int w, int h)
+{
+	if(!src || w < 8 || h < 8) return NULL;
+	int padW = (w + 3) & ~3;
+
+	float grid[BLUR][BLUR][3];
+	for(int cy = 0; cy < BLUR; cy++)
+	for(int cx = 0; cx < BLUR; cx++)
+	{
+		float r = 0, g = 0, b = 0;
+		int n = 0;
+		for(int sy = 0; sy < 4; sy++)
+		for(int sx = 0; sx < 4; sx++)
+		{
+			int x = (cx * w + (sx * 2 + 1) * w / 8) / BLUR;
+			int y = (cy * h + (sy * 2 + 1) * h / 8) / BLUR;
+			if(x >= w) x = w-1;
+			if(y >= h) y = h-1;
+			u32 o = TexOffset(x, y, padW);
+			r += src[o+1]; g += src[o+32]; b += src[o+33]; n++;
+		}
+		grid[cy][cx][0] = r/n; grid[cy][cx][1] = g/n; grid[cy][cx][2] = b/n;
+	}
+
+	u8 *tex = (u8 *)memalign(32, BLUR*BLUR*4);
+	if(!tex) return NULL;
+
+	for(int y = 0; y < BLUR; y++)
+	for(int x = 0; x < BLUR; x++)
+	{
+		// soften with a 3x3 box filter
+		float c[3] = {0, 0, 0}; int n = 0;
+		for(int dy = -1; dy <= 1; dy++)
+		for(int dx = -1; dx <= 1; dx++)
+		{
+			int xx = x+dx, yy = y+dy;
+			if(xx < 0 || yy < 0 || xx >= BLUR || yy >= BLUR) continue;
+			c[0] += grid[yy][xx][0]; c[1] += grid[yy][xx][1]; c[2] += grid[yy][xx][2]; n++;
+		}
+		u32 o = TexOffset(x, y, BLUR);
+		tex[o] = 255;
+		tex[o+1] = (u8)(c[0]/n);
+		tex[o+32] = (u8)(c[1]/n);
+		tex[o+33] = (u8)(c[2]/n);
+	}
+	DCFlushRange(tex, BLUR*BLUR*4);
+	return tex;
+}
+
+static float Clamp01(float v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
+static float MsSince(u64 t) { return diff_usec(t, gettime()) / 1000.0f; }
+static GXColor Col(u8 r, u8 g, u8 b, u8 a) { GXColor c = {r, g, b, a}; return c; }
+
+/****************************************************************************
+ * GuiArtSaver
+ ***************************************************************************/
+
+GuiArtSaver::GuiArtSaver(GuiImage *fallbackArt)
+{
+	fallback = fallbackArt;
+	mode = ART_REFLECT;
+	startTime = changeTime = textTime = gettime();
+	art = prevArt = NULL;
+	blur = prevBlur = NULL;
+	blurKey = NULL;
+	pendingReady = false;
+	pendingArt = NULL;
+	title[0] = artist[0] = album[0] = year[0] = 0;
+	lastFile[0] = 0;
+	textDirty = false;
+	numLines = 0;
+	dividerX = dividerY = -1;
+	measure = new GuiText(NULL, 20, (GXColor){255, 255, 255, 255});
+	width = screenwidth;
+	height = screenheight;
+	for(int i = 0; i < ARTSAVER_MAX_LINES; i++)
+		lines[i].text = NULL;
+}
+
+GuiArtSaver::~GuiArtSaver()
+{
+	Stop();
+	delete measure;
+}
+
+void GuiArtSaver::Start(int m)
+{
+	mode = m;
+	width = screenwidth;
+	height = screenheight;
+	startTime = changeTime = textTime = gettime();
+	lastFile[0] = 0; // forces Poll() to load the playing song
+	textDirty = true;
+}
+
+void GuiArtSaver::Stop()
+{
+	while(pendingReady) // let a load in progress hand over before freeing
+	{
+		if(pendingArt) { delete pendingArt; pendingArt = NULL; }
+		pendingReady = false;
+	}
+	if(art) { delete art; art = NULL; }
+	if(prevArt) { delete prevArt; prevArt = NULL; }
+	if(blur) { free(blur); blur = NULL; }
+	if(prevBlur) { free(prevBlur); prevBlur = NULL; }
+	blurKey = NULL;
+	ClearText();
+	lastFile[0] = 0;
+}
+
+void GuiArtSaver::Poll()
+{
+	if(pendingReady)
+		return; // the GUI thread hasn't taken the last song yet
+
+	char file[1024];
+	strncpy(file, loadedFile, sizeof(file)-1);
+	file[sizeof(file)-1] = 0;
+
+	if(strcmp(file, lastFile) == 0)
+		return;
+	strcpy(lastFile, file);
+
+	pendingArt = NULL;
+	pendingTitle[0] = pendingArtist[0] = pendingAlbum[0] = pendingYear[0] = 0;
+
+	if(file[0] && strncmp(file, "http", 4) != 0)
+	{
+		u8 *tag; const u8 *img; int imgLen;
+		ReadTags(file, pendingTitle, pendingArtist, pendingAlbum, pendingYear, &tag, &img, &imgLen);
+		if(img && imgLen > 8)
+		{
+			artSaverFullRes = true;
+			GuiImageData *d = new GuiImageData(img, imgLen, GX_TF_RGBA8);
+			artSaverFullRes = false;
+			if(d->GetImage()) pendingArt = d;
+			else delete d;
+		}
+		if(tag) free(tag);
+
+		if(!pendingTitle[0]) // no title tag: use the file name
+		{
+			const char *s = strrchr(file, '/');
+			strncpy(pendingTitle, s ? s+1 : file, 255);
+			pendingTitle[255] = 0;
+			char *dot = strrchr(pendingTitle, '.');
+			if(dot) *dot = 0;
+		}
+	}
+	pendingReady = true;
+}
+
+void GuiArtSaver::TakePending()
+{
+	if(!pendingReady)
+		return;
+
+	if(prevArt) delete prevArt;
+	if(prevBlur) free(prevBlur);
+	prevArt = art;
+	prevBlur = blur;
+	art = pendingArt;
+	blur = NULL;
+	blurKey = NULL;
+	pendingArt = NULL;
+
+	strcpy(title, pendingTitle);
+	strcpy(artist, pendingArtist);
+	strcpy(album, pendingAlbum);
+	strcpy(year, pendingYear);
+	textDirty = true;
+	changeTime = gettime();
+	pendingReady = false;
+}
+
+void GuiArtSaver::ClearText()
+{
+	for(int i = 0; i < ARTSAVER_MAX_LINES; i++)
+	{
+		if(lines[i].text) delete lines[i].text;
+		lines[i].text = NULL;
+	}
+	numLines = 0;
+	dividerX = dividerY = -1;
+}
+
+/****************************************************************************
+ * Text layout: bottom-left corner, styled like the 480x360 cards
+ ***************************************************************************/
+
+#define TITLE_SIZE 30
+#define ARTIST_SIZE 21
+#define INFO_SIZE 18
+
+static int LineHeight(int size) { return size + size/4; }
+
+// Greedy word wrap using the real font metrics. Returns the number of lines written.
+static int TextW(GuiText *m, const char *t) { m->SetText(t); return m->GetTextWidth(); }
+
+static int Wrap(GuiText *measure, const char *text, int size, int maxW, int maxLines, char out[][256])
+{
+	int n = 0;
+	char cur[256] = "";
+	const char *p = text;
+	measure->SetFontSize(size);
+
+	while(n < maxLines)
+	{
+		while(*p == ' ') p++;
+		if(!*p) break;
+		int wl = 0;
+		while(p[wl] && p[wl] != ' ' && wl < 200) wl++;
+
+		char test[512];
+		if(cur[0]) snprintf(test, sizeof(test), "%s %.*s", cur, wl, p);
+		else snprintf(test, sizeof(test), "%.*s", wl, p);
+
+		if(strlen(test) < 256 && TextW(measure, test) <= maxW)
+		{
+			strcpy(cur, test);
+			p += wl;
+		}
+		else if(cur[0])
+		{
+			strcpy(out[n++], cur); // line full: the word starts the next line
+			cur[0] = 0;
+		}
+		else
+		{
+			// one word wider than the column: cut it on a character boundary
+			int len = wl;
+			char part[256];
+			for(;;)
+			{
+				do { len--; } while(len > 1 && (p[len] & 0xC0) == 0x80);
+				if(len > 255) continue;
+				memcpy(part, p, len); part[len] = 0;
+				if(len <= 1 || TextW(measure, part) <= maxW) break;
+			}
+			strcpy(out[n++], part);
+			p += len;
+		}
+	}
+
+	while(*p == ' ') p++;
+	bool more = *p != 0;
+	if(cur[0])
+	{
+		if(n < maxLines) strcpy(out[n++], cur);
+		else more = true;
+	}
+
+	// text left over: end the last line with "..."
+	if(more && n > 0)
+	{
+		char *last = out[n-1];
+		char tmp[300];
+		for(;;)
+		{
+			snprintf(tmp, sizeof(tmp), "%s...", last);
+			int len = strlen(last);
+			if(len < 2 || TextW(measure, tmp) <= maxW) break;
+			do { len--; } while(len > 1 && (last[len] & 0xC0) == 0x80);
+			last[len] = 0;
+			while(len > 0 && last[len-1] == ' ') last[--len] = 0;
+		}
+		strncpy(last, tmp, 255); last[255] = 0;
+	}
+	return n;
+}
+
+int GuiArtSaver::ArtLeft()
+{
+	int a = ArtSize();
+	int x = (screenwidth - a) / 2 + 40;
+	int minX = Margin() + 250 + 24;
+	if(x < minX) x = minX;
+	if(x + a > screenwidth - 30) x = screenwidth - 30 - a;
+	return x;
+}
+
+int GuiArtSaver::ArtSize() { return screenwidth > 700 ? 300 : 280; }
+int GuiArtSaver::Margin() { return screenwidth > 700 ? 52 : 40; }
+
+void GuiArtSaver::LayoutText()
+{
+	ClearText();
+	textDirty = false;
+	textTime = gettime();
+	if(!title[0])
+		return;
+
+	int x = Margin();
+	int maxW = (mode == ART_REFLECT) ? ArtLeft() - x - 28 : screenwidth - 2*x;
+	if(maxW > 470) maxW = 470;
+
+	char tl[3][256], al[2][256], bl[2][256];
+	int nt = Wrap(measure, title, TITLE_SIZE, maxW, 3, tl);
+	int na = artist[0] ? Wrap(measure, artist, ARTIST_SIZE, maxW, 2, al) : 0;
+	int nb = album[0] ? Wrap(measure, album, INFO_SIZE, maxW, 2, bl) : 0;
+	bool hasInfo = nb > 0 || year[0];
+
+	int total = nt * LineHeight(TITLE_SIZE);
+	if(na) total += 6 + na * LineHeight(ARTIST_SIZE);
+	if(hasInfo) total += 14 + 2 + 12 + nb * LineHeight(INFO_SIZE) + (year[0] ? LineHeight(INFO_SIZE) : 0);
+
+	int y = screenheight - 44 - total;
+	GXColor white = {255, 255, 255, 255};
+	GXColor light = {210, 210, 210, 255};
+	GXColor grey = {178, 178, 178, 255};
+
+	#define ADD_LINE(str, sz, col, isBold) \
+		if(numLines < ARTSAVER_MAX_LINES) { \
+			GuiText *t = new GuiText(str, sz, col); \
+			t->SetAlignment(ALIGN_LEFT, ALIGN_TOP); \
+			t->SetParent(this); \
+			lines[numLines].text = t; lines[numLines].x = x; lines[numLines].y = y; \
+			lines[numLines].bold = isBold; lines[numLines].color = col; numLines++; }
+
+	for(int i = 0; i < nt; i++) { ADD_LINE(tl[i], TITLE_SIZE, white, true); y += LineHeight(TITLE_SIZE); }
+	if(na) y += 6;
+	for(int i = 0; i < na; i++) { ADD_LINE(al[i], ARTIST_SIZE, light, false); y += LineHeight(ARTIST_SIZE); }
+	if(hasInfo)
+	{
+		y += 14;
+		dividerX = x; dividerY = y;
+		y += 2 + 12;
+		for(int i = 0; i < nb; i++) { ADD_LINE(bl[i], INFO_SIZE, grey, false); y += LineHeight(INFO_SIZE); }
+		if(year[0]) { ADD_LINE(year, INFO_SIZE, grey, false); }
+	}
+	#undef ADD_LINE
+}
+
+void GuiArtSaver::DrawText(u8 a)
+{
+	for(int i = 0; i < numLines; i++)
+	{
+		GuiText *t = lines[i].text;
+		GXColor c = lines[i].color;
+		// soft drop shadow, then the text (twice, 1 px apart, for a bold title)
+		t->SetColor((GXColor){0, 0, 0, 255});
+		t->SetAlpha(a * 140 / 255);
+		t->SetPosition(lines[i].x + 2, lines[i].y + 2);
+		t->Draw();
+		t->SetColor(c);
+		t->SetAlpha(a);
+		t->SetPosition(lines[i].x, lines[i].y);
+		t->Draw();
+		if(lines[i].bold)
+		{
+			t->SetPosition(lines[i].x + 1, lines[i].y);
+			t->Draw();
+		}
+	}
+	if(dividerY >= 0)
+		Menu_DrawGradient(dividerX, dividerY, 34, 2, Col(120, 120, 120, a), Col(120, 120, 120, a));
+}
+
+/****************************************************************************
+ * Drawing
+ ***************************************************************************/
+
+void GuiArtSaver::DrawArt(u8 *data, int w, int h, u8 *bl, u8 a, float panMs)
+{
+	if(!data || w <= 0 || h <= 0)
+		return;
+
+	int sw = screenwidth, sh = screenheight;
+
+	if(mode == ART_PAN)
+	{
+		float dw = sw, dh = (float)sw * h / w;
+		float y;
+		if(dh > sh)
+		{
+			float phase = fmodf(panMs / 1000.0f, 2*PAN_SECONDS) / (2*PAN_SECONDS);
+			float e = (1 - cosf(phase * 2 * M_PI)) / 2; // 0 -> 1 -> 0, easing at both ends
+			y = -(dh - sh) * e;
+		}
+		else
+			y = (sh - dh) / 2;
+		Menu_DrawTexRegion(0, y, dw, dh, data, w, h, GX_TF_RGBA8, 0, 0, 1, 1, Col(255, 255, 255, a), Col(255, 255, 255, a));
+		return;
+	}
+
+	// ART_REFLECT: blurred backdrop filling the screen
+	if(bl)
+	{
+		float s = sw > sh ? sw : sh;
+		Menu_DrawTexRegion((sw - s)/2, (sh - s)/2, s, s, bl, BLUR, BLUR, GX_TF_RGBA8, 0, 0, 1, 1,
+			Col(105, 105, 105, a), Col(70, 70, 70, a));
+	}
+
+	// the cover, bottom-aligned in a square box
+	int A = ArtSize();
+	float dw = A, dh = (float)A * h / w;
+	if(dh > A) { dh = A; dw = (float)A * w / h; }
+	float x = ArtLeft() + (A - dw) / 2;
+	float y = 30 + (A - dh);
+	Menu_DrawTexRegion(x, y, dw, dh, data, w, h, GX_TF_RGBA8, 0, 0, 1, 1, Col(255, 255, 255, a), Col(255, 255, 255, a));
+
+	// mirrored reflection that fades out: alpha = 0.38 * (1-t)^1.6, drawn in strips
+	float R = A * 0.36f;
+	float ry = y + dh + 3;
+	const int N = 10;
+	for(int i = 0; i < N; i++)
+	{
+		float t0 = (float)i / N, t1 = (float)(i+1) / N;
+		float a0 = 0.38f * powf(1 - t0, 1.6f), a1 = 0.38f * powf(1 - t1, 1.6f);
+		float v0 = 1 - t0 * R / dh, v1 = 1 - t1 * R / dh;
+		Menu_DrawTexRegion(x, ry + t0*R, dw, (t1 - t0)*R, data, w, h, GX_TF_RGBA8, 0, v0, 1, v1,
+			Col(255, 255, 255, (u8)(a * a0)), Col(255, 255, 255, (u8)(a * a1)));
+	}
+}
+
+void GuiArtSaver::Draw()
+{
+	if(!this->IsVisible())
+		return;
+
+	TakePending();
+	if(textDirty)
+		LayoutText();
+
+	int sw = screenwidth, sh = screenheight;
+	float since = MsSince(startTime);
+
+	// current cover: the embedded art, or the browser thumbnail when the song has none
+	u8 *data; int w, h;
+	if(art) { data = art->GetImage(); w = art->GetWidth(); h = art->GetHeight(); }
+	else if(fallback) { data = fallback->GetImage(); w = fallback->GetWidth(); h = fallback->GetHeight(); }
+	else { data = NULL; w = h = 0; }
+
+	if(mode == ART_REFLECT && data && (!blur || blurKey != data))
+	{
+		if(blur) free(blur);
+		blur = MakeBlurTex(data, w, h);
+		blurKey = data;
+	}
+
+	Menu_DrawGradient(0, 0, sw, sh, Col(0, 0, 0, 255), Col(0, 0, 0, 255));
+
+	float f = Clamp01(MsSince(changeTime) / FADE_MS);
+	if(f < 1 && prevArt && prevArt->GetImage())
+		DrawArt(prevArt->GetImage(), prevArt->GetWidth(), prevArt->GetHeight(), prevBlur, 255, since);
+	DrawArt(data, w, h, blur, (u8)(255 * (prevArt ? f : 1)), since);
+
+	if(mode == ART_PAN) // darken the bottom so the text stays readable
+		Menu_DrawGradient(0, sh * 0.42f, sw, sh * 0.58f + 1, Col(0, 0, 0, 0), Col(0, 0, 0, 215));
+
+	DrawText((u8)(255 * Clamp01(MsSince(textTime) / TEXT_FADE_MS)));
+
+	// fade in from black when the screensaver starts
+	float g = Clamp01(since / START_FADE_MS);
+	if(g < 1)
+		Menu_DrawGradient(0, 0, sw, sh, Col(0, 0, 0, (u8)(255 * (1 - g))), Col(0, 0, 0, (u8)(255 * (1 - g))));
+}

@@ -36,6 +36,7 @@
 #include "utils/http.h"
 #include "utils/playlog.h"
 #include "filelist.h"
+#include "artsaver.h"
 
 extern "C" {
 #include "mplayer/stream/url.h"
@@ -480,6 +481,7 @@ static GuiImage *thumbImg;
 bool isAnisonFM = false;
 bool artSettingsChanged = false; // fixes delay when changing settings in real time.
 int thumbHeight = 188;
+static GuiArtSaver *artSaver = NULL; // Tim's build: Cover + Reflection / Full Screen Pan screensavers
 
 static void *ScreensaverThread(void *arg)
 {
@@ -521,6 +523,29 @@ static void *ScreensaverThread(void *arg)
 
 		static bool correctss;
 		oldWindow->Remove(thumbImg);
+
+		// Tim's build: full-screen cover screensavers for music
+		bool artMode = (WiiSettings.screensaverArt == ART_REFLECT || WiiSettings.screensaverArt == ART_PAN)
+			&& thumbImg != NULL && audiobarNowPlayingBtn->IsVisible() && wiiAudioOnly()
+			&& menuCurrent != MENU_BROWSE_VIDEOS;
+		int savedX = w.GetLeft(), savedY = w.GetTop();
+
+		if(artMode) {
+			if(!artSaver)
+				artSaver = new GuiArtSaver(thumbImg);
+			selectLoadedFile = true;
+			FindFile(); // the playing file's thumbnail is the fallback when it has no embedded art
+			foundArt = false;
+			w.Remove(&logoLargeImg);
+			w.Remove(audiobarNowPlayingBtn);
+			w.Remove(thumbImg);
+			artSaver->Start(WiiSettings.screensaverArt);
+			artSaver->Poll();
+			w.Append(artSaver);
+			w.SetPosition(0, 0);
+			dontdim = true;
+			correctss = false;
+		} else {
 		if(thumbImg != NULL && audiobarNowPlayingBtn->IsVisible() && WiiSettings.screensaverArt) {
 			selectLoadedFile = true;
 			FindFile();
@@ -678,6 +703,7 @@ static void *ScreensaverThread(void *arg)
 			w.Append(&logoLargeImg);
 			correctss = false;
 		}
+		} // !artMode
 		
 		mainWindow = &w;
 		ResumeGui();
@@ -721,6 +747,8 @@ static void *ScreensaverThread(void *arg)
 					goto done;
 				usleep(THREAD_SLEEP);
 				threadsleep -= THREAD_SLEEP;
+				if(artMode)
+					artSaver->Poll(); // picks up the next song's cover and tags
 				
 				// For video showcase
 			/*	if(userInput[0].pad.btns_d & PAD_TRIGGER_Z) {
@@ -736,6 +764,7 @@ static void *ScreensaverThread(void *arg)
 				} */
 			}
 
+			if(!artMode) {
 		//	for(j=1;j<4;++j)
 			//	audiobarNowPlaying[j]->GetTextWidth();
 			int al;
@@ -842,6 +871,8 @@ static void *ScreensaverThread(void *arg)
 			} else
 				w.SetPosition(x, y);
 
+			} // !artMode
+
 			if(WiiSettings.inactivityShutdown > 0 && 
 				!(wiiAudioOnly() && !wiiIsPaused()) &&
 				diff_sec(ssTimer, gettime()) > (u32)(WiiSettings.inactivityShutdown*3600))
@@ -856,6 +887,11 @@ done:
 
 		//artwork
 		w.Remove(thumbImg);
+		if(artMode) {
+			w.Remove(artSaver);
+			artSaver->Stop();
+			w.SetPosition(savedX, savedY);
+		}
 
 		// To fix cover art appearing in the credits screen, exit immediately.
 		if(creditsThreadHalt == 0)
@@ -1175,7 +1211,12 @@ static void *GuiThread (void *arg)
 
 		if(mainWindow->GetState() != STATE_DISABLED)
 		{
-			if(userInput[0].wpad->btns_d & (WPAD_BUTTON_1 | WPAD_CLASSIC_BUTTON_X) ||
+			if(menuCurrent == MENU_BROWSE_MUSIC && (userInput[0].wpad->btns_d & WPAD_BUTTON_1) && screensaverThreadHalt != 0)
+			{
+				// Screensaver button: starts as soon as the remote is idle (button released)
+				ssStartNow = true;
+			}
+			else if(userInput[0].wpad->btns_d & (WPAD_BUTTON_1 | WPAD_CLASSIC_BUTTON_X) ||
 					userInput[0].pad.btns_d & PAD_TRIGGER_R || userInput[0].cpad.data.down & CTR_BUTTON_R)
 			{
 				int newMenu = menuCurrent + 1;
@@ -5516,7 +5557,7 @@ static void MenuSettingsMusic()
 				break;
 			case 1:
 				WiiSettings.screensaverArt++;
-				if(WiiSettings.screensaverArt > ART_FULL_ALT)
+				if(WiiSettings.screensaverArt > ART_PAN)
 					WiiSettings.screensaverArt = 0;
 				break;
 			case 2:
@@ -5560,6 +5601,8 @@ static void MenuSettingsMusic()
 				case ART_SIDE:		sprintf(options.value[1], "Side"); break;
 				case ART_FULL:		sprintf(options.value[1], "Full"); break;
 				case ART_FULL_ALT:	sprintf(options.value[1], "Full Alt"); break;
+				case ART_REFLECT:	sprintf(options.value[1], "Cover + Reflection"); break;
+				case ART_PAN:		sprintf(options.value[1], "Full Screen Pan"); break;
 			}
 			sprintf(options.value[2], "%04d", WiiSettings.nativeLoops);
 			snprintf(options.value[3], 60, "%s", WiiSettings.musicFolder);

@@ -22,7 +22,9 @@ enum {
 	ART_TOP,
 	ART_SIDE,
 	ART_FULL,
-	ART_FULL_ALT
+	ART_FULL_ALT,
+	ART_REFLECT,	// Tim's build: cover + reflection over a blurred backdrop, text bottom-left
+	ART_PAN		// Tim's build: cover fills the width and pans up and down, text bottom-left
 };
 
 enum {

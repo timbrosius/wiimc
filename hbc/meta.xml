@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <app version="1">
   <name>WiiMC (Tim's build)</name>
-  <version>3.0.0-tim1</version>
+  <version>3.0.0-tim2</version>
   <coder>Tantric, rodries, SuperrSonic, Tim</coder>
   <release_date>20261202</release_date>
   <ahb_access/>
@@ -10,6 +10,9 @@
 - Music: press + on the ".." row to queue or unqueue a whole folder
 - Music: press 1 to start the screensaver right away
 - Larger memory pool for long folders and queues
+- Two new music screensavers (Settings > Music > Screensaver Art):
+  Cover + Reflection, and Full Screen Pan. Both use the cover
+  embedded in the playing MP3 and show the song in the bottom left.
 
 Install in apps/wiimc-custom. Settings are shared with apps/wiimc.</long_description>
   <arguments>

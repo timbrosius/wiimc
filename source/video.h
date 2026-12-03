@@ -28,6 +28,8 @@ void ResetVideo_Menu();
 void Menu_Render();
 void Menu_DrawImg(f32 xpos, f32 ypos, u16 width, u16 height, u8 data[], f32 degrees, f32 scaleX, f32 scaleY, u8 alphaF, u8 format);
 void Menu_DrawRectangle(f32 x, f32 y, f32 width, f32 height, GXColor color, u8 filled);
+void Menu_DrawTexRegion(f32 x, f32 y, f32 w, f32 h, u8 data[], u16 texW, u16 texH, u8 format, f32 u0, f32 v0, f32 u1, f32 v1, GXColor top, GXColor bottom);
+void Menu_DrawGradient(f32 x, f32 y, f32 w, f32 h, GXColor top, GXColor bottom);
 int DrawMPlayerGui();
 void SetMplTiled();
 void SetMplTiledOff();
