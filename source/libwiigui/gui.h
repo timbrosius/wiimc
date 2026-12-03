@@ -1113,6 +1113,7 @@ class GuiFileBrowser : public GuiElement
 		void TriggerUpdate();
 		void Update(GuiTrigger * t);
 		GuiButton * fileList[FILE_PAGESIZE];
+		bool pinFirst; //!< keep the ".." row on screen as the top row while the list is scrolled
 	protected:
 		void MakeEntry(int i);
 		GuiText * fileListText[FILE_PAGESIZE];

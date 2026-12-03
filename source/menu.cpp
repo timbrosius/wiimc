@@ -3568,6 +3568,9 @@ static void MenuBrowse(int menu)
 		fileBrowser = new GuiFileBrowser(screenwidth, pagesize);
 	}
 
+	// Music: keep the ".." row (Select All with +) on screen while scrolling
+	fileBrowser->pinFirst = (menu == MENU_BROWSE_MUSIC);
+
 	fileBrowser->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 	fileBrowser->SetPosition(0, 90);
 

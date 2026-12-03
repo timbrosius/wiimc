@@ -11,8 +11,17 @@
 #include "gui.h"
 #include "filebrowser.h"
 
+// The ".." row can be pinned: while the list is scrolled (pageIndex > 0) row 0
+// keeps showing the first entry and rows 1..size-1 show entries pageIndex+1 onward.
+static inline bool CanPinTop(bool pinFirst, int size)
+{
+	return pinFirst && size > 2 && browser.first && browser.first->file &&
+		strcmp(browser.first->file, "..") == 0;
+}
+
 GuiFileBrowser::GuiFileBrowser(int w, int s)
 {
+	pinFirst = false;
 	width = w;
 	height = s*32;
 	size = s;
@@ -259,6 +268,20 @@ void GuiFileBrowser::TriggerUpdate()
 	{
 		int pos = browser.selIndex->pos - browser.pageIndex;
 
+		if(CanPinTop(pinFirst, size) && browser.pageIndex > 0)
+		{
+			if(browser.selIndex == browser.first)
+			{
+				pos = 0;
+			}
+			else if(pos == 0)
+			{
+				// this entry sits behind the pinned row: scroll up one so it shows
+				--browser.pageIndex;
+				pos = 1;
+			}
+		}
+
 		if(pos >= 0 && pos < size)
 			selectedItem = pos;
 	}
@@ -329,6 +352,9 @@ void GuiFileBrowser::Update(GuiTrigger * t)
 	int position = 0;
 	int positionWiimote = 0;
 	int newIndex;
+	const bool canPin = CanPinTop(pinFirst, size);
+	const bool wasPinned = canPin && browser.pageIndex > 0;
+	const int pageStep = canPin ? size-1 : size; // a pinned top row leaves one row fewer for songs
 
 	arrowUpBtn->Update(t);
 	arrowDownBtn->Update(t);
@@ -393,7 +419,7 @@ void GuiFileBrowser::Update(GuiTrigger * t)
 	{
 		if(browser.pageIndex < browser.numEntries && browser.numEntries > size)
 		{
-			newIndex = browser.pageIndex + size;
+			newIndex = browser.pageIndex + pageStep;
 			if(newIndex+size >= browser.numEntries)
 				newIndex = browser.numEntries-size;
 
@@ -408,7 +434,7 @@ void GuiFileBrowser::Update(GuiTrigger * t)
 	{
 		if(browser.pageIndex > 0)
 		{
-			newIndex = browser.pageIndex - size;
+			newIndex = browser.pageIndex - pageStep;
 
 			if(newIndex < 0)
 				newIndex = 0;
@@ -436,7 +462,16 @@ void GuiFileBrowser::Update(GuiTrigger * t)
 	}
 	else if(t->Up())
 	{
-		if(selectedItem == 0 &&	browser.pageIndex + selectedItem > 0)
+		if(canPin && browser.pageIndex > 0 && selectedItem <= 1)
+		{
+			// row 0 is the pinned ".." row: from the first song row, scroll the list up
+			if(selectedItem == 1)
+			{
+				--browser.pageIndex;
+				listChanged = true;
+			}
+		}
+		else if(selectedItem == 0 &&	browser.pageIndex + selectedItem > 0)
 		{
 			// move list up by 1
 			--browser.pageIndex;
@@ -447,6 +482,14 @@ void GuiFileBrowser::Update(GuiTrigger * t)
 			fileList[selectedItem]->ResetState();
 			fileList[--selectedItem]->SetState(STATE_SELECTED, -1);
 		}
+	}
+
+	// the top row has just become the pinned ".." row: keep the selection on a song
+	if(canPin && !wasPinned && browser.pageIndex > 0 && selectedItem == 0)
+	{
+		fileList[0]->ResetState();
+		selectedItem = 1;
+		fileList[1]->SetState(STATE_SELECTED, -1);
 	}
 
 	if(listChanged)
@@ -481,7 +524,8 @@ void GuiFileBrowser::Update(GuiTrigger * t)
 		}
 	}
 
-	BROWSERENTRY *entry = PositionToEntry(&browser, browser.pageIndex);
+	const bool pinned = canPin && browser.pageIndex > 0;
+	BROWSERENTRY *entry = pinned ? browser.first : PositionToEntry(&browser, browser.pageIndex);
 	char disp[255];
 
 	for(int i=0; i<size ; ++i)
@@ -573,7 +617,13 @@ void GuiFileBrowser::Update(GuiTrigger * t)
 			fileListText[i]->SetScroll(SCROLL_HORIZONTAL);
 		else
 			fileListText[i]->SetScroll(SCROLL_NONE);
-		if(entry) entry = entry->next;
+		if(entry)
+		{
+			if(pinned && i == 0)
+				entry = PositionToEntry(&browser, browser.pageIndex + 1);
+			else
+				entry = entry->next;
+		}
 	}
 
 	// update the location of the scroll box based on the position in the file list
