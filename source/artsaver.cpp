@@ -17,6 +17,8 @@
 #include "settings.h"
 #include "video.h"
 #include "wiimc.h"
+#include "utils/mem2_manager.h"
+#include "utils/jmemsrc.h"
 
 bool artSaverFullRes = false; // read by DecodeJPEG: keep covers at full resolution (up to 640 px)
 
@@ -25,7 +27,9 @@ bool artSaverFullRes = false; // read by DecodeJPEG: keep covers at full resolut
 #define TEXT_FADE_MS 600
 #define START_FADE_MS 700
 #define PAN_SECONDS 30.0f     // each direction
-#define TAG_MAX (2*1024*1024)
+#define TAG_MAX (640*1024)   // tags bigger than this (huge covers) are skipped
+#define SLOT_BYTES (ARTSAVER_MAX_SIZE*ARTSAVER_MAX_SIZE*4)
+#define SETTLE_US 2000000     // wait this long after a song starts before loading its cover
 
 /****************************************************************************
  * ID3 tag reading
@@ -156,7 +160,7 @@ static void ReadTags(const char *path, char *title, char *artist, char *album, c
 		return;
 	}
 
-	u8 *buf = (u8 *)malloc(size);
+	u8 *buf = (u8 *)mem2_malloc(size, MEM2_PICTURE);
 	if(!buf) { fclose(f); return; }
 	size = fread(buf, 1, size, f);
 	fclose(f);
@@ -239,7 +243,7 @@ static void ReadTags(const char *path, char *title, char *artist, char *album, c
 	if(*img)
 		*tag = buf;
 	else
-		free(buf);
+		mem2_free(buf, MEM2_PICTURE);
 }
 
 /****************************************************************************
@@ -318,11 +322,13 @@ GuiArtSaver::GuiArtSaver(GuiImage *fallbackArt)
 	frameSince = frameFade = frameTextFade = 0;
 	retries = 0;
 	retryTime = 0;
-	art = prevArt = NULL;
+	art.data = prevArt.data = pendingArt.data = NULL;
+	slot[0] = slot[1] = NULL;
+	fileSeen = 0;
+	waitFile[0] = 0;
 	blur = prevBlur = NULL;
 	blurKey = NULL;
 	pendingReady = false;
-	pendingArt = NULL;
 	title[0] = artist[0] = album[0] = year[0] = 0;
 	lastFile[0] = 0;
 	textDirty = false;
@@ -350,18 +356,19 @@ void GuiArtSaver::Start(int m)
 	frameTime = 0;
 	retries = 0;
 	lastFile[0] = 0; // forces Poll() to load the playing song
+	waitFile[0] = 0;
+	for(int i = 0; i < 2; i++)
+		if(!slot[i])
+			slot[i] = (u8 *)mem2_memalign(32, SLOT_BYTES, MEM2_PICTURE);
 	textDirty = true;
 }
 
 void GuiArtSaver::Stop()
 {
-	while(pendingReady) // let a load in progress hand over before freeing
-	{
-		if(pendingArt) { delete pendingArt; pendingArt = NULL; }
-		pendingReady = false;
-	}
-	if(art) { delete art; art = NULL; }
-	if(prevArt) { delete prevArt; prevArt = NULL; }
+	pendingReady = false;
+	pendingArt.data = NULL;
+	art.data = NULL;      // the two cover buffers stay allocated for next time
+	prevArt.data = NULL;
 	if(blur) { free(blur); blur = NULL; }
 	if(prevBlur) { free(prevBlur); prevBlur = NULL; }
 	blurKey = NULL;
@@ -377,15 +384,38 @@ void GuiArtSaver::Poll()
 	char file[1024];
 	strncpy(file, loadedFile, sizeof(file)-1);
 	file[sizeof(file)-1] = 0;
+	u64 now = gettime();
 
-	bool same = strcmp(file, lastFile) == 0;
-	if(same && !(retries > 0 && diff_usec(retryTime, gettime()) > 1000000))
-		return;
-	if(!same)
+	if(strcmp(file, lastFile) == 0)
+	{
+		if(!(retries > 0 && diff_usec(retryTime, now) > 1000000))
+			return;
+	}
+	else
+	{
 		retries = 0;
-	strcpy(lastFile, file);
+		// A new song: let MPlayer finish opening it before reading the file ourselves
+		// (not needed for the screensaver's first load, when the song is already playing)
+		if(lastFile[0])
+		{
+			if(strcmp(file, waitFile) != 0)
+			{
+				strcpy(waitFile, file);
+				fileSeen = now;
+				return;
+			}
+			if(diff_usec(fileSeen, now) < SETTLE_US)
+				return;
+		}
+	}
 
-	pendingArt = NULL;
+	// decode into the buffer that isn't on screen, once the last crossfade has finished
+	if(prevArt.data || !slot[0] || !slot[1])
+		return;
+	u8 *dst = (art.data == slot[0]) ? slot[1] : slot[0];
+
+	strcpy(lastFile, file);
+	pendingArt.data = NULL;
 	pendingTitle[0] = pendingArtist[0] = pendingAlbum[0] = pendingYear[0] = 0;
 
 	if(file[0] && strncmp(file, "http", 4) != 0)
@@ -393,15 +423,21 @@ void GuiArtSaver::Poll()
 		u8 *tag; const u8 *img; int imgLen;
 		ReadTags(file, pendingTitle, pendingArtist, pendingAlbum, pendingYear, &tag, &img, &imgLen);
 		bool failed = false;
-		if(img && imgLen > 8)
+		if(img && imgLen > 8 && img[0] == 0xFF && img[1] == 0xD8) // JPEG covers only
 		{
+			int w = 0, h = 0;
 			artSaverFullRes = true;
-			GuiImageData *d = new GuiImageData(img, imgLen, GX_TF_RGBA8);
+			u8 *r = DecodeJPEG(img, imgLen, &w, &h, dst);
 			artSaverFullRes = false;
-			if(d->GetImage()) pendingArt = d;
-			else { delete d; failed = true; } // usually out of memory: try again shortly
+			if(r && w > 0 && h > 0 && w <= ARTSAVER_MAX_SIZE && h <= ARTSAVER_MAX_SIZE)
+			{
+				DCFlushRange(dst, SLOT_BYTES);
+				pendingArt.data = dst; pendingArt.w = w; pendingArt.h = h;
+			}
+			else
+				failed = true;
 		}
-		if(tag) free(tag);
+		if(tag) mem2_free(tag, MEM2_PICTURE);
 
 		if(failed && retries < 5)
 		{
@@ -428,14 +464,13 @@ void GuiArtSaver::TakePending()
 	if(!pendingReady)
 		return;
 
-	if(prevArt) delete prevArt;
 	if(prevBlur) free(prevBlur);
 	prevArt = art;
 	prevBlur = blur;
 	art = pendingArt;
 	blur = NULL;
 	blurKey = NULL;
-	pendingArt = NULL;
+	pendingArt.data = NULL;
 
 	strcpy(title, pendingTitle);
 	strcpy(artist, pendingArtist);
@@ -726,7 +761,7 @@ void GuiArtSaver::Draw()
 
 	// current cover: the embedded art, or the browser thumbnail when the song has none
 	u8 *data; int w, h;
-	if(art) { data = art->GetImage(); w = art->GetWidth(); h = art->GetHeight(); }
+	if(art.data) { data = art.data; w = art.w; h = art.h; }
 	else if(fallback) { data = fallback->GetImage(); w = fallback->GetWidth(); h = fallback->GetHeight(); }
 	else { data = NULL; w = h = 0; }
 
@@ -741,14 +776,15 @@ void GuiArtSaver::Draw()
 		Menu_DrawGradient(0, 0, sw, sh, Col(0, 0, 0, 255), Col(0, 0, 0, 255));
 
 	float f = frameFade;
-	if(f >= 1 && prevArt) // crossfade finished: free the old cover's memory
+	if(f >= 1 && prevArt.data) // crossfade finished: its buffer can take the next cover
 	{
-		delete prevArt; prevArt = NULL;
+		prevArt.data = NULL;
 		if(prevBlur) { free(prevBlur); prevBlur = NULL; }
 	}
-	if(f < 1 && prevArt && prevArt->GetImage())
-		DrawArt(prevArt->GetImage(), prevArt->GetWidth(), prevArt->GetHeight(), prevBlur, 255, since);
-	DrawArt(data, w, h, blur, (u8)(255 * (prevArt ? f : 1)), since);
+	bool fading = f < 1 && prevArt.data;
+	if(fading)
+		DrawArt(prevArt.data, prevArt.w, prevArt.h, prevBlur, 255, since);
+	DrawArt(data, w, h, blur, (u8)(255 * (fading ? f : 1)), since);
 
 	if(mode == ART_PAN) // darken the bottom so the text stays readable
 		Menu_DrawGradient(0, sh * 0.42f, sw, sh * 0.58f + 1, Col(0, 0, 0, 0), Col(0, 0, 0, 215));

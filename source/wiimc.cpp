@@ -1139,6 +1139,7 @@ int main(int argc, char *argv[])
 	AddMem2Area (7.5*1024*1024, MEM2_GUI);
 	AddMem2Area (5*1024*1024, MEM2_OTHER); // vars + ttf
 	AddMem2Area (.125*1024*1024, MEM2_DESC); // desc test
+	AddMem2Area (3.5*1024*1024, MEM2_PICTURE); // Tim's build: screensaver covers (artsaver.cpp)
 
 	GX_AllocTextureMemory();
 

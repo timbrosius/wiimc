@@ -449,9 +449,9 @@ u8 * DecodeJPEG(const u8 *src, u32 len, int *width, int *height, u8 *dstPtr)
 	if(fullRes) {
 		// Tim's build: full-screen screensaver covers keep their resolution (max 640 px)
 		int mx = output_width > output_height ? output_width : output_height;
-		if(mx > 640) {
-			output_width = output_width * 640 / mx;
-			output_height = output_height * 640 / mx;
+		if(mx > 448) { // GuiArtSaver's cover buffers hold up to 448x448
+			output_width = output_width * 448 / mx;
+			output_height = output_height * 448 / mx;
 		}
 	}
 	else if(output_width == 185)
@@ -490,7 +490,7 @@ u8 * DecodeJPEG(const u8 *src, u32 len, int *width, int *height, u8 *dstPtr)
 
 	stuffer.stride = output_width * cinfo.output_components;
 
-	u8 *tmpData = fullRes ? (u8 *)mem2_malloc(stuffer.stride * output_height, MEM2_GUI)
+	u8 *tmpData = fullRes ? (u8 *)mem2_malloc(stuffer.stride * output_height, MEM2_PICTURE)
 	                      : (u8 *)jpg_malloc(stuffer.stride * output_height);
 	JSAMPROW row_pointer[1];
 	row_pointer[0] = (u8 *)jpg_malloc(cinfo.output_width * cinfo.output_components);
@@ -508,7 +508,7 @@ u8 * DecodeJPEG(const u8 *src, u32 len, int *width, int *height, u8 *dstPtr)
 		if(row_pointer[0])
 			jpg_free(row_pointer[0]);
 		if(tmpData) {
-			if(fullRes) mem2_free(tmpData, MEM2_GUI);
+			if(fullRes) mem2_free(tmpData, MEM2_PICTURE);
 			else jpg_free(tmpData);
 		}
 		if(scaler)
@@ -528,7 +528,7 @@ u8 * DecodeJPEG(const u8 *src, u32 len, int *width, int *height, u8 *dstPtr)
 	jpeg_finish_decompress(&cinfo);
 	jpeg_destroy_decompress(&cinfo);
 	jpg_free(row_pointer[0]);
-	if(fullRes) mem2_free(tmpData, MEM2_GUI);
+	if(fullRes) mem2_free(tmpData, MEM2_PICTURE);
 	else jpg_free(tmpData);
 	return dst;
 }

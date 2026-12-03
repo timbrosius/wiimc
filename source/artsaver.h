@@ -16,6 +16,7 @@
 #include "libwiigui/gui.h"
 
 #define ARTSAVER_MAX_LINES 8
+#define ARTSAVER_MAX_SIZE 448   // covers are decoded at up to 448x448
 
 class GuiArtSaver : public GuiElement
 {
@@ -51,19 +52,25 @@ class GuiArtSaver : public GuiElement
 		u64 frameTime;           // animation values are computed once per frame
 		float frameSince, frameFade, frameTextFade;
 
-		GuiImageData *art;       // current cover (embedded art), or NULL to use the fallback
-		GuiImageData *prevArt;   // previous cover while crossfading
+		// Covers live in two fixed buffers in their own memory area (MEM2_PICTURE), so loading
+		// a cover never competes with MPlayer or the GUI for memory
+		struct Cover { u8 *data; int w, h; };
+		u8 *slot[2];
+		Cover art;               // current cover (embedded art); data NULL = use the fallback
+		Cover prevArt;           // previous cover while crossfading
 		u8 *blur;                // tiny blurred copy of the cover for the backdrop
 		u8 *prevBlur;
 		u8 *blurKey;             // image the current blur was made from
 
 		// handoff from the screensaver thread to the GUI thread
 		volatile bool pendingReady;
-		GuiImageData *pendingArt;
+		Cover pendingArt;
+		u64 fileSeen;            // when the playing file changed (loading waits for MPlayer to settle)
 		char pendingTitle[256], pendingArtist[256], pendingAlbum[256], pendingYear[16];
 
 		char title[256], artist[256], album[256], year[16];
 		char lastFile[1024];
+		char waitFile[1024];
 		int retries;             // cover decode retries for the current song
 		u64 retryTime;
 		bool textDirty;
