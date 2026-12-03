@@ -37,6 +37,22 @@ jobs:
         path: |
           dist/WiiMC/
 
+    - name: Symbols for reading crash screens
+      if: ${{ matrix.image == 'Wii' }}
+      run: |
+        mkdir -p dist/debug
+        NM=$(command -v powerpc-eabi-nm || echo "${DEVKITPPC:-/opt/devkitpro/devkitPPC}/bin/powerpc-eabi-nm")
+        "$NM" -n -C executables/wiimc.elf > dist/debug/symbols.txt
+        sha1sum executables/wiimc.dol > dist/debug/dol.sha1
+
+    - name: Upload symbols
+      uses: actions/upload-artifact@v4
+      if: ${{ matrix.image == 'Wii' }}
+      with:
+        name: WiiMC-symbols
+        path: |
+          dist/debug/
+
   release:
     name: Release
     runs-on: ubuntu-latest
