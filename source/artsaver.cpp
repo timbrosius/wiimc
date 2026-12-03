@@ -137,8 +137,10 @@ static bool PictureData(const u8 *p, int len, bool v22, const u8 **img, int *img
 
 // Reads title/artist/album/year and the cover from an MP3's ID3v2 tag.
 // *tag receives a malloc'd buffer that *img points into (free it after decoding).
+// ownBuf/ownMax: when given, the tag is read into the caller's buffer instead of a new block
+// (then *tag stays NULL and there is nothing to free).
 static void ReadTags(const char *path, char *title, char *artist, char *album, char *year,
-	u8 **tag, const u8 **img, int *imgLen)
+	u8 **tag, const u8 **img, int *imgLen, u8 *ownBuf = NULL, u32 ownMax = 0)
 {
 	title[0] = artist[0] = album[0] = year[0] = 0;
 	*tag = NULL; *img = NULL; *imgLen = 0;
@@ -156,13 +158,13 @@ static void ReadTags(const char *path, char *title, char *artist, char *album, c
 	int ver = hdr[3];
 	int flags = hdr[5];
 	u32 size = SyncSafe(hdr+6);
-	if(ver < 2 || ver > 4 || size == 0 || size > TAG_MAX)
+	if(ver < 2 || ver > 4 || size == 0 || size > (ownBuf ? ownMax : (u32)TAG_MAX))
 	{
 		fclose(f);
 		return;
 	}
 
-	u8 *buf = (u8 *)mem2_malloc(size, MEM2_PICTURE);
+	u8 *buf = ownBuf ? ownBuf : (u8 *)mem2_malloc(size, MEM2_PICTURE);
 	if(!buf) { fclose(f); return; }
 	size = fread(buf, 1, size, f);
 	fclose(f);
@@ -242,10 +244,36 @@ static void ReadTags(const char *path, char *title, char *artist, char *album, c
 		pos += hdrLen + flen;
 	}
 
+	if(ownBuf)
+		return;
 	if(*img)
 		*tag = buf;
 	else
 		mem2_free(buf, MEM2_PICTURE);
+}
+
+/****************************************************************************
+ * ArtSaverReadCover
+ *
+ * For the browser's thumbnail thread: copies the JPEG cover embedded in an
+ * MP3 to the start of buf and returns its length (0 = none). Uses only the
+ * caller's buffer, so it allocates nothing.
+ ***************************************************************************/
+int ArtSaverReadCover(const char *path, u8 *buf, int max)
+{
+	if(!path || !buf || max < 1024)
+		return 0;
+	int len = strlen(path);
+	if(len < 5 || strcasecmp(path + len - 4, ".mp3") != 0)
+		return 0;
+
+	static char t[256], a[256], al[256], y[16]; // thumbnail thread only
+	u8 *tag; const u8 *img; int imgLen;
+	ReadTags(path, t, a, al, y, &tag, &img, &imgLen, buf, max);
+	if(!img || imgLen < 16 || img[0] != 0xFF || img[1] != 0xD8)
+		return 0;
+	memmove(buf, img, imgLen);
+	return imgLen;
 }
 
 /****************************************************************************

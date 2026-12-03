@@ -18,6 +18,9 @@
 #define ARTSAVER_MAX_LINES 8
 #define ARTSAVER_MAX_SIZE 448   // covers are decoded at up to 448x448
 
+//! Copies the JPEG cover embedded in an MP3 into buf; returns its length, or 0 if there is none
+int ArtSaverReadCover(const char *path, u8 *buf, int max);
+
 class GuiArtSaver : public GuiElement
 {
 	public:

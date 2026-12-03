@@ -3156,6 +3156,13 @@ static void *ThumbThread (void *arg)
 						}
 					}
 					read = LoadFile(thumbBuffer, 880*1024, actual_path, SILENT);
+					// Tim's build: no JPG next to the song -> show the cover embedded in the MP3
+					if(read <= 0 && menuCurrent == MENU_BROWSE_MUSIC && loadIndex->file && loadIndex->type != TYPE_FOLDER)
+					{
+						static char songPath[MAXPATHLEN + MAXJOLIET + 8];
+						GetFullPath(loadIndex, songPath);
+						read = ArtSaverReadCover(songPath, (u8 *)thumbBuffer, 880*1024);
+					}
 					mem2_free(loadIndex->year, MEM2_DESC);
 					mem2_free(loadIndex->desc, MEM2_DESC);
 					//memset(art_disp,0,strlen(art_disp));
