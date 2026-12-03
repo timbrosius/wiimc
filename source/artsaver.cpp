@@ -27,6 +27,8 @@ bool artSaverFullRes = false; // read by DecodeJPEG: keep covers at full resolut
 #define TEXT_FADE_MS 600
 #define START_FADE_MS 700
 #define PAN_SECONDS 30.0f     // each direction
+#define PAN_LEFT_INSET 8      // Tim's TV hides a few pixels at the left edge of the widescreen
+                              // screensaver but none at the right; start the image this far in
 #define TAG_MAX (640*1024)   // tags bigger than this (huge covers) are skipped
 #define SLOT_BYTES (ARTSAVER_MAX_SIZE*ARTSAVER_MAX_SIZE*4)
 #define SETTLE_US 2000000     // wait this long after a song starts before loading its cover
@@ -692,7 +694,8 @@ void GuiArtSaver::DrawArt(u8 *data, int w, int h, u8 *bl, u8 a, float panMs)
 
 	if(mode == ART_PAN)
 	{
-		float dw = sw, dh = (float)sw * h / w;
+		float x0 = (sw > 700) ? PAN_LEFT_INSET : 0;
+		float dw = sw - x0, dh = dw * h / w;
 		float y;
 		if(dh > sh)
 		{
@@ -702,7 +705,9 @@ void GuiArtSaver::DrawArt(u8 *data, int w, int h, u8 *bl, u8 a, float panMs)
 		}
 		else
 			y = (sh - dh) / 2;
-		DrawClipped(0, y, dw, dh, data, w, h, Col(255, 255, 255, a), Col(255, 255, 255, a));
+		if(x0 > 0)
+			Menu_DrawGradient(0, 0, x0, sh, Col(0, 0, 0, 255), Col(0, 0, 0, 255));
+		DrawClipped(x0, y, dw, dh, data, w, h, Col(255, 255, 255, a), Col(255, 255, 255, a));
 		return;
 	}
 
