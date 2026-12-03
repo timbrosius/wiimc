@@ -48,6 +48,8 @@ class GuiArtSaver : public GuiElement
 		int mode;
 		u64 startTime;
 		u64 changeTime;          // when the current cover arrived (for the crossfade)
+		u64 frameTime;           // animation values are computed once per frame
+		float frameSince, frameFade, frameTextFade;
 
 		GuiImageData *art;       // current cover (embedded art), or NULL to use the fallback
 		GuiImageData *prevArt;   // previous cover while crossfading
@@ -62,6 +64,8 @@ class GuiArtSaver : public GuiElement
 
 		char title[256], artist[256], album[256], year[16];
 		char lastFile[1024];
+		int retries;             // cover decode retries for the current song
+		u64 retryTime;
 		bool textDirty;
 		u64 textTime;
 

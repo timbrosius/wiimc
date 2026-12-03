@@ -420,6 +420,9 @@ u8 * DecodeJPEG(const u8 *src, u32 len, int *width, int *height, u8 *dstPtr)
 	void *scaler;
 	float scale, scale2;
 	struct stuffer stuffer;
+	// Tim's build: screensaver covers decode at full size; their big temporary buffer comes
+	// from the GUI memory pool, because the main heap can be too full while music plays
+	bool fullRes = artSaverFullRes;
 
 	jpeg_create_decompress(&cinfo);
 	cinfo.err = jpeg_std_error(&jerr);
@@ -443,7 +446,7 @@ u8 * DecodeJPEG(const u8 *src, u32 len, int *width, int *height, u8 *dstPtr)
 	
 	// hack for 185, this scales images that were 185 to 188
 	// otherwise they get padded with alpha, causing the edges to get marked.
-	if(artSaverFullRes) {
+	if(fullRes) {
 		// Tim's build: full-screen screensaver covers keep their resolution (max 640 px)
 		int mx = output_width > output_height ? output_width : output_height;
 		if(mx > 640) {
@@ -487,7 +490,8 @@ u8 * DecodeJPEG(const u8 *src, u32 len, int *width, int *height, u8 *dstPtr)
 
 	stuffer.stride = output_width * cinfo.output_components;
 
-	u8 *tmpData = (u8 *)jpg_malloc(stuffer.stride * output_height);
+	u8 *tmpData = fullRes ? (u8 *)mem2_malloc(stuffer.stride * output_height, MEM2_GUI)
+	                      : (u8 *)jpg_malloc(stuffer.stride * output_height);
 	JSAMPROW row_pointer[1];
 	row_pointer[0] = (u8 *)jpg_malloc(cinfo.output_width * cinfo.output_components);
 
@@ -503,8 +507,10 @@ u8 * DecodeJPEG(const u8 *src, u32 len, int *width, int *height, u8 *dstPtr)
 		jpeg_destroy_decompress(&cinfo);
 		if(row_pointer[0])
 			jpg_free(row_pointer[0]);
-		if(tmpData)
-			jpg_free(tmpData);
+		if(tmpData) {
+			if(fullRes) mem2_free(tmpData, MEM2_GUI);
+			else jpg_free(tmpData);
+		}
 		if(scaler)
 			scaler_free(scaler);
 		return NULL;
@@ -522,6 +528,7 @@ u8 * DecodeJPEG(const u8 *src, u32 len, int *width, int *height, u8 *dstPtr)
 	jpeg_finish_decompress(&cinfo);
 	jpeg_destroy_decompress(&cinfo);
 	jpg_free(row_pointer[0]);
-	jpg_free(tmpData);
+	if(fullRes) mem2_free(tmpData, MEM2_GUI);
+	else jpg_free(tmpData);
 	return dst;
 }

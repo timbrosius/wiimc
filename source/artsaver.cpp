@@ -314,6 +314,10 @@ GuiArtSaver::GuiArtSaver(GuiImage *fallbackArt)
 	fallback = fallbackArt;
 	mode = ART_REFLECT;
 	startTime = changeTime = textTime = gettime();
+	frameTime = 0;
+	frameSince = frameFade = frameTextFade = 0;
+	retries = 0;
+	retryTime = 0;
 	art = prevArt = NULL;
 	blur = prevBlur = NULL;
 	blurKey = NULL;
@@ -343,6 +347,8 @@ void GuiArtSaver::Start(int m)
 	width = screenwidth;
 	height = screenheight;
 	startTime = changeTime = textTime = gettime();
+	frameTime = 0;
+	retries = 0;
 	lastFile[0] = 0; // forces Poll() to load the playing song
 	textDirty = true;
 }
@@ -372,8 +378,11 @@ void GuiArtSaver::Poll()
 	strncpy(file, loadedFile, sizeof(file)-1);
 	file[sizeof(file)-1] = 0;
 
-	if(strcmp(file, lastFile) == 0)
+	bool same = strcmp(file, lastFile) == 0;
+	if(same && !(retries > 0 && diff_usec(retryTime, gettime()) > 1000000))
 		return;
+	if(!same)
+		retries = 0;
 	strcpy(lastFile, file);
 
 	pendingArt = NULL;
@@ -383,15 +392,24 @@ void GuiArtSaver::Poll()
 	{
 		u8 *tag; const u8 *img; int imgLen;
 		ReadTags(file, pendingTitle, pendingArtist, pendingAlbum, pendingYear, &tag, &img, &imgLen);
+		bool failed = false;
 		if(img && imgLen > 8)
 		{
 			artSaverFullRes = true;
 			GuiImageData *d = new GuiImageData(img, imgLen, GX_TF_RGBA8);
 			artSaverFullRes = false;
 			if(d->GetImage()) pendingArt = d;
-			else delete d;
+			else { delete d; failed = true; } // usually out of memory: try again shortly
 		}
 		if(tag) free(tag);
+
+		if(failed && retries < 5)
+		{
+			retries++;
+			retryTime = gettime();
+			return; // keep showing the previous song for a moment rather than the wrong art
+		}
+		retries = 0;
 
 		if(!pendingTitle[0]) // no title tag: use the file name
 		{
@@ -615,6 +633,22 @@ void GuiArtSaver::DrawText(u8 a)
  * Drawing
  ***************************************************************************/
 
+// Draws an image at (x, y, w, h) but only the part that is on screen, so no vertex goes far
+// off screen (the tiled 16:9 renderer misdraws geometry that does)
+static void DrawClipped(float x, float y, float w, float h, u8 *data, int tw, int th, GXColor top, GXColor bottom)
+{
+	float sh = screenheight;
+	float y0 = y < 0 ? 0 : y;
+	float y1 = (y + h) > sh ? sh : (y + h);
+	if(y1 <= y0) return;
+	float v0 = (y0 - y) / h, v1 = (y1 - y) / h;
+	// keep the vertical colour gradient consistent with the unclipped image
+	GXColor t = top, b = bottom;
+	t.r = top.r + (bottom.r - top.r) * v0; t.g = top.g + (bottom.g - top.g) * v0; t.b = top.b + (bottom.b - top.b) * v0;
+	b.r = top.r + (bottom.r - top.r) * v1; b.g = top.g + (bottom.g - top.g) * v1; b.b = top.b + (bottom.b - top.b) * v1;
+	Menu_DrawTexRegion(x, y0, w, y1 - y0, data, tw, th, GX_TF_RGBA8, 0, v0, 1, v1, t, b);
+}
+
 void GuiArtSaver::DrawArt(u8 *data, int w, int h, u8 *bl, u8 a, float panMs)
 {
 	if(!data || w <= 0 || h <= 0)
@@ -634,7 +668,7 @@ void GuiArtSaver::DrawArt(u8 *data, int w, int h, u8 *bl, u8 a, float panMs)
 		}
 		else
 			y = (sh - dh) / 2;
-		Menu_DrawTexRegion(0, y, dw, dh, data, w, h, GX_TF_RGBA8, 0, 0, 1, 1, Col(255, 255, 255, a), Col(255, 255, 255, a));
+		DrawClipped(0, y, dw, dh, data, w, h, Col(255, 255, 255, a), Col(255, 255, 255, a));
 		return;
 	}
 
@@ -642,8 +676,7 @@ void GuiArtSaver::DrawArt(u8 *data, int w, int h, u8 *bl, u8 a, float panMs)
 	if(bl)
 	{
 		float s = sw > sh ? sw : sh;
-		Menu_DrawTexRegion((sw - s)/2, (sh - s)/2, s, s, bl, BLUR, BLUR, GX_TF_RGBA8, 0, 0, 1, 1,
-			Col(105, 105, 105, a), Col(70, 70, 70, a));
+		DrawClipped((sw - s)/2, (sh - s)/2, s, s, bl, BLUR, BLUR, Col(105, 105, 105, a), Col(70, 70, 70, a));
 	}
 
 	// the cover, bottom-aligned in a square box
@@ -678,7 +711,18 @@ void GuiArtSaver::Draw()
 		LayoutText();
 
 	int sw = screenwidth, sh = screenheight;
-	float since = MsSince(startTime);
+
+	// The 16:9 screensaver draws the screen in two halves, one after the other. Both halves
+	// must use the same animation time, or the pan and fades tear down the middle.
+	u64 now = gettime();
+	if(frameTime == 0 || diff_usec(frameTime, now) > 8000)
+	{
+		frameTime = now;
+		frameSince = MsSince(startTime);
+		frameFade = Clamp01(MsSince(changeTime) / FADE_MS);
+		frameTextFade = Clamp01(MsSince(textTime) / TEXT_FADE_MS);
+	}
+	float since = frameSince;
 
 	// current cover: the embedded art, or the browser thumbnail when the song has none
 	u8 *data; int w, h;
@@ -693,9 +737,15 @@ void GuiArtSaver::Draw()
 		blurKey = data;
 	}
 
-	Menu_DrawGradient(0, 0, sw, sh, Col(0, 0, 0, 255), Col(0, 0, 0, 255));
+	if(mode != ART_PAN || !data)
+		Menu_DrawGradient(0, 0, sw, sh, Col(0, 0, 0, 255), Col(0, 0, 0, 255));
 
-	float f = Clamp01(MsSince(changeTime) / FADE_MS);
+	float f = frameFade;
+	if(f >= 1 && prevArt) // crossfade finished: free the old cover's memory
+	{
+		delete prevArt; prevArt = NULL;
+		if(prevBlur) { free(prevBlur); prevBlur = NULL; }
+	}
 	if(f < 1 && prevArt && prevArt->GetImage())
 		DrawArt(prevArt->GetImage(), prevArt->GetWidth(), prevArt->GetHeight(), prevBlur, 255, since);
 	DrawArt(data, w, h, blur, (u8)(255 * (prevArt ? f : 1)), since);
@@ -703,7 +753,7 @@ void GuiArtSaver::Draw()
 	if(mode == ART_PAN) // darken the bottom so the text stays readable
 		Menu_DrawGradient(0, sh * 0.42f, sw, sh * 0.58f + 1, Col(0, 0, 0, 0), Col(0, 0, 0, 215));
 
-	DrawText((u8)(255 * Clamp01(MsSince(textTime) / TEXT_FADE_MS)));
+	DrawText((u8)(255 * frameTextFade));
 
 	// fade in from black when the screensaver starts
 	float g = Clamp01(since / START_FADE_MS);

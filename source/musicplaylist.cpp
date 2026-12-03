@@ -28,7 +28,19 @@ static int shuffleIndex = -1;
 
 BROWSERENTRY *MusicPlaylistGetNextShuffle()
 {
-	if(shuffleIndex == -1 || shuffleIndex >= browserMusic.numEntries)
+	// Tim's build: count the real list instead of trusting numEntries
+	int count = 0;
+	for(BROWSERENTRY *e = browserMusic.first; e; e = e->next)
+		count++;
+	if(count == 0)
+		return NULL;
+	if(count != browserMusic.numEntries)
+	{
+		browserMusic.numEntries = count;
+		shuffleIndex = -1;
+	}
+
+	if(shuffleIndex == -1 || shuffleIndex >= browserMusic.numEntries || shuffleList == NULL)
 	{
 		// populate new list
 		int i, n, t;
@@ -53,8 +65,11 @@ BROWSERENTRY *MusicPlaylistGetNextShuffle()
 		shuffleIndex = 0;
 	}
 
+	if(!shuffleList)
+		return browserMusic.first;
+
 	BROWSERENTRY *s = browserMusic.first;
-	for(int i=0; i < shuffleList[shuffleIndex]; i++)
+	for(int i=0; i < shuffleList[shuffleIndex] && s && s->next; i++)
 		s = s->next;
 	shuffleIndex++;
 

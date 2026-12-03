@@ -187,7 +187,12 @@ bool DeleteEntry(BROWSER *info, BROWSERENTRY *entry)
 			mem2_free(i->image, MEM2_BROWSER);
 			mem2_free(i->tunein, MEM2_BROWSER);
 			mem2_free(i, MEM2_BROWSER);
-				
+
+			// Tim's build: AddEntry counted this entry, so uncount it. Without this a failed
+			// add (e.g. low memory) left numEntries too high, and shuffle walked off the end
+			// of the list (DSI crash in MusicPlaylistGetNextShuffle).
+			if(info->numEntries > 0)
+				info->numEntries--;
 			return true;
 		}
 		i=i->next;
