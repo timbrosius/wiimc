@@ -303,6 +303,7 @@ bool menuMode = 0; // 0 - normal GUI, 1 - GUI for MPlayer
 static int slideshow = 0; // slideshow mode
 static u64 ssTimer = 0;
 static bool ssStartNow = false; // Wiimote 1 in the music menu: start the screensaver right away
+static bool ssManual = false;   // screensaver was started with the 1 button
 static u64 ssTimer_2 = 0; // banner ss
 u16 cnt_tes = 0;
 static vu32* HW_VIDIM = (vu32*)0xCD80001C;
@@ -1199,7 +1200,7 @@ static void *GuiThread (void *arg)
 		if (mainWindow->GetState() != STATE_DISABLED)
 			mainWindow->DrawTooltip();
 
-		if(userInput[0].wpad->ir.valid)
+		if(userInput[0].wpad->ir.valid && !ssIsActive)
 			Menu_DrawImg(userInput[0].wpad->ir.x-48, userInput[0].wpad->ir.y-48,
 				96, 96, pointer[0]->GetImage(), userInput[0].wpad->ir.angle, 1, 1, 255, GX_TF_RGBA8);
 		
@@ -1340,7 +1341,31 @@ static void *GuiThread (void *arg)
 			ssTimer_2 = 0;
 		}
 
-		if(userInput[0].wpad->data_present > 0 || (userInput[0].pad.btns_d > 0 &&
+		if(ssManual && !ssIsActive)
+			ssManual = false;
+
+		if(ssStartNow && !(userInput[0].wpad->btns_h & WPAD_BUTTON_1))
+		{
+			// 1 button released: start now. A Wii Remote that is awake reports motion all
+			// the time, so this can't wait for the remote to go idle like the timer does.
+			ssStartNow = false;
+			if(!slideshow)
+			{
+				ssManual = true;
+				ResumeScreensaverThread();
+			}
+		}
+		else if(ssManual)
+		{
+			// started with the 1 button: only a button press ends it, not moving the remote
+			if(userInput[0].wpad->btns_d || (userInput[0].pad.btns_d > 0 && userInput[0].pad.btns_d != 0x1000) ||
+				userInput[0].cpad.data.down > 0)
+			{
+				ssManual = false;
+				screensaverThreadHalt = 1;
+			}
+		}
+		else if(userInput[0].wpad->data_present > 0 || (userInput[0].pad.btns_d > 0 &&
 											userInput[0].pad.btns_d != 0x1000) ||
 											userInput[0].pad.stickX < -36 ||
 											userInput[0].pad.stickY < -36 ||
@@ -1360,11 +1385,8 @@ static void *GuiThread (void *arg)
 			if(ssTimer == 0)
 				ssTimer = gettime();
 
-			if(ssStartNow || diff_sec(ssTimer, gettime()) > (u32)(WiiSettings.screensaverDelay-60)) //-50 for quick test
-			{
-				ssStartNow = false;
+			if(diff_sec(ssTimer, gettime()) > (u32)(WiiSettings.screensaverDelay-60)) //-50 for quick test
 				ResumeScreensaverThread();
-			}
 			if(WiiSettings.screenDim == 1 && !dontdim) {
 				if(diff_sec(ssTimer, gettime()) > (u32)(WiiSettings.screensaverDelay-60+4)) {
 					*HW_VIDIM |= 1 << 7; // Enable dimming
