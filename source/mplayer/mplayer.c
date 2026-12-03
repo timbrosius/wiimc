@@ -3809,7 +3809,7 @@ audio_delay=0;
 #ifdef GEKKO
   strcpy(fileplaying, filename);
   strncpy(partitionlabelplaying, partitionlabel, sizeof(partitionlabelplaying)); 
-  partitionlabel[sizeof(partitionlabelplaying)-1] = '\0';
+  partitionlabelplaying[sizeof(partitionlabelplaying)-1] = '\0'; // was writing 49 bytes into the (much shorter) source string
 #endif
 
 #ifdef CONFIG_GUI
