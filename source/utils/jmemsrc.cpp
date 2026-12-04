@@ -22,6 +22,7 @@
 #include <jpeglib.h>
 #include <jerror.h>
 #include <gctypes.h>
+#include <setjmp.h>
 
 #include "video.h"
 #include "mem2_manager.h"
@@ -412,23 +413,65 @@ extern bool bannerSSactive;
 
 extern bool artSaverFullRes;
 
+// Tim's build: the JPEG library's own handler for a picture it can't decode (damaged,
+// an unsupported kind, or not enough memory) calls exit(), which closed WiiMC and
+// dropped back to the Homebrew Channel. This one returns to DecodeJPEG instead, which
+// gives up on that one picture.
+struct jpeg_error_jump
+{
+	struct jpeg_error_mgr pub;
+	jmp_buf jump;
+};
+
+static void jpeg_error_return(j_common_ptr cinfo)
+{
+	longjmp(((struct jpeg_error_jump *)cinfo->err)->jump, 1);
+}
+
+static void jpeg_no_message(j_common_ptr cinfo)
+{
+}
+
 u8 * DecodeJPEG(const u8 *src, u32 len, int *width, int *height, u8 *dstPtr)
 {
 	struct jpeg_decompress_struct cinfo;
-	struct jpeg_error_mgr jerr;
+	struct jpeg_error_jump jerr;
 	int output_width, output_height;
-	void *scaler;
+	void * volatile scaler = NULL;
 	float scale, scale2;
 	struct stuffer stuffer;
 	// Tim's build: screensaver covers decode at full size; their big temporary buffer comes
 	// from the GUI memory pool, because the main heap can be too full while music plays
-	bool fullRes = artSaverFullRes;
+	volatile bool fullRes = artSaverFullRes;
+	u8 * volatile tmpData = NULL;
+	JSAMPROW row_pointer[1];
+	JSAMPROW volatile rowData = NULL;
+
+	cinfo.err = jpeg_std_error(&jerr.pub);
+	jerr.pub.error_exit = jpeg_error_return;
+	jerr.pub.output_message = jpeg_no_message;
+
+	if(setjmp(jerr.jump))
+	{
+		// the library gave up on this picture
+		jpeg_destroy_decompress(&cinfo);
+		if(rowData)
+			jpg_free(rowData);
+		if(tmpData) {
+			if(fullRes) mem2_free(tmpData, MEM2_PICTURE);
+			else jpg_free(tmpData);
+		}
+		if(scaler)
+			scaler_free(scaler);
+		return NULL;
+	}
 
 	jpeg_create_decompress(&cinfo);
-	cinfo.err = jpeg_std_error(&jerr);
 	cinfo.progress = NULL;
 	jpeg_memory_src(&cinfo, src, len);
 	jpeg_read_header(&cinfo, TRUE);
+	if(cinfo.jpeg_color_space == JCS_CMYK || cinfo.jpeg_color_space == JCS_YCCK)
+		ERREXIT(&cinfo, JERR_CONVERSION_NOTIMPL); // 4-colour print JPEGs: not supported
 	if(cinfo.jpeg_color_space == JCS_GRAYSCALE)
 		cinfo.out_color_space = JCS_RGB; 
 
@@ -490,10 +533,10 @@ u8 * DecodeJPEG(const u8 *src, u32 len, int *width, int *height, u8 *dstPtr)
 
 	stuffer.stride = output_width * cinfo.output_components;
 
-	u8 *tmpData = fullRes ? (u8 *)mem2_malloc(stuffer.stride * output_height, MEM2_PICTURE)
-	                      : (u8 *)jpg_malloc(stuffer.stride * output_height);
-	JSAMPROW row_pointer[1];
-	row_pointer[0] = (u8 *)jpg_malloc(cinfo.output_width * cinfo.output_components);
+	tmpData = fullRes ? (u8 *)mem2_malloc(stuffer.stride * output_height, MEM2_PICTURE)
+	                  : (u8 *)jpg_malloc(stuffer.stride * output_height);
+	rowData = (u8 *)jpg_malloc(cinfo.output_width * cinfo.output_components);
+	row_pointer[0] = rowData;
 
 	stuffer.dest = tmpData;
 
@@ -503,7 +546,7 @@ u8 * DecodeJPEG(const u8 *src, u32 len, int *width, int *height, u8 *dstPtr)
 
 	if(!tmpData || !row_pointer[0] || !scaler)
 	{
-		jpeg_finish_decompress(&cinfo);
+		// (no jpeg_finish_decompress here: with rows still unread it reports a fatal error)
 		jpeg_destroy_decompress(&cinfo);
 		if(row_pointer[0])
 			jpg_free(row_pointer[0]);
@@ -522,12 +565,14 @@ u8 * DecodeJPEG(const u8 *src, u32 len, int *width, int *height, u8 *dstPtr)
 		scaler_feed(scaler, row_pointer[0]);
 	}
 	scaler_free(scaler);
+	scaler = NULL;
+
+	jpeg_finish_decompress(&cinfo); // before the texture is made, so an error here leaks nothing
+	jpeg_destroy_decompress(&cinfo);
 
 	u8 *dst = RawTo4x4RGBA(tmpData, output_width, output_height, stuffer.stride, width, height, dstPtr);
 
-	jpeg_finish_decompress(&cinfo);
-	jpeg_destroy_decompress(&cinfo);
-	jpg_free(row_pointer[0]);
+	jpg_free(rowData);
 	if(fullRes) mem2_free(tmpData, MEM2_PICTURE);
 	else jpg_free(tmpData);
 	return dst;

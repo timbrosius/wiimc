@@ -72,7 +72,10 @@ unsigned char *global_buffer=NULL;
 
 // MPlayer threads
 #define MPLAYER_STACKSIZE (512*1024)
-#define CACHE_STACKSIZE (16*1024)
+// Tim's build: was 16 KB. When the player seeks inside an https file (every Pandora song,
+// to look for tags at its end) this thread reconnects, and the TLS handshake alone needs
+// about 10 KB of stack (measured on PowerPC) on top of the player's own use.
+#define CACHE_STACKSIZE (64*1024)
 static lwp_t mthread = LWP_THREAD_NULL;
 static lwp_t cthread = LWP_THREAD_NULL;
 static u8 cachestack[CACHE_STACKSIZE] ATTRIBUTE_ALIGN (32);
@@ -1114,7 +1117,9 @@ int main(int argc, char *argv[])
 	SYS_SetPowerCallback(ShutdownCB);
 	SYS_SetResetCallback(ResetCB);
 	
-	__exception_setreload(8);
+	// Tim's build: a crash screen stays for 10 minutes (was 8 seconds) so it can be
+	// photographed; the console's Reset button leaves it at once
+	__exception_setreload(600);
 
 	// path sent by the plugin's argument
 	if(argc > 1 && (argv[1][0] == 'u' || argv[1][0] == 's' || argv[1][0] == 'h'))

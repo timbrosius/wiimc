@@ -537,8 +537,15 @@ void GuiArtSaver::Poll()
 
 		if(mode != ART_VIS && ps.coverArt[0])
 		{
-			const u32 maxCover = 1024*1024;
-			char *buf = (char *)malloc(maxCover);
+			// from the picture pool when it has room, so the main heap is left to the player
+			const u32 maxCover = 512*1024;
+			bool pool = true;
+			char *buf = (char *)mem2_malloc(maxCover, MEM2_PICTURE);
+			if(!buf)
+			{
+				pool = false;
+				buf = (char *)malloc(maxCover);
+			}
 			u32 len = buf ? http_request(ps.coverArt, NULL, buf, maxCover, true) : 0;
 			const u8 *img = (const u8 *)buf;
 			if(len > 8 && img[0] == 0xFF && img[1] == 0xD8)
@@ -553,7 +560,8 @@ void GuiArtSaver::Poll()
 					pendingArt.data = dst; pendingArt.w = w; pendingArt.h = h;
 				}
 			}
-			free(buf);
+			if(pool) mem2_free(buf, MEM2_PICTURE);
+			else free(buf);
 		}
 	}
 	pendingReady = true;

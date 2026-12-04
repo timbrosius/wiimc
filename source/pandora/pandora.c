@@ -22,7 +22,7 @@
 #define KEY_OUT          "6#26FRL$ZWD"   // encrypts requests
 #define KEY_IN           "R=U!LH$O2B#"   // decrypts the sync time
 #define DEFAULT_BASE     "https://tuner.pandora.com/services/json/"
-#define REPLY_MAX        (768*1024)
+#define REPLY_MAX        (256*1024)
 
 // Pandora error codes (pianobar's piano.h)
 #define P_INVALID_AUTH_TOKEN 1001
