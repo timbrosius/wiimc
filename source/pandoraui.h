@@ -12,6 +12,11 @@
 #define PANDORA_FOLDER "Pandora"
 #define PANDORA_PREFIX "pandora:"   // browser entries for stations: "pandora:<station token>"
 
+// C linkage: menu.cpp includes this inside an extern "C" block
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 // Online browser (fileop.cpp, GUI thread)
 bool PandoraIsFolder(const char *dir);          // true for "Pandora/"
 void PandoraAddRootFolder();                    // adds the Pandora folder at the top level
@@ -24,5 +29,9 @@ bool PandoraIsSong(const char *file);           // file is the current Pandora s
 bool PandoraSongInfo(const char *file, PandoraSong *out); // copy of the current song if file is it
 int PandoraRateCurrent(bool love);              // 0 ok, -1 failed (PandoraError())
 void PandoraSignOut();                          // after the email or password changes
+
+#ifdef __cplusplus
+}
+#endif
 
 #endif

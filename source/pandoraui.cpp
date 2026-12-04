@@ -139,7 +139,7 @@ static void SetCurrent(const PandoraSong *s) // sets loadedFile too
 	current = *s;
 	haveCurrent = true;
 	snprintf(loadedFile, 1024, "%s", s->audioUrl);
-	snprintf(loadedFileDisplay, 128, "%s - %s", s->artist, s->title);
+	snprintf(loadedFileDisplay, 128, "%.60s - %.60s", s->artist, s->title);
 	LWP_MutexUnlock(infoLock);
 }
 
