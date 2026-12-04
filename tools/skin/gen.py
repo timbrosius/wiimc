@@ -116,6 +116,85 @@ add('screen_position', 68, 64, '<circle cx="34" cy="32" r="4" fill="%s"/><path d
 add('logo', 152, 32, '<text x="76" y="26" text-anchor="middle" font-family="NunitoLogo" font-size="30"><tspan fill="%s">Wii</tspan><tspan fill="%s">MC</tspan></text>' % (T, BT))
 add('logo_large', 348, 72, '<text x="174" y="58" text-anchor="middle" font-family="NunitoLogo" font-size="68"><tspan fill="#fff">Wii</tspan><tspan fill="%s">MC</tspan></text>' % BLUE)
 
+# =====================================================================================
+# Stage 2 (tim27): the pieces of the mock-up layout. Focusable pieces carry a 4 px
+# margin for the focus ring, so the image is 8 px wider and taller than the piece.
+# =====================================================================================
+OLB = '#9AA2AB'   # button outline
+def ring(w, h, r): return '<rect width="%d" height="%d" rx="%s" fill="%s" opacity="0.28"/>' % (w, h, r, BLUE)
+def box(w, h, r, state, fill='#fff', base=OL):
+    """A w x h piece inside a (w+8) x (h+8) image. state: '', 'over', 'on', 'primary'."""
+    if state == 'on':
+        return ring(w+8, h+8, r+4) + '<rect x="5.5" y="5.5" width="%s" height="%s" rx="%s" fill="%s" stroke="%s" stroke-width="3"/>' % (w-3, h-3, r-1.5, fill, BLUE)
+    col = BLUE if state in ('over', 'primary') else base
+    return '<rect x="5" y="5" width="%s" height="%s" rx="%s" fill="%s" stroke="%s" stroke-width="2"/>' % (w-2, h-2, r-1, fill, col)
+def glyph(body, col, size, ox, oy, sw=1.7):
+    return '<g transform="translate(%s,%s) scale(%s)" fill="none" stroke="%s" stroke-width="%s" stroke-linecap="round" stroke-linejoin="round">%s</g>' % (ox, oy, size/24.0, col, sw, body)
+
+# ---- section tabs (44 x 44) and Home tiles
+G24 = {
+ 'home': '<path d="M4 11l8-7 8 7"/><path d="M6 10v9h12v-9"/>',
+ 'videos': '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4"/>',
+ 'music': '<path d="M4 15v-3a8 8 0 0 1 16 0v3"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/>',
+ 'pandora': '<circle cx="12" cy="12" r="2"/><path d="M7.8 16.2a6 6 0 0 1 0-8.4M16.2 7.8a6 6 0 0 1 0 8.4M4.9 19.1a10 10 0 0 1 0-14.2M19.1 4.9a10 10 0 0 1 0 14.2"/>',
+ 'radio': '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.8 2.6 4.2 5.6 4.2 9s-1.4 6.4-4.2 9c-2.8-2.6-4.2-5.6-4.2-9S9.2 5.6 12 3z"/>',
+ 'dvd': '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/>',
+ 'settings': '<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>',
+}
+for k, g in G24.items():
+    add('tab_'+k, 52, 52, box(44, 44, 12, '') + glyph(g, T2, 24, 14, 14))
+    add('tab_'+k+'_over', 52, 52, box(44, 44, 12, 'over') + glyph(g, BT, 24, 14, 14))
+    add('tab_'+k+'_on', 52, 52, box(44, 44, 12, 'on') + glyph(g, BT, 24, 14, 14, 1.9))
+    if k != 'home':
+        add('home_'+k, 48, 48, glyph(g, T2, 44, 2, 2, 1.6))
+add('tile', 256, 136, box(248, 128, 16, ''))
+add('tile_over', 256, 136, box(248, 128, 16, 'on'))
+
+# ---- list rows: left end, a 16 px middle that repeats, right end (32 px rows)
+def sliced(name, body):
+    add(name+'_left', 20, 40, body)
+    add(name+'_mid', 16, 40, '<g transform="translate(-20,0)">%s</g>' % body)
+    add(name+'_right', 20, 40, '<g transform="translate(-36,0)">%s</g>' % body)
+sliced('row', box(48, 32, 10, '', base=OL2))
+sliced('row_over', box(48, 32, 10, 'on'))
+for name in [n for n in A if n.startswith('icon_')]:   # list icons: 24 x 24 now
+    w, h, body, alpha = A[name]
+    A[name] = (24, 24, '<g transform="scale(0.75)">%s</g>' % body, alpha)
+
+# ---- scroll bar: 32 px column
+def chev(d, col): return '<g transform="translate(8,8) scale(0.6667)"><path d="%s" fill="none" stroke="%s" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></g>' % ('M5 15l7-7 7 7' if d == 'up' else 'M5 9l7 7 7-7', col)
+for d in ('up', 'down'):
+    add('scroll_'+d, 32, 32, '<rect x="1" y="1" width="30" height="30" rx="9" fill="#fff" stroke="%s" stroke-width="2"/>' % OLB + chev(d, T))
+    add('scroll_'+d+'_over', 32, 32, '<rect x="1.5" y="1.5" width="29" height="29" rx="8.5" fill="#fff" stroke="%s" stroke-width="3"/>' % BLUE + chev(d, BT))
+add('scroll_track', 32, 212, '<rect x="1" y="1" width="30" height="210" rx="9" fill="#fff" stroke="%s" stroke-width="2"/>' % OL)
+add('scroll_thumb', 24, 48, '<rect x="1" width="22" height="48" rx="6" fill="%s"/>' % BLUE)
+add('scroll_thumb_over', 24, 48, '<rect x="1" width="22" height="48" rx="6" fill="%s"/>' % BT)
+
+# ---- the grey bar along the bottom (rounded top corners), and its controls
+add('bar', 856, 100, '<path d="M0 100V28a28 28 0 0 1 28-28h800a28 28 0 0 1 28 28v72z" fill="#B4BBC3"/><path d="M0 100V30a28 28 0 0 1 28-28h800a28 28 0 0 1 28 28v70z" fill="%s"/>' % BAR)
+BT_TXT = 'text-anchor="middle" font-family="NunitoLogo" fill="#fff"'
+BADGES = {
+ 'a': '<circle cx="25" cy="26" r="12" fill="%s"/><text x="25" y="31.2" font-size="15" %s>A</text>' % (T, BT_TXT),
+ 'b': '<circle cx="25" cy="26" r="12" fill="%s"/><text x="25" y="31.2" font-size="15" %s>B</text>' % (T, BT_TXT),
+ 'one': '<circle cx="25" cy="26" r="12" fill="%s"/><text x="25" y="31.2" font-size="15" %s>1</text>' % (T, BT_TXT),
+ 'plus': '<circle cx="25" cy="26" r="12" fill="%s"/><path d="M19.5 26h11M25 20.5v11" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>' % T,
+ 'minus': '<circle cx="25" cy="26" r="12" fill="%s"/><path d="M19.5 26h11" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>' % T,
+ 'home': '<rect x="13" y="14" width="48" height="24" rx="12" fill="%s"/><text x="37" y="30.2" font-size="11.5" %s>HOME</text>' % (T, BT_TXT),
+ '': '',
+}
+def pill(name, w, badge):
+    add(name, w+8, 52, box(w, 44, 22, '', base=OLB) + BADGES[badge])
+    add(name+'_over', w+8, 52, box(w, 44, 22, 'on') + BADGES[badge])
+pill('pill_b', 92, 'b'); pill('pill_home', 108, 'home'); pill('pill_one', 140, 'one')
+pill('pill_plus_s', 104, 'plus'); pill('pill_minus_s', 104, 'minus')
+pill('pill_plain', 140, ''); pill('pill_plain_s', 104, '')
+add('vol_panel', 48, 164, '<rect x="1" y="1" width="46" height="162" rx="14" fill="#fff" stroke="%s" stroke-width="2"/>' % OLB)
+add('round', 52, 52, box(44, 44, 22, '', base=OLB))
+add('round_primary', 52, 52, box(44, 44, 22, 'primary'))
+add('round_over', 52, 52, box(44, 44, 22, 'on'))
+for name, w in (('progress_track_wide', 680), ('progress_track_std', 500)):
+    add(name, w, 16, '<rect x="1" y="3" width="%d" height="10" rx="5" fill="#fff" stroke="%s" stroke-width="2"/>' % (w-2, OLB))
+
 os.makedirs(OUT, exist_ok=True)
 for name, (w, h, body, alpha) in A.items():
     svg = '<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">%s%s</svg>' % (w, h, w, h, DEFS, body)

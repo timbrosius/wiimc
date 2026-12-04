@@ -9,6 +9,9 @@
  ***************************************************************************/
 
 #include "gui.h"
+
+int guiBlockX = 0, guiBlockY = 0, guiBlockW = 0, guiBlockH = 0;
+void *guiBlockOwner = NULL;
 /**
  * Constructor for the GuiButton class.
  */
@@ -237,6 +240,13 @@ void GuiButton::Update(GuiTrigger * t)
 	if(state == STATE_CLICKED || state == STATE_DISABLED || !t)
 		return;
 	else if(parentElement && parentElement->GetState() == STATE_DISABLED)
+		return;
+
+	// Tim's build: a pop-up (the volume slider) is open over this spot - leave the click to it
+	if(guiBlockW > 0 && (void *)parentElement != guiBlockOwner && t->wpad->ir.valid &&
+		t->wpad->ir.x >= guiBlockX && t->wpad->ir.x < guiBlockX + guiBlockW &&
+		t->wpad->ir.y >= guiBlockY && t->wpad->ir.y < guiBlockY + guiBlockH &&
+		this->IsInside(t->wpad->ir.x, t->wpad->ir.y))
 		return;
 
 	// cursor

@@ -22,8 +22,9 @@ static inline bool CanPinTop(bool pinFirst, int size)
 GuiFileBrowser::GuiFileBrowser(int w, int s)
 {
 	pinFirst = false;
-	width = w;
-	height = s*32;
+	rowW = w;                       // w is the width of the rows
+	width = w + UI_SCROLL_W;        // the scroll column sits to their right
+	height = s*UI_ROW_PITCH - 4;
 	size = s;
 	selectedItem = 0;
 	selectable = true;
@@ -36,8 +37,12 @@ GuiFileBrowser::GuiFileBrowser(int w, int s)
 	trigHeldA = new GuiTrigger;
 	trigHeldA->SetHeldTrigger(-1, WPAD_BUTTON_A | WPAD_CLASSIC_BUTTON_A, PAD_BUTTON_A, CTR_BUTTON_A);
 
-	bgBrowseEntry = new GuiImageData(bg_entry_png);
-	bgBrowseEntryOver = new GuiImageData(bg_entry_over_png);
+	bgBrowseEntry = new GuiImageData(row_mid_png);
+	bgBrowseEntryOver = new GuiImageData(row_over_mid_png);
+	rowLeft = new GuiImageData(row_left_png);
+	rowRight = new GuiImageData(row_right_png);
+	rowLeftOver = new GuiImageData(row_over_left_png);
+	rowRightOver = new GuiImageData(row_over_right_png);
 	iconFolder = new GuiImageData(icon_folder_png);
 	iconFolderChecked = new GuiImageData(icon_folder_checked_png);
 	iconFile = new GuiImageData(icon_file_png);
@@ -50,42 +55,34 @@ GuiFileBrowser::GuiFileBrowser(int w, int s)
 	iconSMB = new GuiImageData(icon_smb_png);
 	iconFTP = new GuiImageData(icon_ftp_png);
 
-	scrollbarTop = new GuiImageData(scrollbar_top_png);
-	scrollbarMid = new GuiImageData(scrollbar_mid_png);
-	scrollbarBottom = new GuiImageData(scrollbar_bottom_png);
+	// the scroll column: up button, track with a thumb, down button
+	scrollbarTop = new GuiImageData(scroll_track_png);
+	scrollbarMid = NULL;
+	scrollbarBottom = NULL;
 	scrollbarTopImg = new GuiImage(scrollbarTop);
 	scrollbarTopImg->SetParent(this);
-	scrollbarTopImg->SetAlignment(ALIGN_RIGHT, ALIGN_TOP);
-	scrollbarTopImg->SetPosition(-45, 35);
-	scrollbarMidImg = new GuiImage(scrollbarMid);
-	scrollbarMidImg->SetParent(this);
-	scrollbarMidImg->SetAlignment(ALIGN_RIGHT, ALIGN_TOP);
-	scrollbarMidImg->SetPosition(-45, 55);
-	scrollbarMidImg->SetTileVertical((s*32-112)/16);
-	scrollbarBottomImg = new GuiImage(scrollbarBottom);
-	scrollbarBottomImg->SetParent(this);
-	scrollbarBottomImg->SetAlignment(ALIGN_RIGHT, ALIGN_TOP);
-	scrollbarBottomImg->SetPosition(-45, height-57);
+	scrollbarTopImg->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
+	scrollbarMidImg = new GuiImage;
+	scrollbarBottomImg = new GuiImage;
 
-	arrowDown = new GuiImageData(arrow_down_png);
+	arrowDown = new GuiImageData(scroll_down_png);
 	arrowDownImg = new GuiImage(arrowDown);
-	arrowDownOver = new GuiImageData(arrow_down_over_png);
+	arrowDownOver = new GuiImageData(scroll_down_over_png);
 	arrowDownOverImg = new GuiImage(arrowDownOver);
-	arrowUp = new GuiImageData(arrow_up_png);
+	arrowUp = new GuiImageData(scroll_up_png);
 	arrowUpImg = new GuiImage(arrowUp);
-	arrowUpOver = new GuiImageData(arrow_up_over_png);
+	arrowUpOver = new GuiImageData(scroll_up_over_png);
 	arrowUpOverImg = new GuiImage(arrowUpOver);
-	scrollbarBox = new GuiImageData(scrollbar_box_png);
+	scrollbarBox = new GuiImageData(scroll_thumb_png);
 	scrollbarBoxImg = new GuiImage(scrollbarBox);
-	scrollbarBoxOver = new GuiImageData(scrollbar_box_over_png);
+	scrollbarBoxOver = new GuiImageData(scroll_thumb_over_png);
 	scrollbarBoxOverImg = new GuiImage(scrollbarBoxOver);
 
 	arrowUpBtn = new GuiButton(arrowUpImg->GetWidth(), arrowUpImg->GetHeight());
 	arrowUpBtn->SetParent(this);
 	arrowUpBtn->SetImage(arrowUpImg);
 	arrowUpBtn->SetImageOver(arrowUpOverImg);
-	arrowUpBtn->SetAlignment(ALIGN_RIGHT, ALIGN_TOP);
-	arrowUpBtn->SetPosition(-45, 4);
+	arrowUpBtn->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 	arrowUpBtn->SetSelectable(false);
 	arrowUpBtn->SetClickable(false);
 	arrowUpBtn->SetHoldable(true);
@@ -95,8 +92,7 @@ GuiFileBrowser::GuiFileBrowser(int w, int s)
 	arrowDownBtn->SetParent(this);
 	arrowDownBtn->SetImage(arrowDownImg);
 	arrowDownBtn->SetImageOver(arrowDownOverImg);
-	arrowDownBtn->SetAlignment(ALIGN_RIGHT, ALIGN_BOTTOM);
-	arrowDownBtn->SetPosition(-45, -8);
+	arrowDownBtn->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 	arrowDownBtn->SetSelectable(false);
 	arrowDownBtn->SetClickable(false);
 	arrowDownBtn->SetHoldable(true);
@@ -106,14 +102,12 @@ GuiFileBrowser::GuiFileBrowser(int w, int s)
 	scrollbarBoxBtn->SetParent(this);
 	scrollbarBoxBtn->SetImage(scrollbarBoxImg);
 	scrollbarBoxBtn->SetImageOver(scrollbarBoxOverImg);
-	scrollbarBoxBtn->SetAlignment(ALIGN_RIGHT, ALIGN_TOP);
-	scrollbarBoxBtn->SetPosition(-45, 8);
-	scrollbarBoxBtn->SetMinY(8);
-	scrollbarBoxBtn->SetMaxY(height-128);
+	scrollbarBoxBtn->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 	scrollbarBoxBtn->SetSelectable(false);
 	scrollbarBoxBtn->SetClickable(false);
 	scrollbarBoxBtn->SetHoldable(true);
 	scrollbarBoxBtn->SetTrigger(trigHeldA);
+	PlaceScrollbar();
 	
 	// hide scrollbar until we have sufficient entries
 	scrollbarTopImg->SetVisible(false);
@@ -148,6 +142,10 @@ GuiFileBrowser::~GuiFileBrowser()
 
 	delete bgBrowseEntry;
 	delete bgBrowseEntryOver;
+	delete rowLeft;
+	delete rowRight;
+	delete rowLeftOver;
+	delete rowRightOver;
 	delete iconFolder;
 	delete iconFolderChecked;
 	delete iconFile;
@@ -160,8 +158,6 @@ GuiFileBrowser::~GuiFileBrowser()
 	delete iconSMB;
 	delete iconFTP;
 	delete scrollbarTop;
-	delete scrollbarMid;
-	delete scrollbarBottom;
 	delete arrowDown;
 	delete arrowDownOver;
 	delete arrowUp;
@@ -179,6 +175,10 @@ GuiFileBrowser::~GuiFileBrowser()
 		delete fileListBg[i];
 		delete fileListBgOver[i];
 		delete fileListIcon[i];
+		delete rowL[i];
+		delete rowR[i];
+		delete rowLOver[i];
+		delete rowROver[i];
 	}
 }
 
@@ -220,34 +220,63 @@ void GuiFileBrowser::operator delete[](void *p)
 	gui_free(p);
 }
 
+// The scroll column is 32 wide, 6 px to the right of the rows: a 32 px button at the top
+// and bottom, and between them (4 px gaps) the track the thumb moves in.
+void GuiFileBrowser::PlaceScrollbar()
+{
+	int x = rowW + 6;
+	arrowUpBtn->SetPosition(x, 0);
+	scrollbarTopImg->SetPosition(x, 36);
+	arrowDownBtn->SetPosition(x, height-32);
+	scrollbarBoxBtn->SetPosition(x+4, 39);
+	scrollbarBoxBtn->SetMinY(39);                  // 3 px inside the top of the track
+	scrollbarBoxBtn->SetMaxY(height-36-3-scrollbarBoxImg->GetHeight());
+}
+
+// A row is a 32 px high button. Its picture is in three parts so that any width works:
+// a left end and a right end (drawn by this class) and a 16 px middle that repeats.
+// The pictures are 40 px high: 4 px above and below are room for the focus ring.
 void GuiFileBrowser::MakeEntry(int i)
 {
-	fileListText[i] = new GuiText(NULL, 18, UI_TEXT);
+	fileListText[i] = new GuiText(NULL, 17, UI_TEXT);
 	fileListText[i]->SetAlignment(ALIGN_LEFT, ALIGN_MIDDLE);
-	fileListText[i]->SetPosition(32,-2);
-	fileListText[i]->SetMaxWidth(width-150);
+	fileListText[i]->SetPosition(44, 0);
+	fileListText[i]->SetMaxWidth(rowW-44-12);
 
 	fileListBg[i] = new GuiImage(bgBrowseEntry);
-	fileListBg[i]->SetTile(width/16);
-	fileListBg[i]->SetPosition(screenwidth > 640 ? -46 : -52, 0);
+	fileListBg[i]->SetTile((rowW-32)/16);
+	fileListBg[i]->SetPosition(16, -4);
 
 	fileListBgOver[i] = new GuiImage(bgBrowseEntryOver);
-	fileListBgOver[i]->SetTile(width/16);
-	fileListBgOver[i]->SetPosition(screenwidth > 640 ? -46 : -52, -2);
+	fileListBgOver[i]->SetTile((rowW-32)/16);
+	fileListBgOver[i]->SetPosition(16, -4);
 
 	fileListIcon[i] = new GuiImage;
-	fileListIcon[i]->SetPosition(0, -2);
+	fileListIcon[i]->SetPosition(12, 4);
 
-	fileList[i] = new GuiButton(width-140, 32);
+	fileList[i] = new GuiButton(rowW, UI_ROW_H);
 	fileList[i]->SetParent(this);
 	fileList[i]->SetLabel(fileListText[i]);
 	fileList[i]->SetImage(fileListBg[i]);
 	fileList[i]->SetImageOver(fileListBgOver[i]);
 	fileList[i]->SetIcon(fileListIcon[i]);
-	fileList[i]->SetPosition(45,32*i);
+	fileList[i]->SetPosition(0, UI_ROW_PITCH*i);
 	fileList[i]->SetTrigger(trigA);
 	fileList[i]->SetVisible(false);
 	fileList[i]->SetState(STATE_DISABLED);
+
+	rowL[i] = new GuiImage(rowLeft);
+	rowLOver[i] = new GuiImage(rowLeftOver);
+	rowR[i] = new GuiImage(rowRight);
+	rowROver[i] = new GuiImage(rowRightOver);
+	rowL[i]->SetParent(fileList[i]);
+	rowLOver[i]->SetParent(fileList[i]);
+	rowR[i]->SetParent(fileList[i]);
+	rowROver[i]->SetParent(fileList[i]);
+	rowL[i]->SetPosition(-4, -4);
+	rowLOver[i]->SetPosition(-4, -4);
+	rowR[i]->SetPosition(rowW-16, -4);
+	rowROver[i]->SetPosition(rowW-16, -4);
 }
 
 void GuiFileBrowser::ResetState()
@@ -291,16 +320,12 @@ void GuiFileBrowser::TriggerUpdate()
 
 void GuiFileBrowser::SetRightCutoff()
 {
-	for(int i=0; i<size; i++)
-	{
-		fileListBg[i]->SetTile(width/16-2); 
-		fileListBgOver[i]->SetTile(width/16-2); 
-	}
+	// nothing to do: the rows are made to the width given to the constructor
 }
 
 void GuiFileBrowser::ChangeSize(int newsize)
 {
-	if(newsize == size)
+	if(newsize == size || newsize < 1 || newsize > FILE_PAGESIZE)
 		return;
 	
 	if(newsize < size)
@@ -312,6 +337,10 @@ void GuiFileBrowser::ChangeSize(int newsize)
 			delete fileListBg[i];
 			delete fileListBgOver[i];
 			delete fileListIcon[i];
+			delete rowL[i];
+			delete rowR[i];
+			delete rowLOver[i];
+			delete rowROver[i];
 		}
 	}
 	else
@@ -320,10 +349,8 @@ void GuiFileBrowser::ChangeSize(int newsize)
 			MakeEntry(i);
 	}
 	size = newsize;
-	height = size*32;
-	scrollbarMidImg->SetTileVertical((size*32-112)/16);
-	scrollbarBottomImg->SetPosition(-45, height-57);
-	scrollbarBoxBtn->SetMaxY(height-128);
+	height = size*UI_ROW_PITCH - 4;
+	PlaceScrollbar();
 	listChanged = true;
 }
 
@@ -333,11 +360,25 @@ void GuiFileBrowser::Draw()
 		return;
 
 	for(int i=0; i<size; ++i)
+	{
+		if(fileList[i]->IsVisible())
+		{
+			int st = fileList[i]->GetState();
+			if(st == STATE_SELECTED || st == STATE_HELD)
+			{
+				rowLOver[i]->Draw();
+				rowROver[i]->Draw();
+			}
+			else
+			{
+				rowL[i]->Draw();
+				rowR[i]->Draw();
+			}
+		}
 		fileList[i]->Draw();
+	}
 
 	scrollbarTopImg->Draw();
-	scrollbarMidImg->Draw();
-	scrollbarBottomImg->Draw();
 	arrowUpBtn->Draw();
 	arrowDownBtn->Draw();
 	scrollbarBoxBtn->Draw();
@@ -368,7 +409,8 @@ void GuiFileBrowser::Update(GuiTrigger * t)
 		)
 	{
 		scrollbarBoxBtn->SetPosition(0,0);
-		positionWiimote = t->wpad->ir.y - 60 - scrollbarBoxBtn->GetTop();
+		// the middle of the thumb follows the pointer
+		positionWiimote = t->wpad->ir.y - scrollbarBoxImg->GetHeight()/2 - scrollbarBoxBtn->GetTop();
 		if(positionWiimote < scrollbarBoxBtn->GetMinY())
 			positionWiimote = scrollbarBoxBtn->GetMinY();
 		else if(positionWiimote > scrollbarBoxBtn->GetMaxY())
@@ -630,7 +672,7 @@ void GuiFileBrowser::Update(GuiTrigger * t)
 	if(positionWiimote > 0)
 	{
 		position = positionWiimote; // follow wiimote cursor
-		scrollbarBoxBtn->SetPosition(-45,position+30);
+		scrollbarBoxBtn->SetPosition(rowW+10, position);
 	}
 	else if(listChanged)
 	{
@@ -646,7 +688,7 @@ void GuiFileBrowser::Update(GuiTrigger * t)
 			position = top + range * browser.pageIndex / (browser.numEntries - size);
 		}
 
-		scrollbarBoxBtn->SetPosition(-45, position+30);
+		scrollbarBoxBtn->SetPosition(rowW+10, position);
 	}
 
 	listChanged = false;

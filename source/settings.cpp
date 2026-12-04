@@ -337,7 +337,7 @@ prepareSettingsData ()
 	createXMLSetting("screensaverDelay", "Screensaver delay", toStr(WiiSettings.screensaverDelay));
 	createXMLSetting("inactivityShutdown", "Inactivity shutdown", toStr(WiiSettings.inactivityShutdown));
 	createXMLSetting("lockFolders", "Static folders", toStr(WiiSettings.lockFolders));
-	createXMLSetting("startArea", "Starting area", toStr(WiiSettings.startArea));
+	createXMLSetting("startScreen", "Starting screen", toStr(WiiSettings.startArea));
 	createXMLSetting("debug", "Debug", toStr(WiiSettings.debug));
 	createXMLSetting("artwork", "Artwork Viewer", toStr(WiiSettings.artwork));
 	createXMLSetting("artworkFolder", "Artwork folder", WiiSettings.artworkFolder);
@@ -767,7 +767,7 @@ void DefaultSettings ()
 	WiiSettings.screensaverDelay = 300;
 	WiiSettings.inactivityShutdown = 2;
 	WiiSettings.lockFolders = 0;
-	WiiSettings.startArea = MENU_BROWSE_ONLINEMEDIA;
+	WiiSettings.startArea = MENU_HOME; // Tim's build: open on the Home screen
 	WiiSettings.artwork = 0;
 	WiiSettings.artworkFolder[0] = 0;
 	WiiSettings.bannerLimit = 0;
@@ -874,8 +874,8 @@ static void FixInvalidSettings()
 		WiiSettings.inactivityShutdown = 2;
 	if(WiiSettings.lockFolders != 1 && WiiSettings.lockFolders != 0)
 		WiiSettings.lockFolders = 0;
-	if(WiiSettings.startArea < MENU_BROWSE_VIDEOS || WiiSettings.startArea > MENU_BROWSE_ONLINEMEDIA)
-		WiiSettings.startArea = MENU_BROWSE_VIDEOS;
+	if(WiiSettings.startArea != MENU_HOME && (WiiSettings.startArea < MENU_BROWSE_VIDEOS || WiiSettings.startArea > MENU_BROWSE_ONLINEMEDIA))
+		WiiSettings.startArea = MENU_HOME;
 	if(WiiSettings.dvdDisabled && WiiSettings.startArea == MENU_DVD)
 		WiiSettings.startArea = MENU_BROWSE_VIDEOS;
 	if(WiiSettings.artwork < 0 || WiiSettings.artwork > 1)
@@ -1275,7 +1275,7 @@ static bool LoadSettingsFile(char * filepath)
 				loadXMLSetting(&WiiSettings.screensaverDelay, "screensaverDelay");
 				loadXMLSetting(&WiiSettings.inactivityShutdown, "inactivityShutdown");
 				loadXMLSetting(&WiiSettings.lockFolders, "lockFolders");
-				loadXMLSetting(&WiiSettings.startArea, "startArea");
+				loadXMLSetting(&WiiSettings.startArea, "startScreen");
 				loadXMLSetting(&WiiSettings.debug, "debug");
 				loadXMLSetting(&WiiSettings.artwork, "artwork");
 				loadXMLSetting(WiiSettings.artworkFolder, "artworkFolder", sizeof(WiiSettings.artworkFolder));

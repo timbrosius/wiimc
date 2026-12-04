@@ -16,8 +16,14 @@
  */
 GuiOptionBrowser::GuiOptionBrowser(int w, int s, OptionList * l)
 {
+	// Full-width lists (the settings screens) use the page margins and the 36 px row step;
+	// the small lists inside pop-ups keep 32 px so that they still fit their boxes.
+	bool page = (w >= screenwidth);
+	rowX = page ? UI_MARGIN : 12;
+	pitch = page ? UI_ROW_PITCH : 32;
+	rowW = UI_ROW_W(w - 2*rowX - UI_SCROLL_W);
 	width = w;
-	height = s*32;
+	height = s*pitch;
 	size = s;
 	options = l;
 	selectable = true;
@@ -29,44 +35,39 @@ GuiOptionBrowser::GuiOptionBrowser(int w, int s, OptionList * l)
 	trigA = new GuiTrigger;
 	trigA->SetSimpleTrigger(-1, WPAD_BUTTON_A | WPAD_CLASSIC_BUTTON_A, PAD_BUTTON_A, CTR_BUTTON_A);
 
-	bgOptionsEntry = new GuiImageData(bg_entry_png);
-	bgOptionsEntryOver = new GuiImageData(bg_entry_over_png);
+	bgOptionsEntry = new GuiImageData(row_mid_png);
+	bgOptionsEntryOver = new GuiImageData(row_over_mid_png);
+	rowLeft = new GuiImageData(row_left_png);
+	rowRight = new GuiImageData(row_right_png);
+	rowLeftOver = new GuiImageData(row_over_left_png);
+	rowRightOver = new GuiImageData(row_over_right_png);
 
 	iconSMB = new GuiImageData(icon_smb_png);
 	iconFTP = new GuiImageData(icon_ftp_png);
 
-	scrollbarTop = new GuiImageData(scrollbar_top_png);
-	scrollbarMid = new GuiImageData(scrollbar_mid_png);
-	scrollbarBottom = new GuiImageData(scrollbar_bottom_png);
-	scrollbarTopImg = new GuiImage(scrollbarTop);
-	scrollbarTopImg->SetParent(this);
-	scrollbarTopImg->SetAlignment(ALIGN_RIGHT, ALIGN_TOP);
-	scrollbarTopImg->SetPosition(-45, 35);
-	scrollbarMidImg = new GuiImage(scrollbarMid);
-	scrollbarMidImg->SetParent(this);
-	scrollbarMidImg->SetAlignment(ALIGN_RIGHT, ALIGN_TOP);
-	scrollbarMidImg->SetPosition(-45, 55);
-	scrollbarMidImg->SetTileVertical((s*32-112)/16);
-	scrollbarBottomImg = new GuiImage(scrollbarBottom);
-	scrollbarBottomImg->SetParent(this);
-	scrollbarBottomImg->SetAlignment(ALIGN_RIGHT, ALIGN_TOP);
-	scrollbarBottomImg->SetPosition(-45, height-57);
+	// scroll buttons to the right of the rows (no track: these lists are short)
+	scrollbarTop = NULL;
+	scrollbarMid = NULL;
+	scrollbarBottom = NULL;
+	scrollbarTopImg = new GuiImage;
+	scrollbarMidImg = new GuiImage;
+	scrollbarBottomImg = new GuiImage;
 
-	arrowDown = new GuiImageData(arrow_down_png);
+	arrowDown = new GuiImageData(scroll_down_png);
 	arrowDownImg = new GuiImage(arrowDown);
-	arrowDownOver = new GuiImageData(arrow_down_over_png);
+	arrowDownOver = new GuiImageData(scroll_down_over_png);
 	arrowDownOverImg = new GuiImage(arrowDownOver);
-	arrowUp = new GuiImageData(arrow_up_png);
+	arrowUp = new GuiImageData(scroll_up_png);
 	arrowUpImg = new GuiImage(arrowUp);
-	arrowUpOver = new GuiImageData(arrow_up_over_png);
+	arrowUpOver = new GuiImageData(scroll_up_over_png);
 	arrowUpOverImg = new GuiImage(arrowUpOver);
 
 	arrowUpBtn = new GuiButton(arrowUpImg->GetWidth(), arrowUpImg->GetHeight());
 	arrowUpBtn->SetParent(this);
 	arrowUpBtn->SetImage(arrowUpImg);
 	arrowUpBtn->SetImageOver(arrowUpOverImg);
-	arrowUpBtn->SetAlignment(ALIGN_RIGHT, ALIGN_TOP);
-	arrowUpBtn->SetPosition(-45, 4);
+	arrowUpBtn->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
+	arrowUpBtn->SetPosition(rowX+rowW+6, 0);
 	arrowUpBtn->SetSelectable(false);
 	arrowUpBtn->SetTrigger(trigA);
 
@@ -74,8 +75,8 @@ GuiOptionBrowser::GuiOptionBrowser(int w, int s, OptionList * l)
 	arrowDownBtn->SetParent(this);
 	arrowDownBtn->SetImage(arrowDownImg);
 	arrowDownBtn->SetImageOver(arrowDownOverImg);
-	arrowDownBtn->SetAlignment(ALIGN_RIGHT, ALIGN_BOTTOM);
-	arrowDownBtn->SetPosition(-45, -8);
+	arrowDownBtn->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
+	arrowDownBtn->SetPosition(rowX+rowW+6, pitch*(s-1));
 	arrowDownBtn->SetSelectable(false);
 	arrowDownBtn->SetTrigger(trigA);
 
@@ -92,35 +93,48 @@ GuiOptionBrowser::GuiOptionBrowser(int w, int s, OptionList * l)
 
 	for(int i=0; i<size; i++)
 	{
-		optionTxt[i] = new GuiText(NULL, 18, UI_TEXT);
+		optionTxt[i] = new GuiText(NULL, 17, UI_TEXT);
 		optionTxt[i]->SetAlignment(ALIGN_LEFT, ALIGN_MIDDLE);
-		optionTxt[i]->SetPosition(4,-2);
+		optionTxt[i]->SetPosition(14, 0);
 
-		optionVal[i] = new GuiText(NULL, 18, UI_TEXT);
+		optionVal[i] = new GuiText(NULL, 17, UI_TEXT_BLUE);
 		optionVal[i]->SetAlignment(ALIGN_LEFT, ALIGN_MIDDLE);
-		optionVal[i]->SetPosition(340,-2);
-		optionVal[i]->SetMaxWidth(screenwidth-340-90);
+		optionVal[i]->SetPosition(340, 0);
+		optionVal[i]->SetMaxWidth(rowW > 404 ? rowW-340-14 : 50);
 
 		optionBg[i] = new GuiImage(bgOptionsEntry);
-		optionBg[i]->SetTile(w/16);
-		optionBg[i]->SetPosition(-45, 0);
+		optionBg[i]->SetTile((rowW-32)/16);
+		optionBg[i]->SetPosition(16, -4);
 
 		optionBgOver[i] = new GuiImage(bgOptionsEntryOver);
-		optionBgOver[i]->SetTile(w/16);
-		optionBgOver[i]->SetPosition(-45, -2);
+		optionBgOver[i]->SetTile((rowW-32)/16);
+		optionBgOver[i]->SetPosition(16, -4);
 
 		optionIcon[i] = new GuiImage;
-		optionIcon[i]->SetPosition(0, -2);
+		optionIcon[i]->SetPosition(10, 4);
 
-		optionBtn[i] = new GuiButton(w-122, 32);
+		optionBtn[i] = new GuiButton(rowW, UI_ROW_H);
 		optionBtn[i]->SetParent(this);
 		optionBtn[i]->SetLabel(optionTxt[i], 0);
 		optionBtn[i]->SetLabel(optionVal[i], 1);
 		optionBtn[i]->SetImage(optionBg[i]);
 		optionBtn[i]->SetImageOver(optionBgOver[i]);
 		optionBtn[i]->SetIcon(optionIcon[i]);
-		optionBtn[i]->SetPosition(45,32*i);
+		optionBtn[i]->SetPosition(rowX, pitch*i);
 		optionBtn[i]->SetTrigger(trigA);
+
+		rowL[i] = new GuiImage(rowLeft);
+		rowLOver[i] = new GuiImage(rowLeftOver);
+		rowR[i] = new GuiImage(rowRight);
+		rowROver[i] = new GuiImage(rowRightOver);
+		rowL[i]->SetParent(optionBtn[i]);
+		rowLOver[i]->SetParent(optionBtn[i]);
+		rowR[i]->SetParent(optionBtn[i]);
+		rowROver[i]->SetParent(optionBtn[i]);
+		rowL[i]->SetPosition(-4, -4);
+		rowLOver[i]->SetPosition(-4, -4);
+		rowR[i]->SetPosition(rowW-16, -4);
+		rowROver[i]->SetPosition(rowW-16, -4);
 
 		optionBtn[i]->SetVisible(false);
 		optionBtn[i]->SetState(STATE_DISABLED);
@@ -134,6 +148,10 @@ GuiOptionBrowser::~GuiOptionBrowser()
 {
 	delete bgOptionsEntry;
 	delete bgOptionsEntryOver;
+	delete rowLeft;
+	delete rowRight;
+	delete rowLeftOver;
+	delete rowRightOver;
 
 	delete arrowUpBtn;
 	delete arrowDownBtn;
@@ -166,6 +184,10 @@ GuiOptionBrowser::~GuiOptionBrowser()
 		delete optionBgOver[i];
 		delete optionIcon[i];
 		delete optionBtn[i];
+		delete rowL[i];
+		delete rowR[i];
+		delete rowLOver[i];
+		delete rowROver[i];
 	}
 }
 
@@ -210,15 +232,15 @@ void GuiOptionBrowser::operator delete[](void *p)
 void GuiOptionBrowser::SetCol1Position(int x)
 {
 	for(int i=0; i<size; i++)
-		optionTxt[i]->SetPosition(x,-2);
+		optionTxt[i]->SetPosition(x+14, 0);
 }
 
 void GuiOptionBrowser::SetCol2Position(int x)
 {
 	for(int i=0; i<size; i++)
 	{
-		optionVal[i]->SetPosition(x,-2);
-		optionVal[i]->SetMaxWidth(screenwidth-x-90);
+		optionVal[i]->SetPosition(x, 0);
+		optionVal[i]->SetMaxWidth(rowW > x+64 ? rowW-x-14 : 50);
 	}
 }
 
@@ -298,6 +320,20 @@ void GuiOptionBrowser::Draw()
 	{
 		if(next >= 0)
 		{
+			if(optionBtn[i]->IsVisible())
+			{
+				int st = optionBtn[i]->GetState();
+				if(st == STATE_SELECTED || st == STATE_HELD)
+				{
+					rowLOver[i]->Draw();
+					rowROver[i]->Draw();
+				}
+				else
+				{
+					rowL[i]->Draw();
+					rowR[i]->Draw();
+				}
+			}
 			optionBtn[i]->Draw();
 			next = this->FindMenuItem(next, 1);
 		}

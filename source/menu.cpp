@@ -275,6 +275,89 @@ static GuiTooltip *settingsBtnTip = NULL;
 static GuiImage *settingsBtnOverImg = NULL;
 static GuiImage *settingsBtnHighlightImg = NULL;
 
+// ---------------------------------------------------------------------------
+// Tim's build (tim27): the mock-up layout. See claude/wiimc-design-refresh.md.
+// ---------------------------------------------------------------------------
+enum { TAB_HOME, TAB_VIDEOS, TAB_MUSIC, TAB_PANDORA, TAB_RADIO, TAB_DVD, TAB_SETTINGS, TAB_COUNT };
+static GuiButton *tabBtn[TAB_COUNT];
+static GuiImage *tabImg[TAB_COUNT];
+static GuiImage *tabOverImg[TAB_COUNT];
+static GuiImage *tabOnImg[TAB_COUNT];
+static GuiTooltip *tabTip[TAB_COUNT];
+static int tabLit = -1;               // the tab drawn as "you are here"
+
+static GuiWindow *topBar = NULL;      // title and section tabs (taken off on the Home screen)
+static GuiText *topTitle = NULL;
+static GuiText *topPath = NULL;
+static GuiWindow *bottomBar = NULL;   // grey bar and the volume control: on every screen
+static GuiImage *barImg = NULL;
+static GuiImage *volPanelImg = NULL;
+static GuiImage *volBtnBg = NULL;
+static GuiImage *volBtnBgOver = NULL;
+static GuiText *audiobarModeTxt = NULL;
+static GuiText *audiobarTimeDone = NULL;
+static GuiText *audiobarTimeTotal = NULL;
+static GuiButton *audiobarSaverBtn = NULL;
+static GuiText *audiobarSaverTxt = NULL;
+static int audioProgressW = 680;      // width of the song progress line
+static int audioProgressX = 47;       // its left edge inside the audio bar
+static int audioProgressTiles = 166;  // 4 px pieces that fill it
+static int onlineJump = 0;            // 1: show Pandora, 2: show the radio list (set by the tabs)
+
+static GuiImageData *uiRound = NULL, *uiRoundOver = NULL, *uiRoundPrimary = NULL;
+static GuiImageData *uiPillB = NULL, *uiPillBOver = NULL;
+static GuiImageData *uiPillHome = NULL, *uiPillHomeOver = NULL;
+static GuiImageData *uiPillOne = NULL, *uiPillOneOver = NULL;
+static GuiImageData *uiPillPlusS = NULL, *uiPillPlusSOver = NULL;
+static GuiImageData *uiPillMinusS = NULL, *uiPillMinusSOver = NULL;
+static GuiImageData *uiPillPlain = NULL, *uiPillPlainOver = NULL;
+static GuiImageData *uiPillPlainS = NULL, *uiPillPlainSOver = NULL;
+
+#define UI_TITLE_X	(UI_MARGIN + 104)                        // right of the Back button
+#define UI_TITLE_W	(screenwidth - 2*UI_MARGIN - 104 - 368)  // up to the tabs
+#define VOL_X		(UI_MARGIN + 14)   // volume slider: above the volume button
+#define VOL_Y		(-76)              // its lower end, from the bottom of the screen
+
+// "Back" in the top left corner: A on it, or B anywhere.
+#define UI_BACK_BUTTON() \
+	GuiText backBtnTxt("Back", 15, UI_TEXT); \
+	backBtnTxt.SetAlignment(ALIGN_LEFT, ALIGN_MIDDLE); \
+	backBtnTxt.SetPosition(44, 0); \
+	GuiImage backBtnImg(uiPillB); \
+	GuiImage backBtnImgOver(uiPillBOver); \
+	GuiButton backBtn(uiPillB->GetWidth(), uiPillB->GetHeight()); \
+	backBtn.SetAlignment(ALIGN_LEFT, ALIGN_TOP); \
+	backBtn.SetPosition(UI_MARGIN-4, UI_TOP_Y-4); \
+	backBtn.SetLabel(&backBtnTxt); \
+	backBtn.SetImage(&backBtnImg); \
+	backBtn.SetImageOver(&backBtnImgOver); \
+	backBtn.SetSelectable(false); \
+	backBtn.SetTrigger(trigA); \
+	backBtn.SetTrigger(trigB)
+
+// "Resume" at the right end of the grey bar (a video is loaded and paused)
+#define UI_RESUME_BUTTON() \
+	GuiText backBtnTxt("Resume", 15, UI_TEXT_BLUE); \
+	backBtnTxt.SetAlignment(ALIGN_CENTRE, ALIGN_MIDDLE); \
+	GuiImage backBtnImg(uiPillPlainS); \
+	GuiImage backBtnImgOver(uiPillPlainSOver); \
+	GuiButton backBtn(uiPillPlainS->GetWidth(), uiPillPlainS->GetHeight()); \
+	backBtn.SetAlignment(ALIGN_RIGHT, ALIGN_TOP); \
+	backBtn.SetPosition(-(UI_MARGIN-4), UI_CTRL_Y-4); \
+	backBtn.SetLabel(&backBtnTxt); \
+	backBtn.SetImage(&backBtnImg); \
+	backBtn.SetImageOver(&backBtnImgOver); \
+	backBtn.SetSelectable(false); \
+	backBtn.SetTrigger(trigA)
+
+static void SetTopTitle(const char *title, const char *path);
+static void SetBarTall(bool tall);
+// "now playing" lines: under the cover. Positions are inside the audio bar window, which
+// is the full width of the screen and UI_BAR_TALL_H high at the bottom.
+#define NOWPLAYING_X	(screenwidth - UI_MARGIN - UI_COVER)
+#define NOWPLAYING_Y	(UI_LIST_Y + UI_COVER + 6 - (screenheight - UI_BAR_TALL_H))
+#define UI_AUDIO_ROW	(UI_CTRL_Y - (screenheight - UI_BAR_TALL_H) - 4)  // top of a button picture in the audio bar
+
 int menuCurrent = -1;
 static int menuPrevious = MENU_BROWSE_VIDEOS;
 static int menuUndo = MENU_BROWSE_VIDEOS;
@@ -325,43 +408,106 @@ extern int forceArtVal;
 extern bool hide240p;
 extern bool hide576p;
 
+// Which tab shows "you are here" for a section. Online is two tabs: Pandora and Radio.
+static int TabForMenu(int menu)
+{
+	switch(menu)
+	{
+		case MENU_HOME: return TAB_HOME;
+		case MENU_BROWSE_VIDEOS: return TAB_VIDEOS;
+		case MENU_BROWSE_MUSIC: return TAB_MUSIC;
+		case MENU_DVD: return TAB_DVD;
+		case MENU_BROWSE_ONLINEMEDIA:
+			if(onlineJump)
+				return onlineJump == 1 ? TAB_PANDORA : TAB_RADIO;
+			if(browser.menu == MENU_BROWSE_ONLINEMEDIA && menuCurrent == MENU_BROWSE_ONLINEMEDIA)
+				return PandoraIsFolder(browser.dir) ? TAB_PANDORA : TAB_RADIO;
+			return PandoraIsFolder(WiiSettings.onlinemediaFolder) ? TAB_PANDORA : TAB_RADIO;
+	}
+	return (menu >= MENU_SETTINGS && menu != MENU_HOME) ? TAB_SETTINGS : -1;
+}
+
+static void LightTab(int tab)
+{
+	if(tab == tabLit || !tabBtn[TAB_HOME])
+		return;
+
+	if(tabLit >= 0)
+	{
+		tabBtn[tabLit]->SetImage(tabImg[tabLit]);
+		tabBtn[tabLit]->SetImageOver(tabOverImg[tabLit]);
+	}
+	if(tab >= 0)
+	{
+		tabBtn[tab]->SetImage(tabOnImg[tab]);
+		tabBtn[tab]->SetImageOver(tabOnImg[tab]);
+	}
+	tabLit = tab;
+}
+
 static void UpdateMenuImages(int oldBtn, int newBtn)
-{	
-	if(oldBtn > MENU_SETTINGS)
-		oldBtn = MENU_SETTINGS;
-	if(newBtn > MENU_SETTINGS)
-		newBtn = MENU_SETTINGS;
+{
+	LightTab(TabForMenu(newBtn));
+}
 
-	if(oldBtn == newBtn)
-		return; // do nothing
+// Tabs run right to left from the right margin; DVD is left out when it is turned off,
+// and Home on a 4:3 screen (the Home tiles need the wide screen).
+static void LayoutTabs()
+{
+	if(!tabBtn[TAB_HOME])
+		return;
 
-	switch(oldBtn)
+	int x = screenwidth - UI_MARGIN - 44;
+	for(int i = TAB_COUNT-1; i >= 0; i--)
 	{
-		case MENU_BROWSE_VIDEOS:
-			videosBtn->SetImage(videosBtnImg); break;
-		case MENU_BROWSE_MUSIC:
-			musicBtn->SetImage(musicBtnImg); break;
-		case MENU_DVD:
-			dvdBtn->SetImage(dvdBtnImg); break;
-		case MENU_BROWSE_ONLINEMEDIA:
-			onlineBtn->SetImage(onlineBtnImg); break;
-		case MENU_SETTINGS:
-			settingsBtn->SetImage(settingsBtnImg); break;
+		bool show = true;
+		if(i == TAB_DVD && WiiSettings.dvdDisabled) show = false;
+		if(i == TAB_HOME && screenwidth <= 640) show = false;
+		tabBtn[i]->SetVisible(show);
+		tabBtn[i]->SetState(show ? STATE_DEFAULT : STATE_DISABLED);
+		if(!show)
+			continue;
+		tabBtn[i]->SetPosition(x-4, UI_TOP_Y-4);
+		x -= 52;
 	}
+}
 
-	switch(newBtn)
-	{
-		case MENU_BROWSE_VIDEOS:
-			videosBtn->SetImage(videosBtnOnImg); break;
-		case MENU_BROWSE_MUSIC:
-			musicBtn->SetImage(musicBtnOnImg); break;
-		case MENU_DVD:
-			dvdBtn->SetImage(dvdBtnOnImg); break;
-		case MENU_BROWSE_ONLINEMEDIA:
-			onlineBtn->SetImage(onlineBtnOnImg); break;
-		case MENU_SETTINGS:
-			settingsBtn->SetImage(settingsBtnOnImg); break;
-	}
+// The grey bar is 84 high; 100 when it also carries the song progress line.
+static void SetBarTall(bool tall)
+{
+	static int now = -1;
+	if(!barImg || now == (int)tall)
+		return;
+	now = tall;
+	barImg->SetPosition(0, tall ? 0 : UI_BAR_TALL_H - UI_BAR_H);
+}
+
+// Title and path in the top bar. Any thread may call this: the text itself is changed
+// by the GUI thread (TopTitleApply), so it is never replaced while being drawn.
+static char topTitleWant[128] = { 0 };
+static char topPathWant[200] = { 0 };
+static volatile bool topTitleDirty = false;
+
+static void SetTopTitle(const char *title, const char *path)
+{
+	if(!title) title = "";
+	if(!path) path = "";
+	if(strcmp(title, topTitleWant) == 0 && strcmp(path, topPathWant) == 0)
+		return;
+	snprintf(topTitleWant, sizeof(topTitleWant), "%s", title);
+	snprintf(topPathWant, sizeof(topPathWant), "%s", path);
+	topTitleDirty = true;
+}
+
+static void TopTitleApply(void *ptr)
+{
+	if(!topTitleDirty || !topTitle)
+		return;
+	topTitleDirty = false;
+	topTitle->SetText(topTitleWant[0] ? topTitleWant : NULL);
+	topPath->SetText(topPathWant[0] ? topPathWant : NULL);
+	// a title with no path line under it sits in the middle of the bar
+	topTitle->SetPosition(UI_TITLE_X, topPathWant[0] ? UI_TOP_Y-2 : UI_TOP_Y+9);
 }
 
 static void SaveFolder()
@@ -428,6 +574,93 @@ static void ChangeMenuMusic(void *ptr) { ChangeMenu(ptr, MENU_BROWSE_MUSIC); }
 static void ChangeMenuDVD(void *ptr) { ChangeMenu(ptr, MENU_DVD); }
 static void ChangeMenuOnline(void *ptr) { ChangeMenu(ptr, MENU_BROWSE_ONLINEMEDIA); }
 static void ChangeMenuSettings(void *ptr) { ChangeMenu(ptr, MENU_SETTINGS); }
+static void ChangeMenuHome(void *ptr) { ChangeMenu(ptr, MENU_HOME); }
+
+// Pandora and Radio are both the Online section, opened at a different folder. If Online
+// is already on screen, MenuBrowse changes folder (and so reads the station list again).
+static void GoOnline(bool pandora)
+{
+	onlineJump = pandora ? 1 : 2;
+
+	if(menuCurrent == MENU_BROWSE_ONLINEMEDIA)
+		return;
+
+	ChangeMenu(MENU_BROWSE_ONLINEMEDIA);
+}
+
+static void TabPandora(void *ptr)
+{
+	GuiButton *b = (GuiButton *)ptr;
+	if(b->GetState() == STATE_CLICKED)
+	{
+		b->ResetState();
+		GoOnline(true);
+	}
+}
+
+static void TabRadio(void *ptr)
+{
+	GuiButton *b = (GuiButton *)ptr;
+	if(b->GetState() == STATE_CLICKED)
+	{
+		b->ResetState();
+		GoOnline(false);
+	}
+}
+
+// Title for a list screen: the folder's name, with the way to it underneath.
+static void BrowseTitle(int menu, bool force)
+{
+	static char lastDir[MAXPATHLEN] = { 1, 0 };
+	static int lastMenu = -1;
+
+	if(!force && menu == lastMenu && strcmp(browser.dir, lastDir) == 0)
+		return;
+	lastMenu = menu;
+	snprintf(lastDir, sizeof(lastDir), "%s", browser.dir);
+
+	const char *section = "Videos";
+	if(menu == MENU_BROWSE_MUSIC) section = "Music";
+	else if(menu == MENU_BROWSE_ONLINEMEDIA) section = "Radio";
+
+	char dir[MAXPATHLEN];
+	snprintf(dir, sizeof(dir), "%s", browser.dir);
+	int len = strlen(dir);
+	while(len > 0 && dir[len-1] == '/')
+		dir[--len] = 0;
+
+	if(menu == MENU_BROWSE_ONLINEMEDIA && PandoraIsFolder(browser.dir))
+	{
+		SetTopTitle("Pandora", "Your stations");
+	}
+	else if(len == 0)
+	{
+		SetTopTitle(section, menu == MENU_BROWSE_ONLINEMEDIA ? "Internet stations" : "Choose a drive");
+	}
+	else if(wiitls_is_http_url(dir))
+	{
+		SetTopTitle(section, dir);
+	}
+	else
+	{
+		char path[200];
+		int o = 0;
+		for(int i = 0; dir[i] && o < (int)sizeof(path)-4; i++)
+		{
+			if(dir[i] != '/')
+				path[o++] = dir[i];
+			else if(o > 0 && path[o-1] != ' ')
+			{
+				path[o++] = ' '; path[o++] = '/'; path[o++] = ' ';
+			}
+		}
+		path[o] = 0;
+		char *last = strrchr(dir, '/');
+		SetTopTitle((last && last[1]) ? last+1 : dir, path);
+	}
+	LightTab(TabForMenu(menu)); // Online: Pandora or Radio, by folder
+}
+
 
 /****************************************************************************
  * ResumeGui
@@ -479,8 +712,21 @@ bool ssIsActive = false; // for tiled rendering in ss
 static bool doneSafe = true;
 //testing overlay
 static void ShowAudioVolumeLevelBar();
+static void DrawVolumeOverlay();
 
 static GuiImage *thumbImg;
+
+// Fit the poster or cover into its panel at the right of the list:
+// 176 x 252 for a movie poster, 208 x 208 for an album cover.
+static void ThumbFit()
+{
+	if(!thumbImg)
+		return;
+	if(menuCurrent == MENU_BROWSE_VIDEOS)
+		thumbImg->SetScale(UI_POSTER_W, UI_POSTER_H);
+	else
+		thumbImg->SetScale(UI_COVER, UI_COVER);
+}
 bool isAnisonFM = false;
 bool artSettingsChanged = false; // fixes delay when changing settings in real time.
 int thumbHeight = 188;
@@ -522,7 +768,7 @@ static void *ScreensaverThread(void *arg)
 			audiobarNowPlaying[i]->SetMaxWidth(logoLargeImg.GetWidth());
 
 		w.Append(audiobarNowPlayingBtn);
-		audiobarNowPlayingBtn->SetPosition(-8, logoLargeImg.GetHeight()+20);
+		audiobarNowPlayingBtn->SetPosition(2, logoLargeImg.GetHeight()+20);
 		for(int i=0; i < 4; i++) // the screensaver is black: light text while it is up
 			audiobarNowPlaying[i]->SetColor(UI_TEXT_ON_DARK);
 
@@ -907,7 +1153,7 @@ done:
 			creditsThreadHalt = 1;
 		oldWindow->Append(thumbImg);
 		thumbImg->SetAlignment(ALIGN_RIGHT, ALIGN_TOP);
-		thumbImg->SetPosition(-33, 91);
+		thumbImg->SetPosition(-UI_MARGIN, UI_LIST_Y);
 		dontdim = false;
 		foundArt = false; // doing this in the loop doesn't work right.
 		
@@ -924,10 +1170,7 @@ done:
 			audiobarNowPlayingBtn->SetVisible(true);
 
 		if(WiiSettings.screensaverArt >= ART_FULL) {
-			if (thumbImg->GetWidth() == 256)
-				thumbImg->SetScale(256, screenheight-100);
-			else
-				thumbImg->SetScale(188, screenheight-100);
+			ThumbFit();
 			
 			if(!audiobarNowPlayingBtn->IsVisible() && wiiAudioOnly())
 				audiobarNowPlayingBtn->SetVisible(true);
@@ -953,13 +1196,13 @@ done:
 			*HW_VIDIM &= ~1 << 7;
 
 		for(int i=1; i < 4; i++)
-			audiobarNowPlaying[i]->SetMaxWidth(screenwidth-460);
+			audiobarNowPlaying[i]->SetMaxWidth(UI_COVER);
 
 		audiobar->Append(audiobarNowPlayingBtn);
-		audiobarNowPlayingBtn->SetPosition(0, 0);
+		audiobarNowPlayingBtn->SetPosition(NOWPLAYING_X, NOWPLAYING_Y);
 		audiobarNowPlaying[0]->SetColor(UI_TEXT_SOFT); // back to the menu's dark text
 		for(int i=1; i < 4; i++)
-			audiobarNowPlaying[i]->SetColor(UI_TEXT);
+			audiobarNowPlaying[i]->SetColor(i == 1 ? UI_TEXT : UI_TEXT_SOFT);
 		mainWindow = oldWindow;
 		ResumeGui();
 		if(screensaverThreadHalt == 2)
@@ -1142,6 +1385,7 @@ static void *GuiThread (void *arg)
 
 			//! render everything
 			mainWindow->Draw();
+			DrawVolumeOverlay();
 
 		if(mainWindow->GetState() != STATE_DISABLED)
 		{
@@ -1168,7 +1412,7 @@ static void *GuiThread (void *arg)
 			else if(userInput[0].wpad->btns_d & (WPAD_BUTTON_2 | WPAD_CLASSIC_BUTTON_Y) ||
 					userInput[0].pad.btns_d & PAD_TRIGGER_L || userInput[0].cpad.data.down & CTR_BUTTON_L)
 			{
-				int newMenu = menuCurrent - 1;
+				int newMenu = (menuCurrent == MENU_HOME) ? MENU_SETTINGS : menuCurrent - 1;
 				if(newMenu == MENU_DVD && WiiSettings.dvdDisabled)
 					newMenu--;
 				if(newMenu < MENU_BROWSE_VIDEOS)
@@ -1210,6 +1454,7 @@ static void *GuiThread (void *arg)
 		
 		UpdatePads();
 		mainWindow->Draw();
+		DrawVolumeOverlay();
 
 		if (mainWindow->GetState() != STATE_DISABLED)
 			mainWindow->DrawTooltip();
@@ -1249,7 +1494,7 @@ static void *GuiThread (void *arg)
 			else if(userInput[0].wpad->btns_d & (WPAD_BUTTON_2 | WPAD_CLASSIC_BUTTON_Y) ||
 					userInput[0].pad.btns_d & PAD_TRIGGER_L || userInput[0].cpad.data.down & CTR_BUTTON_L)
 			{
-				int newMenu = menuCurrent - 1;
+				int newMenu = (menuCurrent == MENU_HOME) ? MENU_SETTINGS : menuCurrent - 1;
 				if(newMenu == MENU_DVD && WiiSettings.dvdDisabled)
 					newMenu--;
 				if(newMenu < MENU_BROWSE_VIDEOS)
@@ -2557,27 +2802,7 @@ static void CreditsWindow()
 	for(i=0; i < numEntries; i++)
 		alignWindow.Append(txt[i]);
 
-	GuiText backBtnTxt("Go back", 18, UI_TEXT);
-	backBtnTxt.SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
-	backBtnTxt.SetPosition(-6, 10);
-	GuiImage backBtnImg(btnBottom);
-	GuiImage backBtnImgOver(btnBottomOver);
-	if(screenwidth > 640) {
-		backBtnImg.SetScaleX(1.112f);
-		backBtnImgOver.SetScaleX(1.112f);
-	}
-	GuiImage backBtnArrow(arrowRightSmall);
-	backBtnArrow.SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
-	backBtnArrow.SetPosition(backBtnTxt.GetTextWidth()/2 + 6, 11);
-	GuiButton backBtn(screenwidth, btnBottom->GetHeight());
-	backBtn.SetAlignment(ALIGN_LEFT, ALIGN_BOTTOM);
-	backBtn.SetPosition(0, 0);
-	backBtn.SetLabel(&backBtnTxt);
-	backBtn.SetImage(&backBtnImg);
-	backBtn.SetImageOver(&backBtnImgOver);
-	backBtn.SetIcon(&backBtnArrow);
-	backBtn.SetTrigger(trigA);
-	backBtn.SetTrigger(trigB);
+	UI_BACK_BUTTON();
 
 	creditsWindow.Append(&backBtn);
 
@@ -2650,22 +2875,27 @@ static void UpdateAudiobarModeBtn()
 		case PLAY_SINGLE:
 			audiobarModeImg->SetImage(actionbarSingle);
 			audiobarModeTip->SetText("Single Play");
+			audiobarModeTxt->SetText("Single");
 			break;
 		case PLAY_CONTINUOUS:
 			audiobarModeImg->SetImage(actionbarContinuous);
 			audiobarModeTip->SetText("Continuous Play");
+			audiobarModeTxt->SetText("Continuous");
 			break;
 		case PLAY_SHUFFLE:
 			audiobarModeImg->SetImage(actionbarShuffle);
 			audiobarModeTip->SetText("Shuffle");
+			audiobarModeTxt->SetText("Shuffle");
 			break;
 		case PLAY_LOOP:
 			audiobarModeImg->SetImage(actionbarLoop);
 			audiobarModeTip->SetText("Loop");
+			audiobarModeTxt->SetText("Loop");
 			break;
 		case PLAY_THROUGH:
 			audiobarModeImg->SetImage(actionbarThrough);
 			audiobarModeTip->SetText("Through");
+			audiobarModeTxt->SetText("Through");
 			break;
 	}
 }
@@ -3296,10 +3526,7 @@ static void *ThumbThread (void *arg)
 						thumbHeight = thumb->GetHeight();
 						SuspendGui();
 						thumbImg->SetImage(thumb);
-						if (thumbImg->GetWidth() == 256)
-							thumbImg->SetScale(256, screenheight-100);
-						else
-							thumbImg->SetScale(188, screenheight-100);
+						ThumbFit();
 						
 						//Fade in effect makes scrolling through art not flashy
 						if(cover_fade != 0 && screensaverThreadHalt)
@@ -3529,13 +3756,21 @@ static void MenuBrowse(int menu)
 			strcpy(browser.dir, WiiSettings.musicFolder);
 			break;
 		case MENU_BROWSE_ONLINEMEDIA:
-			strcpy(browser.dir, WiiSettings.onlinemediaFolder);
+			// the Pandora and Radio tabs open this section at their own folder
+			if(onlineJump == 1)
+				strcpy(browser.dir, PANDORA_FOLDER "/");
+			else if(onlineJump == 2)
+				browser.dir[0] = 0;
+			else
+				strcpy(browser.dir, WiiSettings.onlinemediaFolder);
 			break;
 		default:
 			return;
 	}
 
 	browser.menu = menu;
+	onlineJump = 0;
+	BrowseTitle(menu, true);
 
 	GuiTrigger trigPlus;
 	trigPlus.SetButtonOnlyTrigger(-1, WPAD_BUTTON_PLUS | WPAD_CLASSIC_BUTTON_PLUS, PAD_BUTTON_Y, CTR_BUTTON_Y);
@@ -3543,7 +3778,20 @@ static void MenuBrowse(int menu)
 	GuiTrigger trigMinus;
 	trigMinus.SetButtonOnlyTrigger(-1, WPAD_BUTTON_MINUS | WPAD_CLASSIC_BUTTON_MINUS, PAD_BUTTON_X, CTR_BUTTON_X);
 
-	GuiButton upOneLevelBtn(0,0);
+	// "Back" in the top left corner: up one folder (B does the same); from the top of a
+	// section it goes to the Home screen
+	GuiText upOneLevelTxt("Back", 15, UI_TEXT);
+	upOneLevelTxt.SetAlignment(ALIGN_LEFT, ALIGN_MIDDLE);
+	upOneLevelTxt.SetPosition(44, 0);
+	GuiImage upOneLevelImg(uiPillB);
+	GuiImage upOneLevelImgOver(uiPillBOver);
+	GuiButton upOneLevelBtn(uiPillB->GetWidth(), uiPillB->GetHeight());
+	upOneLevelBtn.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
+	upOneLevelBtn.SetPosition(UI_MARGIN-4, UI_TOP_Y-4);
+	upOneLevelBtn.SetLabel(&upOneLevelTxt);
+	upOneLevelBtn.SetImage(&upOneLevelImg);
+	upOneLevelBtn.SetImageOver(&upOneLevelImgOver);
+	upOneLevelBtn.SetTrigger(trigA);
 	upOneLevelBtn.SetTrigger(trigB);
 	upOneLevelBtn.SetSelectable(false);
 
@@ -3552,68 +3800,87 @@ static void MenuBrowse(int menu)
 		ChangeTheme();
 	}
 	
-	GuiText backBtnTxt("Resume", 18, UI_TEXT);
-	backBtnTxt.SetAlignment(ALIGN_RIGHT, ALIGN_TOP);
-	backBtnTxt.SetPosition(-74, 10);
-	GuiImage backBtnImg(btnBottom);
-	GuiImage backBtnImgOver(btnBottomOver);
-	if(screenwidth > 640) {
-		backBtnImg.SetScaleX(1.112f);
-		backBtnImgOver.SetScaleX(1.112f);
-	}
-	GuiImage backBtnArrow(arrowRightSmall);
-	backBtnArrow.SetAlignment(ALIGN_RIGHT, ALIGN_TOP);
-	backBtnArrow.SetPosition(-54, 11);
-	GuiButton backBtn(screenwidth, btnBottom->GetHeight());
-	backBtn.SetAlignment(ALIGN_LEFT, ALIGN_BOTTOM);
-	backBtn.SetPosition(0, 0);
-	backBtn.SetLabel(&backBtnTxt);
-	backBtn.SetImage(&backBtnImg);
-	backBtn.SetImageOver(&backBtnImgOver);
-	backBtn.SetIcon(&backBtnArrow);
-	backBtn.SetTrigger(trigA);
+	UI_RESUME_BUTTON();
 
 	int play = -1;
-	int pagesize = 11;
+	const int pagesize = UI_ROWS; // eight rows on every list screen
 	char origname[1024]; // store original filename when performing searches
 
-	if(VideoImgVisible() && menu != MENU_BROWSE_MUSIC)
-		pagesize = 10;
-	else if(menu == MENU_BROWSE_MUSIC || (menu == MENU_BROWSE_ONLINEMEDIA && wiiAudioOnly()))
-		pagesize = 8;
+	// Right of the list: the poster (Videos), or the cover with the song's name under it
+	// (Music, Pandora, Radio). The list takes the rest of the width.
+	int panelW = UI_COVER;
+	if(menu == MENU_BROWSE_VIDEOS)
+		panelW = WiiSettings.artwork ? UI_POSTER_W : 0;
+	int listW = UI_ROW_W(UI_CONTENT_W - UI_SCROLL_W - (panelW ? panelW + 16 : 0));
+
+	fileBrowser = new GuiFileBrowser(listW, pagesize);
 
 	if(menu == MENU_BROWSE_ONLINEMEDIA || (WiiSettings.artwork && (menu == MENU_BROWSE_VIDEOS || menu == MENU_BROWSE_MUSIC)))
-	{
-		fileBrowser = new GuiFileBrowser(screenwidth-200, pagesize);
-		fileBrowser->SetRightCutoff();
 		LWP_CreateThread (&thumbthread, ThumbThread, NULL, thumbstack, TSTACK, 60);
-	}
-	else
-	{
-		fileBrowser = new GuiFileBrowser(screenwidth, pagesize);
-	}
 
 	// Music: keep the ".." row (Select All with +) on screen while scrolling
 	fileBrowser->pinFirst = (menu == MENU_BROWSE_MUSIC);
 
 	fileBrowser->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
-	fileBrowser->SetPosition(0, 90);
+	fileBrowser->SetPosition(UI_MARGIN, UI_LIST_Y);
 
-	GuiButton playlistAddBtn(0, 0);
+	// + and - on the remote, also shown as two buttons at the right of the grey bar (wide
+	// screens only - no room on 4:3). Music: add the song to the queue / clear the queue.
+	// Pandora: like / dislike (Tim's build), shown while a Pandora song plays.
+	const bool pills = screenwidth > 640;
+	const int pillW = pills ? uiPillPlusS->GetWidth() : 0;
+	const int pillH = pills ? uiPillPlusS->GetHeight() : 0;
+	const int pillX = screenwidth - UI_MARGIN - 140 - 8 - 104 - 4; // left of "1 Screensaver"
+	GuiText plusTxt(menu == MENU_BROWSE_MUSIC ? "Queue" : "Like", 15, UI_TEXT);
+	plusTxt.SetAlignment(ALIGN_LEFT, ALIGN_MIDDLE);
+	plusTxt.SetPosition(44, 0);
+	plusTxt.SetMaxWidth(56);
+	GuiText minusTxt(menu == MENU_BROWSE_MUSIC ? "Clear" : "Dislike", 15, UI_TEXT);
+	minusTxt.SetAlignment(ALIGN_LEFT, ALIGN_MIDDLE);
+	minusTxt.SetPosition(44, 0);
+	minusTxt.SetMaxWidth(56);
+	GuiImage plusImg(uiPillPlusS);
+	GuiImage plusImgOver(uiPillPlusSOver);
+	GuiImage minusImg(uiPillMinusS);
+	GuiImage minusImgOver(uiPillMinusSOver);
+
+	GuiButton playlistAddBtn(pillW, pillH);
 	playlistAddBtn.SetTrigger(&trigPlus);
 	playlistAddBtn.SetSelectable(false);
 
-	GuiButton playlistResetBtn(0, 0);
+	GuiButton playlistResetBtn(pillW, pillH);
 	playlistResetBtn.SetTrigger(&trigMinus);
 	playlistResetBtn.SetSelectable(false);
 
-	// Tim's build: + and - are thumbs up and down while Pandora plays (Online only)
-	GuiButton pandoraUpBtn(0, 0);
+	GuiButton pandoraUpBtn(pillW, pillH);
 	pandoraUpBtn.SetTrigger(&trigPlus);
 	pandoraUpBtn.SetSelectable(false);
-	GuiButton pandoraDownBtn(0, 0);
+	GuiButton pandoraDownBtn(pillW, pillH);
 	pandoraDownBtn.SetTrigger(&trigMinus);
 	pandoraDownBtn.SetSelectable(false);
+
+	if(pills)
+	{
+		GuiButton *plusBtn = (menu == MENU_BROWSE_MUSIC) ? &playlistAddBtn : &pandoraUpBtn;
+		GuiButton *minusBtn = (menu == MENU_BROWSE_MUSIC) ? &playlistResetBtn : &pandoraDownBtn;
+		plusBtn->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
+		plusBtn->SetPosition(pillX - 112, UI_CTRL_Y-4);
+		plusBtn->SetImage(&plusImg);
+		plusBtn->SetImageOver(&plusImgOver);
+		plusBtn->SetLabel(&plusTxt);
+		plusBtn->SetTrigger(trigA);
+		minusBtn->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
+		minusBtn->SetPosition(pillX, UI_CTRL_Y-4);
+		minusBtn->SetImage(&minusImg);
+		minusBtn->SetImageOver(&minusImgOver);
+		minusBtn->SetLabel(&minusTxt);
+		minusBtn->SetTrigger(trigA);
+		if(menu != MENU_BROWSE_MUSIC)
+		{
+			plusBtn->SetVisible(false);
+			minusBtn->SetVisible(false);
+		}
+	}
 
 	BROWSERENTRY *currentIndex = NULL;
 
@@ -3644,37 +3911,37 @@ static void MenuBrowse(int menu)
 		thumbImg = new GuiImage;
 		thumbImg->SetAlignment(ALIGN_RIGHT, ALIGN_TOP);
 		thumbImg->SetVisible(false);
-		thumbImg->SetPosition(-34, 91);
+		thumbImg->SetPosition(-UI_MARGIN, UI_LIST_Y);
 		mainWindow->Append(thumbImg);
 		
 		// PLX desc/year
 		fileYear = new GuiText(NULL, 16, UI_TEXT_SOFT);
 		fileYear->SetAlignment(ALIGN_RIGHT, ALIGN_BOTTOM);
-		fileYear->SetPosition(-26, -107);
+		fileYear->SetPosition(-UI_MARGIN, -(UI_BAR_TALL_H+4));
 		
 		fileInfo = new GuiText(NULL, 14, UI_TEXT);
 		fileInfo->SetAlignment(ALIGN_LEFT, ALIGN_BOTTOM);
-		fileInfo->SetPosition(CONF_GetAspectRatio() == CONF_ASPECT_16_9 ? 608 : 396, -92);
-		fileInfo->SetWrap(true, 230);
+		fileInfo->SetPosition(screenwidth - UI_MARGIN - UI_COVER, -(UI_BAR_TALL_H+24));
+		fileInfo->SetWrap(true, UI_COVER);
 		mainWindow->Append(fileInfo);
 		mainWindow->Append(fileYear);
 	} else if ((menu == MENU_BROWSE_VIDEOS || menu == MENU_BROWSE_MUSIC) && WiiSettings.artwork) {
 		thumbImg = new GuiImage;
 		thumbImg->SetAlignment(ALIGN_RIGHT, ALIGN_TOP);
 		thumbImg->SetVisible(false);
-		thumbImg->SetPosition(-34, 91);
+		thumbImg->SetPosition(-UI_MARGIN, UI_LIST_Y);
 		mainWindow->Append(thumbImg);
 		
 		fileYear = new GuiText(NULL, 16, UI_TEXT_SOFT);
 		fileYear->SetAlignment(ALIGN_RIGHT, ALIGN_BOTTOM);
 	//	fileYear->SetVisible(false);
-		fileYear->SetPosition(-26, -107);
+		fileYear->SetPosition(-UI_MARGIN, -(UI_BAR_TALL_H+4));
 		// description
 		fileInfo = new GuiText(NULL, 14, UI_TEXT);
 		fileInfo->SetAlignment(ALIGN_LEFT, ALIGN_BOTTOM);
 	//	fileInfo->SetVisible(false);
-		fileInfo->SetPosition(CONF_GetAspectRatio() == CONF_ASPECT_16_9 ? 608 : 396, -92);
-		fileInfo->SetWrap(true, 230);
+		fileInfo->SetPosition(screenwidth - UI_MARGIN - UI_COVER, -(UI_BAR_TALL_H+24));
+		fileInfo->SetWrap(true, UI_COVER);
 		mainWindow->Append(fileInfo);
 		mainWindow->Append(fileYear);
 	}
@@ -3776,6 +4043,8 @@ static void MenuBrowse(int menu)
 			audiobarModeBtn->SetState(STATE_DEFAULT);
 			audiobarBackwardBtn->SetState(STATE_DEFAULT);
 			audiobarForwardBtn->SetState(STATE_DEFAULT);
+			audiobarPauseBtn->SetPosition(104-4, UI_AUDIO_ROW);   // restart, pause, next
+			audiobarForwardBtn->SetPosition(156-4, UI_AUDIO_ROW);
 			mainWindow->Append(&playlistAddBtn);
 			mainWindow->Append(&playlistResetBtn);
 			UpdateAudiobarModeBtn();
@@ -3785,6 +4054,8 @@ static void MenuBrowse(int menu)
 		{
 			mainWindow->Append(&pandoraUpBtn);
 			mainWindow->Append(&pandoraDownBtn);
+			audiobarPauseBtn->SetPosition(52-4, UI_AUDIO_ROW);     // pause, then skip (Pandora)
+			audiobarForwardBtn->SetPosition(104-4, UI_AUDIO_ROW);
 			audiobarPlaylistBtn->SetVisible(false);
 			audiobarModeBtn->SetVisible(false);
 			audiobarBackwardBtn->SetVisible(false);
@@ -3812,6 +4083,22 @@ static void MenuBrowse(int menu)
 	{
 		usleep(THREAD_SLEEP);
 
+		BrowseTitle(menu, false);
+		SetBarTall(menuWindow->Find(audiobar));
+
+		// the Pandora or Radio tab was picked while this section is already on screen:
+		// go to that folder (for Pandora this also reads the station list again)
+		if(onlineJump && menu == MENU_BROWSE_ONLINEMEDIA)
+		{
+			const char *want = (onlineJump == 1) ? PANDORA_FOLDER "/" : "";
+			onlineJump = 0;
+			fileBrowser->SetState(STATE_DISABLED);
+			strcpy(browser.dir, want);
+			BrowserChangeFolder(false);
+			fileBrowser->ResetState();
+			continue;
+		}
+
 		if(findLoadedFile == 2)
 		{
 			findLoadedFile = 0;
@@ -3824,11 +4111,9 @@ static void MenuBrowse(int menu)
 			devicesChanged = false;
 
 			// video is no longer loaded - remove back button
-			if(pagesize == 10 && !VideoImgVisible())
+			if(mainWindow->Find(&backBtn) && !VideoImgVisible())
 			{
-				pagesize = 11;
 				SuspendGui();
-				fileBrowser->ChangeSize(pagesize);
 				mainWindow->Remove(&backBtn);
 				ResumeGui();
 			}
@@ -3848,6 +4133,14 @@ static void MenuBrowse(int menu)
 		if(upOneLevelBtn.GetState() == STATE_CLICKED)
 		{
 			upOneLevelBtn.ResetState();
+
+			// from the top of a section, Back goes to the Home screen
+			if(screenwidth > 640 && (browser.dir[0] == 0 ||
+				(menu == MENU_BROWSE_ONLINEMEDIA && PandoraIsFolder(browser.dir))))
+			{
+				ChangeMenu(MENU_HOME);
+				continue;
+			}
 
 			if(browser.selIndex && browser.selIndex->file && wiitls_is_http_url(browser.selIndex->file))
 			{
@@ -4081,12 +4374,10 @@ static void MenuBrowse(int menu)
 					selectLoadedFile = true;
 					FindFile();
 
-					// re-adjust for audio bar, if necessary
-					if(pagesize != 8)
+					// show the audio bar, if it is not up yet
+					if(!mainWindow->Find(audiobar))
 					{
-						pagesize = 8;
 						SuspendGui();
-						fileBrowser->ChangeSize(pagesize);
 						mainWindow->Remove(&backBtn);
 						mainWindow->Append(audiobar);
 						
@@ -4100,12 +4391,10 @@ static void MenuBrowse(int menu)
 						break;
 					}
 				}
-				else if(pagesize == 10 && !VideoImgVisible()) // video is no longer loaded
+				else if(mainWindow->Find(&backBtn) && !VideoImgVisible()) // video is no longer loaded
 				{
 					// remove back button
-					pagesize = 11;
 					SuspendGui();
-					fileBrowser->ChangeSize(pagesize);
 					mainWindow->Remove(&backBtn);
 					ResumeGui();
 					break;
@@ -4344,6 +4633,12 @@ static void MenuBrowse(int menu)
 			bool pandora = wiiAudioOnly() && PandoraIsSong(loadedFile);
 			bool skip = false;
 
+			if(pills && pandoraUpBtn.IsVisible() != pandora)
+			{
+				pandoraUpBtn.SetVisible(pandora);
+				pandoraDownBtn.SetVisible(pandora);
+			}
+
 			if(audiobarForwardBtn->IsVisible() != pandora)
 			{
 				audiobarForwardBtn->SetVisible(pandora);
@@ -4539,8 +4834,7 @@ done:
 	if(VideoImgVisible())
 		mainWindow->Remove(&backBtn);
 
-	if(menu == MENU_BROWSE_MUSIC || menu == MENU_BROWSE_ONLINEMEDIA)
-		mainWindow->Remove(audiobar);
+	mainWindow->Remove(audiobar);
 
 	if(menu == MENU_BROWSE_MUSIC) // remove playlist functionality
 	{
@@ -4622,26 +4916,7 @@ static void MenuDVD()
 	}
 	else
 	{
-		GuiText backBtnTxt("Resume", 18, UI_TEXT);
-		backBtnTxt.SetAlignment(ALIGN_RIGHT, ALIGN_TOP);
-		backBtnTxt.SetPosition(-74, 10);
-		GuiImage backBtnImg(btnBottom);
-		GuiImage backBtnImgOver(btnBottomOver);
-		if(screenwidth > 640) {
-			backBtnImg.SetScaleX(1.112f);
-			backBtnImgOver.SetScaleX(1.112f);
-		}
-		GuiImage backBtnArrow(arrowRightSmall);
-		backBtnArrow.SetAlignment(ALIGN_RIGHT, ALIGN_TOP);
-		backBtnArrow.SetPosition(-54, 11);
-		GuiButton backBtn(screenwidth, btnBottom->GetHeight());
-		backBtn.SetAlignment(ALIGN_LEFT, ALIGN_BOTTOM);
-		backBtn.SetPosition(0, 0);
-		backBtn.SetLabel(&backBtnTxt);
-		backBtn.SetImage(&backBtnImg);
-		backBtn.SetImageOver(&backBtnImgOver);
-		backBtn.SetIcon(&backBtnArrow);
-		backBtn.SetTrigger(trigA);
+		UI_RESUME_BUTTON();
 
 		SuspendGui();
 		mainWindow->Append(&backBtn);
@@ -4713,34 +4988,15 @@ static void MenuSettingsGlobal()
 		options.icon[i] = 0;
 	}
 
-	GuiText titleTxt("Settings - Global", 28, UI_TEXT);
+	GuiText titleTxt("Settings - Global", 21, UI_TEXT);
 	titleTxt.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
-	titleTxt.SetPosition(49, 100);
+	titleTxt.SetPosition(UI_TITLE_X, UI_TOP_Y+9);
+	titleTxt.SetMaxWidth(UI_TITLE_W);
 
-	GuiText backBtnTxt("Go back", 18, UI_TEXT);
-	backBtnTxt.SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
-	backBtnTxt.SetPosition(-6, 10);
-	GuiImage backBtnImg(btnBottom);
-	GuiImage backBtnImgOver(btnBottomOver);
-	if(screenwidth > 640) {
-		backBtnImg.SetScaleX(1.112f);
-		backBtnImgOver.SetScaleX(1.112f);
-	}
-	GuiImage backBtnArrow(arrowRightSmall);
-	backBtnArrow.SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
-	backBtnArrow.SetPosition(backBtnTxt.GetTextWidth()/2 + 6, 11);
-	GuiButton backBtn(screenwidth, btnBottom->GetHeight());
-	backBtn.SetAlignment(ALIGN_LEFT, ALIGN_BOTTOM);
-	backBtn.SetPosition(0, 0);
-	backBtn.SetLabel(&backBtnTxt);
-	backBtn.SetImage(&backBtnImg);
-	backBtn.SetImageOver(&backBtnImgOver);
-	backBtn.SetIcon(&backBtnArrow);
-	backBtn.SetTrigger(trigA);
-	backBtn.SetTrigger(trigB);
+	UI_BACK_BUTTON();
 
 	GuiOptionBrowser optionBrowser(screenwidth, 7, &options);
-	optionBrowser.SetPosition(0, 150);
+	optionBrowser.SetPosition(0, UI_LIST_Y);
 	optionBrowser.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 
 	SuspendGui();
@@ -4828,11 +5084,15 @@ static void MenuSettingsGlobal()
 				WiiSettings.lockFolders ^= 1;
 				break;
 			case 9:
-				WiiSettings.startArea++;
-				if(WiiSettings.startArea > MENU_BROWSE_ONLINEMEDIA)
+				// Home, Videos, Music, DVD, Online Media, and round again
+				if(WiiSettings.startArea == MENU_HOME)
 					WiiSettings.startArea = MENU_BROWSE_VIDEOS;
+				else
+					WiiSettings.startArea++;
 				if(WiiSettings.startArea == MENU_DVD && WiiSettings.dvdDisabled)
 					WiiSettings.startArea++;
+				if(WiiSettings.startArea > MENU_BROWSE_ONLINEMEDIA)
+					WiiSettings.startArea = MENU_HOME;
 				break;
 			case 10:
 				WiiSettings.artwork ^= 1;
@@ -5004,6 +5264,7 @@ static void MenuSettingsGlobal()
 				case MENU_BROWSE_MUSIC: 		sprintf(options.value[9], "Music"); break;
 				case MENU_DVD: 					sprintf(options.value[9], "DVD"); break;
 				case MENU_BROWSE_ONLINEMEDIA: 	sprintf(options.value[9], "Online Media"); break;
+				case MENU_HOME: 				sprintf(options.value[9], "Home"); break;
 			}
 			
 			sprintf(options.value[10], "%s", WiiSettings.artwork ? "On" : "Off");
@@ -5417,34 +5678,15 @@ static void MenuSettingsVideos()
 		options.icon[i] = 0;
 	}
 
-	GuiText titleTxt("Settings - Videos", 28, UI_TEXT);
+	GuiText titleTxt("Settings - Videos", 21, UI_TEXT);
 	titleTxt.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
-	titleTxt.SetPosition(49, 100);
+	titleTxt.SetPosition(UI_TITLE_X, UI_TOP_Y+9);
+	titleTxt.SetMaxWidth(UI_TITLE_W);
 
-	GuiText backBtnTxt("Go back", 18, UI_TEXT);
-	backBtnTxt.SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
-	backBtnTxt.SetPosition(-6, 10);
-	GuiImage backBtnImg(btnBottom);
-	GuiImage backBtnImgOver(btnBottomOver);
-	if(screenwidth > 640) {
-		backBtnImg.SetScaleX(1.112f);
-		backBtnImgOver.SetScaleX(1.112f);
-	}
-	GuiImage backBtnArrow(arrowRightSmall);
-	backBtnArrow.SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
-	backBtnArrow.SetPosition(backBtnTxt.GetTextWidth()/2 + 6, 11);
-	GuiButton backBtn(screenwidth, btnBottom->GetHeight());
-	backBtn.SetAlignment(ALIGN_LEFT, ALIGN_BOTTOM);
-	backBtn.SetPosition(0, 0);
-	backBtn.SetLabel(&backBtnTxt);
-	backBtn.SetImage(&backBtnImg);
-	backBtn.SetImageOver(&backBtnImgOver);
-	backBtn.SetIcon(&backBtnArrow);
-	backBtn.SetTrigger(trigA);
-	backBtn.SetTrigger(trigB);
+	UI_BACK_BUTTON();
 
 	GuiOptionBrowser optionBrowser(screenwidth, 7, &options);
-	optionBrowser.SetPosition(0, 150);
+	optionBrowser.SetPosition(0, UI_LIST_Y);
 	optionBrowser.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 
 	SuspendGui();
@@ -5672,34 +5914,15 @@ static void MenuSettingsMusic()
 		options.icon[i] = 0;
 	}
 
-	GuiText titleTxt("Settings - Music", 28, UI_TEXT);
+	GuiText titleTxt("Settings - Music", 21, UI_TEXT);
 	titleTxt.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
-	titleTxt.SetPosition(49, 100);
+	titleTxt.SetPosition(UI_TITLE_X, UI_TOP_Y+9);
+	titleTxt.SetMaxWidth(UI_TITLE_W);
 
-	GuiText backBtnTxt("Go back", 18, UI_TEXT);
-	backBtnTxt.SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
-	backBtnTxt.SetPosition(-6, 10);
-	GuiImage backBtnImg(btnBottom);
-	GuiImage backBtnImgOver(btnBottomOver);
-	if(screenwidth > 640) {
-		backBtnImg.SetScaleX(1.112f);
-		backBtnImgOver.SetScaleX(1.112f);
-	}
-	GuiImage backBtnArrow(arrowRightSmall);
-	backBtnArrow.SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
-	backBtnArrow.SetPosition(backBtnTxt.GetTextWidth()/2 + 6, 11);
-	GuiButton backBtn(screenwidth, btnBottom->GetHeight());
-	backBtn.SetAlignment(ALIGN_LEFT, ALIGN_BOTTOM);
-	backBtn.SetPosition(0, 0);
-	backBtn.SetLabel(&backBtnTxt);
-	backBtn.SetImage(&backBtnImg);
-	backBtn.SetImageOver(&backBtnImgOver);
-	backBtn.SetIcon(&backBtnArrow);
-	backBtn.SetTrigger(trigA);
-	backBtn.SetTrigger(trigB);
+	UI_BACK_BUTTON();
 
 	GuiOptionBrowser optionBrowser(screenwidth, 7, &options);
-	optionBrowser.SetPosition(0, 150);
+	optionBrowser.SetPosition(0, UI_LIST_Y);
 	optionBrowser.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 
 	SuspendGui();
@@ -5813,34 +6036,15 @@ static void MenuSettingsDVD()
 		options.icon[i] = 0;
 	}
 
-	GuiText titleTxt("Settings - DVD", 28, UI_TEXT);
+	GuiText titleTxt("Settings - DVD", 21, UI_TEXT);
 	titleTxt.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
-	titleTxt.SetPosition(49, 100);
+	titleTxt.SetPosition(UI_TITLE_X, UI_TOP_Y+9);
+	titleTxt.SetMaxWidth(UI_TITLE_W);
 
-	GuiText backBtnTxt("Go back", 18, UI_TEXT);
-	backBtnTxt.SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
-	backBtnTxt.SetPosition(-6, 10);
-	GuiImage backBtnImg(btnBottom);
-	GuiImage backBtnImgOver(btnBottomOver);
-	if(screenwidth > 640) {
-		backBtnImg.SetScaleX(1.112f);
-		backBtnImgOver.SetScaleX(1.112f);
-	}
-	GuiImage backBtnArrow(arrowRightSmall);
-	backBtnArrow.SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
-	backBtnArrow.SetPosition(backBtnTxt.GetTextWidth()/2 + 6, 11);
-	GuiButton backBtn(screenwidth, btnBottom->GetHeight());
-	backBtn.SetAlignment(ALIGN_LEFT, ALIGN_BOTTOM);
-	backBtn.SetPosition(0, 0);
-	backBtn.SetLabel(&backBtnTxt);
-	backBtn.SetImage(&backBtnImg);
-	backBtn.SetImageOver(&backBtnImgOver);
-	backBtn.SetIcon(&backBtnArrow);
-	backBtn.SetTrigger(trigA);
-	backBtn.SetTrigger(trigB);
+	UI_BACK_BUTTON();
 
 	GuiOptionBrowser optionBrowser(screenwidth, 7, &options);
-	optionBrowser.SetPosition(0, 150);
+	optionBrowser.SetPosition(0, UI_LIST_Y);
 	optionBrowser.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 
 	SuspendGui();
@@ -5944,18 +6148,9 @@ static void MenuSettingsDVD()
 	mainWindow->Remove(&w);
 	mainWindow->Remove(&titleTxt);
 
-	if(WiiSettings.dvdDisabled)
-	{
-		dvdBtn->SetVisible(false);
-		dvdBtn->SetState(STATE_DISABLED);
-		onlineBtn->SetPosition(155, 30);
-	}
-	else
-	{
-		dvdBtn->SetVisible(true);
-		dvdBtn->SetState(STATE_DEFAULT);
-		onlineBtn->SetPosition(210, 30);
-	}
+	LayoutTabs(); // DVD may have been switched on or off
+	tabLit = -1;
+	LightTab(TAB_SETTINGS);
 }
 
 static void MenuSettingsOnlineMedia()
@@ -5991,34 +6186,15 @@ static void MenuSettingsOnlineMedia()
 		options.icon[i] = 0;
 	}
 
-	GuiText titleTxt("Settings - Online Media", 28, UI_TEXT);
+	GuiText titleTxt("Settings - Online Media", 21, UI_TEXT);
 	titleTxt.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
-	titleTxt.SetPosition(49, 100);
+	titleTxt.SetPosition(UI_TITLE_X, UI_TOP_Y+9);
+	titleTxt.SetMaxWidth(UI_TITLE_W);
 
-	GuiText backBtnTxt("Go back", 18, UI_TEXT);
-	backBtnTxt.SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
-	backBtnTxt.SetPosition(-6, 10);
-	GuiImage backBtnImg(btnBottom);
-	GuiImage backBtnImgOver(btnBottomOver);
-	if(screenwidth > 640) {
-		backBtnImg.SetScaleX(1.112f);
-		backBtnImgOver.SetScaleX(1.112f);
-	}
-	GuiImage backBtnArrow(arrowRightSmall);
-	backBtnArrow.SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
-	backBtnArrow.SetPosition(backBtnTxt.GetTextWidth()/2 + 6, 11);
-	GuiButton backBtn(screenwidth, btnBottom->GetHeight());
-	backBtn.SetAlignment(ALIGN_LEFT, ALIGN_BOTTOM);
-	backBtn.SetPosition(0, 0);
-	backBtn.SetLabel(&backBtnTxt);
-	backBtn.SetImage(&backBtnImg);
-	backBtn.SetImageOver(&backBtnImgOver);
-	backBtn.SetIcon(&backBtnArrow);
-	backBtn.SetTrigger(trigA);
-	backBtn.SetTrigger(trigB);
+	UI_BACK_BUTTON();
 
 	GuiOptionBrowser optionBrowser(screenwidth, 7, &options);
-	optionBrowser.SetPosition(0, 150);
+	optionBrowser.SetPosition(0, UI_LIST_Y);
 	optionBrowser.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 
 	SuspendGui();
@@ -6207,36 +6383,17 @@ static void MenuSettingsNetwork()
 
 	options.length = i;
 
-	GuiText titleTxt("Settings - Network", 28, UI_TEXT);
+	GuiText titleTxt("Settings - Network", 21, UI_TEXT);
 	titleTxt.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
-	titleTxt.SetPosition(49, 100);
+	titleTxt.SetPosition(UI_TITLE_X, UI_TOP_Y+9);
+	titleTxt.SetMaxWidth(UI_TITLE_W);
 
 	GuiImageData btnOutline(button_png);
 	GuiImageData btnOutlineOver(button_over_png);
 	GuiImageData iconSMB(icon_smb_png);
 	GuiImageData iconFTP(icon_ftp_png);
 
-	GuiText backBtnTxt("Go back", 18, UI_TEXT);
-	backBtnTxt.SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
-	backBtnTxt.SetPosition(-6, 10);
-	GuiImage backBtnImg(btnBottom);
-	GuiImage backBtnImgOver(btnBottomOver);
-	if(screenwidth > 640) {
-		backBtnImg.SetScaleX(1.112f);
-		backBtnImgOver.SetScaleX(1.112f);
-	}
-	GuiImage backBtnArrow(arrowRightSmall);
-	backBtnArrow.SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
-	backBtnArrow.SetPosition(backBtnTxt.GetTextWidth()/2 + 6, 11);
-	GuiButton backBtn(screenwidth, btnBottom->GetHeight());
-	backBtn.SetAlignment(ALIGN_LEFT, ALIGN_BOTTOM);
-	backBtn.SetPosition(0, 0);
-	backBtn.SetLabel(&backBtnTxt);
-	backBtn.SetImage(&backBtnImg);
-	backBtn.SetImageOver(&backBtnImgOver);
-	backBtn.SetIcon(&backBtnArrow);
-	backBtn.SetTrigger(trigA);
-	backBtn.SetTrigger(trigB);
+	UI_BACK_BUTTON();
 
 	GuiText addsmbBtnTxt("Add SMB Share", 20, UI_TEXT);
 	addsmbBtnTxt.SetAlignment(ALIGN_CENTRE, ALIGN_MIDDLE);
@@ -6265,7 +6422,7 @@ static void MenuSettingsNetwork()
 	addftpBtn.SetEffectGrow();
 
 	GuiOptionBrowser optionBrowser(screenwidth, 6, &options);
-	optionBrowser.SetPosition(0, 150);
+	optionBrowser.SetPosition(0, UI_LIST_Y);
 	optionBrowser.SetCol1Position(30);
 	optionBrowser.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 	optionBrowser.TriggerUpdate();
@@ -6344,35 +6501,16 @@ static void MenuSettingsNetworkSMB()
 
 	swprintf(titleStr, 100, L"%s - %s", gettext("Settings - Network"), gettext(shareName));
 
-	GuiText titleTxt(NULL, 28, UI_TEXT);
+	GuiText titleTxt(NULL, 21, UI_TEXT);
 	titleTxt.SetWText(titleStr);
 	titleTxt.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
-	titleTxt.SetPosition(49, 100);
+	titleTxt.SetPosition(UI_TITLE_X, UI_TOP_Y+9);
+	titleTxt.SetMaxWidth(UI_TITLE_W);
 
 	GuiImageData btnOutline(button_png);
 	GuiImageData btnOutlineOver(button_over_png);
 
-	GuiText backBtnTxt("Go back", 18, UI_TEXT);
-	backBtnTxt.SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
-	backBtnTxt.SetPosition(-6, 10);
-	GuiImage backBtnImg(btnBottom);
-	GuiImage backBtnImgOver(btnBottomOver);
-	if(screenwidth > 640) {
-		backBtnImg.SetScaleX(1.112f);
-		backBtnImgOver.SetScaleX(1.112f);
-	}
-	GuiImage backBtnArrow(arrowRightSmall);
-	backBtnArrow.SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
-	backBtnArrow.SetPosition(backBtnTxt.GetTextWidth()/2 + 6, 11);
-	GuiButton backBtn(screenwidth, btnBottom->GetHeight());
-	backBtn.SetAlignment(ALIGN_LEFT, ALIGN_BOTTOM);
-	backBtn.SetPosition(0, 0);
-	backBtn.SetLabel(&backBtnTxt);
-	backBtn.SetImage(&backBtnImg);
-	backBtn.SetImageOver(&backBtnImgOver);
-	backBtn.SetIcon(&backBtnArrow);
-	backBtn.SetTrigger(trigA);
-	backBtn.SetTrigger(trigB);
+	UI_BACK_BUTTON();
 	
 	GuiText deleteBtnTxt("Delete", 20, UI_TEXT);
 	GuiImage deleteBtnImg(&btnOutline);
@@ -6387,7 +6525,7 @@ static void MenuSettingsNetworkSMB()
 	deleteBtn.SetEffectGrow();
 
 	GuiOptionBrowser optionBrowser(screenwidth, 6, &options);
-	optionBrowser.SetPosition(0, 150);
+	optionBrowser.SetPosition(0, UI_LIST_Y);
 	optionBrowser.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 
 	SuspendGui();
@@ -6562,35 +6700,16 @@ static void MenuSettingsNetworkFTP()
 
 	swprintf(titleStr, 100, L"%s - %s", gettext("Settings - Network"), gettext(siteName));
 
-	GuiText titleTxt(NULL, 28, UI_TEXT);
+	GuiText titleTxt(NULL, 21, UI_TEXT);
 	titleTxt.SetWText(titleStr);
 	titleTxt.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
-	titleTxt.SetPosition(49, 100);
+	titleTxt.SetPosition(UI_TITLE_X, UI_TOP_Y+9);
+	titleTxt.SetMaxWidth(UI_TITLE_W);
 
 	GuiImageData btnOutline(button_png);
 	GuiImageData btnOutlineOver(button_over_png);
 
-	GuiText backBtnTxt("Go back", 18, UI_TEXT);
-	backBtnTxt.SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
-	backBtnTxt.SetPosition(-6, 10);
-	GuiImage backBtnImg(btnBottom);
-	GuiImage backBtnImgOver(btnBottomOver);
-	if(screenwidth > 640) {
-		backBtnImg.SetScaleX(1.112f);
-		backBtnImgOver.SetScaleX(1.112f);
-	}
-	GuiImage backBtnArrow(arrowRightSmall);
-	backBtnArrow.SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
-	backBtnArrow.SetPosition(backBtnTxt.GetTextWidth()/2 + 6, 11);
-	GuiButton backBtn(screenwidth, btnBottom->GetHeight());
-	backBtn.SetAlignment(ALIGN_LEFT, ALIGN_BOTTOM);
-	backBtn.SetPosition(0, 0);
-	backBtn.SetLabel(&backBtnTxt);
-	backBtn.SetImage(&backBtnImg);
-	backBtn.SetImageOver(&backBtnImgOver);
-	backBtn.SetIcon(&backBtnArrow);
-	backBtn.SetTrigger(trigA);
-	backBtn.SetTrigger(trigB);
+	UI_BACK_BUTTON();
 	
 	GuiText deleteBtnTxt("Delete", 20, UI_TEXT);
 	GuiImage deleteBtnImg(&btnOutline);
@@ -6610,7 +6729,7 @@ static void MenuSettingsNetworkFTP()
 		size = 6;
 
 	GuiOptionBrowser optionBrowser(screenwidth, size, &options);
-	optionBrowser.SetPosition(0, 150);
+	optionBrowser.SetPosition(0, UI_LIST_Y);
 	optionBrowser.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 
 	SuspendGui();
@@ -6861,34 +6980,15 @@ static void MenuSettingsSubtitles()
 		options.icon[i] = 0;
 	}
 
-	GuiText titleTxt("Settings - Subtitles", 28, UI_TEXT);
+	GuiText titleTxt("Settings - Subtitles", 21, UI_TEXT);
 	titleTxt.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
-	titleTxt.SetPosition(49, 100);
+	titleTxt.SetPosition(UI_TITLE_X, UI_TOP_Y+9);
+	titleTxt.SetMaxWidth(UI_TITLE_W);
 
-	GuiText backBtnTxt("Go back", 18, UI_TEXT);
-	backBtnTxt.SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
-	backBtnTxt.SetPosition(-6, 10);
-	GuiImage backBtnImg(btnBottom);
-	GuiImage backBtnImgOver(btnBottomOver);
-	if(screenwidth > 640) {
-		backBtnImg.SetScaleX(1.112f);
-		backBtnImgOver.SetScaleX(1.112f);
-	}
-	GuiImage backBtnArrow(arrowRightSmall);
-	backBtnArrow.SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
-	backBtnArrow.SetPosition(backBtnTxt.GetTextWidth()/2 + 6, 11);
-	GuiButton backBtn(screenwidth, btnBottom->GetHeight());
-	backBtn.SetAlignment(ALIGN_LEFT, ALIGN_BOTTOM);
-	backBtn.SetPosition(0, 0);
-	backBtn.SetLabel(&backBtnTxt);
-	backBtn.SetImage(&backBtnImg);
-	backBtn.SetImageOver(&backBtnImgOver);
-	backBtn.SetIcon(&backBtnArrow);
-	backBtn.SetTrigger(trigA);
-	backBtn.SetTrigger(trigB);
+	UI_BACK_BUTTON();
 
 	GuiOptionBrowser optionBrowser(screenwidth, 7, &options);
-	optionBrowser.SetPosition(0, 150);
+	optionBrowser.SetPosition(0, UI_LIST_Y);
 	optionBrowser.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 
 	SuspendGui();
@@ -7026,34 +7126,15 @@ static void MenuSettings()
 		options.icon[i] = 0;
 	}
 
-	GuiText titleTxt("Settings", 28, UI_TEXT);
+	GuiText titleTxt("Settings", 21, UI_TEXT);
 	titleTxt.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
-	titleTxt.SetPosition(49, 100);
+	titleTxt.SetPosition(UI_TITLE_X, UI_TOP_Y+9);
+	titleTxt.SetMaxWidth(UI_TITLE_W);
 
-	GuiText backBtnTxt("Go back", 18, UI_TEXT);
-	backBtnTxt.SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
-	backBtnTxt.SetPosition(-6, 10);
-	GuiImage backBtnImg(btnBottom);
-	GuiImage backBtnImgOver(btnBottomOver);
-	if(screenwidth > 640) {
-		backBtnImg.SetScaleX(1.112f);
-		backBtnImgOver.SetScaleX(1.112f);
-	}
-	GuiImage backBtnArrow(arrowRightSmall);
-	backBtnArrow.SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
-	backBtnArrow.SetPosition(backBtnTxt.GetTextWidth()/2 + 6, 11);
-	GuiButton backBtn(screenwidth, btnBottom->GetHeight());
-	backBtn.SetAlignment(ALIGN_LEFT, ALIGN_BOTTOM);
-	backBtn.SetPosition(0, 0);
-	backBtn.SetLabel(&backBtnTxt);
-	backBtn.SetImage(&backBtnImg);
-	backBtn.SetImageOver(&backBtnImgOver);
-	backBtn.SetIcon(&backBtnArrow);
-	backBtn.SetTrigger(trigA);
-	backBtn.SetTrigger(trigB);
+	UI_BACK_BUTTON();
 
 	GuiOptionBrowser optionBrowser(screenwidth, 8, &options);
-	optionBrowser.SetPosition(0, 150);
+	optionBrowser.SetPosition(0, UI_LIST_Y);
 	optionBrowser.TriggerUpdate();
 
 	SuspendGui();
@@ -7310,6 +7391,28 @@ static void AudioProgressCallback(void *ptr)
 	if(total > 0)
 		percent = done/total;
 
+	// time played and length, at the two ends of the line (only touched when a second passes)
+	{
+		static int shownDone = -2, shownTotal = -2;
+		int d = (total > 0 || (wiiAudioOnly() && done > 0)) ? (int)done : -1;
+		int t = total > 0 ? (int)total : -1;
+		char tm[16];
+		if(d != shownDone)
+		{
+			shownDone = d;
+			if(d >= 3600) sprintf(tm, "%d:%02d:%02d", d/3600, (d/60)%60, d%60);
+			else sprintf(tm, "%d:%02d", d/60, d%60);
+			audiobarTimeDone->SetText(d >= 0 ? tm : NULL);
+		}
+		if(t != shownTotal)
+		{
+			shownTotal = t;
+			if(t >= 3600) sprintf(tm, "%d:%02d:%02d", t/3600, (t/60)%60, t%60);
+			else sprintf(tm, "%d:%02d", t/60, t%60);
+			audiobarTimeTotal->SetText(t >= 0 ? tm : NULL);
+		}
+	}
+
 	if(b->GetState() == STATE_CLICKED)
 	{
 		if(b->GetStateChan() >= 0)
@@ -7323,7 +7426,7 @@ static void AudioProgressCallback(void *ptr)
 			// Figure out why above is glitchin'
 			// the idea of percent_2 is to skip the progress bar
 			// stuff from below and go directly to showing the current position.
-			percent_2 = (userInput[b->GetStateChan()].wpad->ir.x - b->GetLeft())/360.0;
+			percent_2 = (userInput[b->GetStateChan()].wpad->ir.x - b->GetLeft())/(double)audioProgressW;
 			if(percent_2 > 1.0) percent_2 = 1.0;
 			else if(percent_2 < 0) percent_2 = 0;
 			done = total*percent_2;
@@ -7343,23 +7446,23 @@ static void AudioProgressCallback(void *ptr)
 	{
 		audiobarProgressLeftImg->SetVisible(true);
 		audiobarProgressMidImg->SetTile(0);
-		audiobarProgressLineImg->SetPosition(8, 60);
+		audiobarProgressLineImg->SetPosition(audioProgressX+8, 10);
 		audiobarProgressLineImg->SetVisible(true);
 		audiobarProgressRightImg->SetVisible(false);
 	}
 	else if(percent >= 0.98)
 	{
 		audiobarProgressLeftImg->SetVisible(true);
-		audiobarProgressMidImg->SetTile(86);
+		audiobarProgressMidImg->SetTile(audioProgressTiles);
 		audiobarProgressLineImg->SetVisible(false);
 		audiobarProgressRightImg->SetVisible(true);
 	}
 	else
 	{
 		audiobarProgressLeftImg->SetVisible(true);
-		int tile = 86*percent;
+		int tile = audioProgressTiles*percent;
 		audiobarProgressMidImg->SetTile(tile);
-		audiobarProgressLineImg->SetPosition(8 + tile*4, 60);
+		audiobarProgressLineImg->SetPosition(audioProgressX + 8 + tile*4, 10);
 		audiobarProgressLineImg->SetVisible(true);
 		audiobarProgressRightImg->SetVisible(false);
 	}
@@ -7404,22 +7507,60 @@ static void AudioVolumeLevelCallback(void *ptr)
 	else
 	{
 		audiobarVolumeLevelBottomImg->SetVisible(true);
-		audiobarVolumeLevelLineImg->SetPosition(320, -90-tile*4);
+		audiobarVolumeLevelLineImg->SetPosition(VOL_X, VOL_Y-tile*4);
 		audiobarVolumeLevelLineImg->SetVisible(true);
 		audiobarVolumeLevelTopImg->SetVisible(false);
 	}
 	audiobarVolumeLevelMidImg->SetTileVertical(tile);
-	audiobarVolumeLevelMidImg->SetPosition(320, -90-tile*4);
+	audiobarVolumeLevelMidImg->SetPosition(VOL_X, VOL_Y-tile*4);
 }
 
 static void ShowAudioVolumeLevelBar()
 {
+	volPanelImg->SetVisible(true);
 	audiobarVolumeLevelBtn->SetVisible(true);
 	audiobarVolumeLevelBtn->SetState(STATE_DEFAULT);
+
+	// the slider opens over the list: rows under it leave the pointer alone meanwhile
+	guiBlockOwner = bottomBar;
+	guiBlockX = UI_MARGIN-2;
+	guiBlockY = screenheight-64-164;
+	guiBlockW = 48;
+	guiBlockH = 164;
+}
+
+// The slider is drawn once more after everything else, so that it is on top of the list.
+static void DrawVolumeOverlay()
+{
+	if(!volPanelImg || !volPanelImg->IsVisible() || mainWindow != menuWindow ||
+		mainWindow->GetState() == STATE_DISABLED)
+		return;
+
+	volPanelImg->Draw();
+	audiobarVolumeLevelBtn->Draw();
+	audiobarVolumeLevelTopImg->Draw();
+	audiobarVolumeLevelMidImg->Draw();
+	audiobarVolumeLevelLineImg->Draw();
+	audiobarVolumeLevelBottomImg->Draw();
+}
+
+// "1 Screensaver" in the audio bar: the same as the 1 button on the remote
+static void AudioSaverCallback(void *ptr)
+{
+	GuiButton *b = (GuiButton *)ptr;
+	if(b->GetState() == STATE_CLICKED)
+	{
+		b->ResetState();
+		if(screensaverThreadHalt != 0)
+			ssStartNow = true;
+	}
 }
 
 static void HideAudioVolumeLevelBar()
 {
+	guiBlockW = 0;
+	if(volPanelImg)
+		volPanelImg->SetVisible(false);
 	audiobarVolumeLevelBtn->SetVisible(false);
 	audiobarVolumeLevelBtn->SetState(STATE_DISABLED);
 	audiobarVolumeLevelTopImg->SetVisible(false);
@@ -7780,10 +7921,6 @@ static void SetupGui()
 	
 	bg = new GuiImageData(bg_jpg, GX_TF_RGBA8);
 	bg->SetImage(bg_jpg, bg_jpg_size);
-	navDivider = new GuiImageData(nav_divider_png);
-	btnBottom = new GuiImageData(button_bottom_png);
-	btnBottomOver = new GuiImageData(button_bottom_over_png);
-	arrowRightSmall = new GuiImageData(arrow_right_small_png);
 	
 	// When using 854x screenwidth, this becomes garbled.
 	disabled = new GuiImage(768,screenheight,(GXColor){0, 0, 0, 100});
@@ -7960,29 +8097,57 @@ static void SetupGui()
 	videobar->SetAlignment(ALIGN_CENTRE, ALIGN_BOTTOM);
 	videobar->SetPosition(0, -30);
 	
-	// audio bar
+	// audio bar (tim27 layout): the song's progress line across the grey bar, and under it
+	// a row of round buttons. It is as wide as the page content; x is from the left margin.
+	// The volume button is not part of it: that one is in bottomBar, on every screen.
+	{
+	int cw = UI_CONTENT_W;
+	int row = UI_CTRL_Y - (screenheight - UI_BAR_TALL_H) - 4; // top of a 52 px button picture
 
-	audiobarLeftImg = new GuiImage(actionbarLeft);
-	audiobarMidImg = new GuiImage(actionbarMid);
-	audiobarMidImg->SetPosition(40, 0);
-	audiobarMidImg->SetTile(14); // 20x14 = 280
-	audiobarRightImg = new GuiImage(actionbarRight);
-	audiobarRightImg->SetPosition(320, 0);
+	uiRound = new GuiImageData(round_png);
+	uiRoundOver = new GuiImageData(round_over_png);
+	uiRoundPrimary = new GuiImageData(round_primary_png);
+	uiPillB = new GuiImageData(pill_b_png);
+	uiPillBOver = new GuiImageData(pill_b_over_png);
+	uiPillHome = new GuiImageData(pill_home_png);
+	uiPillHomeOver = new GuiImageData(pill_home_over_png);
+	uiPillOne = new GuiImageData(pill_one_png);
+	uiPillOneOver = new GuiImageData(pill_one_over_png);
+	uiPillPlusS = new GuiImageData(pill_plus_s_png);
+	uiPillPlusSOver = new GuiImageData(pill_plus_s_over_png);
+	uiPillMinusS = new GuiImageData(pill_minus_s_png);
+	uiPillMinusSOver = new GuiImageData(pill_minus_s_over_png);
+	uiPillPlain = new GuiImageData(pill_plain_png);
+	uiPillPlainOver = new GuiImageData(pill_plain_over_png);
+	uiPillPlainS = new GuiImageData(pill_plain_s_png);
+	uiPillPlainSOver = new GuiImageData(pill_plain_s_over_png);
 
-	audiobarProgressImg = new GuiImage(progressEmpty);
+	GuiImageData *progressTrack = new GuiImageData(screenwidth > 640 ? progress_track_wide_png : progress_track_std_png);
+	audioProgressW = progressTrack->GetWidth();
+	audioProgressX = (cw - audioProgressW)/2;
+	audioProgressTiles = (audioProgressW - 16)/4;
+
+	audiobarProgressImg = new GuiImage(progressTrack);
 	audiobarProgressLeftImg = new GuiImage(progressLeft);
-	audiobarProgressLeftImg->SetPosition(0, 60);
+	audiobarProgressLeftImg->SetPosition(audioProgressX, 10);
 	audiobarProgressLeftImg->SetVisible(false);
 	audiobarProgressMidImg = new GuiImage(progressMid);
-	audiobarProgressMidImg->SetPosition(8, 60);
+	audiobarProgressMidImg->SetPosition(audioProgressX+8, 10);
 	audiobarProgressMidImg->SetTile(0);
 	audiobarProgressLineImg = new GuiImage(progressLine);
-	audiobarProgressLineImg->SetPosition(12, 60);
+	audiobarProgressLineImg->SetPosition(audioProgressX+12, 10);
 	audiobarProgressLineImg->SetVisible(false);
 	audiobarProgressRightImg = new GuiImage(progressRight);
-	audiobarProgressRightImg->SetAlignment(ALIGN_RIGHT, ALIGN_TOP);
-	audiobarProgressRightImg->SetPosition(0, 60);
+	audiobarProgressRightImg->SetPosition(audioProgressX+audioProgressW-8, 10);
 	audiobarProgressRightImg->SetVisible(false);
+
+	audiobarTimeDone = new GuiText(NULL, 14, UI_TEXT);
+	audiobarTimeDone->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
+	audiobarTimeDone->SetPosition(0, 9);
+	audiobarTimeTotal = new GuiText(NULL, 14, UI_TEXT);
+	audiobarTimeTotal->SetAlignment(ALIGN_RIGHT, ALIGN_TOP);
+	audiobarTimeTotal->SetPosition(0, 9);
+
 	audiobarPlaylistImg = new GuiImage(actionbarPlaylist);
 	audiobarPlaylistImg->SetAlignment(ALIGN_CENTRE, ALIGN_MIDDLE);
 	audiobarBackwardImg = new GuiImage(actionbarBackward);
@@ -7992,92 +8157,129 @@ static void SetupGui()
 	audiobarForwardImg = new GuiImage(actionbarForward);
 	audiobarForwardImg->SetAlignment(ALIGN_CENTRE, ALIGN_MIDDLE);
 	audiobarModeImg = new GuiImage;
-	audiobarModeImg->SetAlignment(ALIGN_CENTRE, ALIGN_MIDDLE);
+	audiobarModeImg->SetAlignment(ALIGN_LEFT, ALIGN_MIDDLE);
+	audiobarModeImg->SetPosition(10, 0);
 	audiobarVolumeImg = new GuiImage(actionbarVolume);
 	audiobarVolumeImg->SetAlignment(ALIGN_CENTRE, ALIGN_MIDDLE);
+
+	// volume slider: opens above the volume button (positions are from the bottom of the screen)
 	audiobarVolumeLevelImg = new GuiImage(volumeEmpty);
 	audiobarVolumeLevelImg->SetAlignment(ALIGN_LEFT, ALIGN_MIDDLE);
 	audiobarVolumeLevelTopImg = new GuiImage(volumeTop);
 	audiobarVolumeLevelTopImg->SetAlignment(ALIGN_LEFT, ALIGN_BOTTOM);
-	audiobarVolumeLevelTopImg->SetPosition(320, -220);
+	audiobarVolumeLevelTopImg->SetPosition(VOL_X, VOL_Y-130);
 	audiobarVolumeLevelTopImg->SetVisible(false);
 	audiobarVolumeLevelMidImg = new GuiImage(volumeMid);
 	audiobarVolumeLevelMidImg->SetAlignment(ALIGN_LEFT, ALIGN_BOTTOM);
 	audiobarVolumeLevelMidImg->SetTileVertical(0);
 	audiobarVolumeLevelLineImg = new GuiImage(volumeLine);
 	audiobarVolumeLevelLineImg->SetAlignment(ALIGN_LEFT, ALIGN_BOTTOM);
-	audiobarVolumeLevelLineImg->SetPosition(320, 0);
+	audiobarVolumeLevelLineImg->SetPosition(VOL_X, 0);
 	audiobarVolumeLevelLineImg->SetVisible(false);
 	audiobarVolumeLevelBottomImg = new GuiImage(volumeBottom);
 	audiobarVolumeLevelBottomImg->SetAlignment(ALIGN_LEFT, ALIGN_BOTTOM);
-	audiobarVolumeLevelBottomImg->SetPosition(320, -90);
+	audiobarVolumeLevelBottomImg->SetPosition(VOL_X, VOL_Y);
 	audiobarVolumeLevelBottomImg->SetVisible(false);
 
-	audiobarPlaylistTip = new GuiTooltip("Playlist");
+	audiobarPlaylistTip = new GuiTooltip("Queue");
 	audiobarBackwardTip = new GuiTooltip("Restart");
 	audiobarPauseTip = new GuiTooltip("Play");
 	audiobarForwardTip = new GuiTooltip("Next");
 	audiobarModeTip = new GuiTooltip("Single Play");
 	audiobarVolumeTip = new GuiTooltip("Volume");
+	audiobarPlaylistTip->SetPosition(0, -26);
+	audiobarBackwardTip->SetPosition(0, -26);
+	audiobarPauseTip->SetPosition(0, -26);
+	audiobarForwardTip->SetPosition(0, -26);
+	audiobarModeTip->SetPosition(0, -26);
+	audiobarVolumeTip->SetPosition(0, -26);
+
+	audiobarModeTxt = new GuiText(NULL, 15, UI_TEXT);
+	audiobarModeTxt->SetAlignment(ALIGN_LEFT, ALIGN_MIDDLE);
+	audiobarModeTxt->SetPosition(46, 0);
+	audiobarModeTxt->SetMaxWidth(92);
 
 	UpdateAudiobarModeBtn();
 
 	audiobarProgressBtn = new GuiButton(audiobarProgressImg->GetWidth(), audiobarProgressImg->GetHeight());
 	audiobarProgressBtn->SetImage(audiobarProgressImg);
-	audiobarProgressBtn->SetPosition(0, 60);
+	audiobarProgressBtn->SetPosition(audioProgressX, 10);
 	audiobarProgressBtn->SetTrigger(trigA);
 	audiobarProgressBtn->SetSelectable(false);
 	audiobarProgressBtn->SetState(STATE_DISABLED);
 	audiobarProgressBtn->SetAlpha(128);
 	audiobarProgressBtn->SetUpdateCallback(AudioProgressCallback);
-	
-	audiobarPlaylistBtn = new GuiButton(40, 40);
-	audiobarPlaylistBtn->SetPosition(10, 4);
-	audiobarPlaylistBtn->SetImage(audiobarPlaylistImg);
-	audiobarPlaylistBtn->SetTooltip(audiobarPlaylistTip);
-	audiobarPlaylistBtn->SetTrigger(trigA);
-	audiobarPlaylistBtn->SetEffectGrow();
 
-	audiobarBackwardBtn = new GuiButton(40, 40);
-	audiobarBackwardBtn->SetPosition(70, 4);
-	audiobarBackwardBtn->SetImage(audiobarBackwardImg);
+	// round buttons: a 44 px circle in a 52 px picture (room for the focus ring)
+	audiobarBackwardBtn = new GuiButton(52, 52);
+	audiobarBackwardBtn->SetPosition(52-4, row);
+	audiobarBackwardBtn->SetImage(new GuiImage(uiRound));
+	audiobarBackwardBtn->SetImageOver(new GuiImage(uiRoundOver));
+	audiobarBackwardBtn->SetIcon(audiobarBackwardImg);
 	audiobarBackwardBtn->SetTooltip(audiobarBackwardTip);
 	audiobarBackwardBtn->SetTrigger(trigA);
-	audiobarBackwardBtn->SetEffectGrow();
 	audiobarBackwardBtn->SetState(STATE_DISABLED);
 	audiobarBackwardBtn->SetAlpha(128);
 
-	audiobarPauseBtn = new GuiButton(40, 40);
-	audiobarPauseBtn->SetPosition(130, 4);
-	audiobarPauseBtn->SetImage(audiobarPauseImg);
+	audiobarPauseBtn = new GuiButton(52, 52);
+	audiobarPauseBtn->SetPosition(104-4, row);
+	audiobarPauseBtn->SetImage(new GuiImage(uiRoundPrimary));
+	audiobarPauseBtn->SetImageOver(new GuiImage(uiRoundOver));
+	audiobarPauseBtn->SetIcon(audiobarPauseImg);
 	audiobarPauseBtn->SetTooltip(audiobarPauseTip);
-	audiobarPauseTip->SetPosition(-1, 0);
 	audiobarPauseBtn->SetTrigger(trigA);
-	audiobarPauseBtn->SetEffectGrow();
 	audiobarPauseBtn->SetState(STATE_DISABLED);
 	audiobarPauseBtn->SetAlpha(128);
 
-	audiobarForwardBtn = new GuiButton(40, 40);
-	audiobarForwardBtn->SetPosition(190, 4);
-	audiobarForwardBtn->SetImage(audiobarForwardImg);
+	audiobarForwardBtn = new GuiButton(52, 52);
+	audiobarForwardBtn->SetPosition(156-4, row);
+	audiobarForwardBtn->SetImage(new GuiImage(uiRound));
+	audiobarForwardBtn->SetImageOver(new GuiImage(uiRoundOver));
+	audiobarForwardBtn->SetIcon(audiobarForwardImg);
 	audiobarForwardBtn->SetTooltip(audiobarForwardTip);
-	audiobarForwardTip->SetPosition(-1, 0);
 	audiobarForwardBtn->SetTrigger(trigA);
-	audiobarForwardBtn->SetEffectGrow();
 	audiobarForwardBtn->SetState(STATE_DISABLED);
 	audiobarForwardBtn->SetAlpha(128);
 
-	audiobarModeBtn = new GuiButton(40, 40);
-	audiobarModeBtn->SetPosition(250, 4);
-	audiobarModeBtn->SetImage(audiobarModeImg);
-	audiobarModeBtn->SetTooltip(audiobarModeTip);
-	audiobarModeTip->SetPosition(-1, 0);
+	// play order: a pill with the picture and the name of the order
+	audiobarModeBtn = new GuiButton(uiPillPlain->GetWidth(), uiPillPlain->GetHeight());
+	audiobarModeBtn->SetPosition(208-4, row);
+	audiobarModeBtn->SetImage(new GuiImage(uiPillPlain));
+	audiobarModeBtn->SetImageOver(new GuiImage(uiPillPlainOver));
+	audiobarModeBtn->SetIcon(audiobarModeImg);
+	audiobarModeBtn->SetLabel(audiobarModeTxt);
 	audiobarModeBtn->SetTrigger(trigA);
-	audiobarModeBtn->SetEffectGrow();
-	
+
+	audiobarPlaylistBtn = new GuiButton(52, 52);
+	audiobarPlaylistBtn->SetPosition(356-4, row);
+	audiobarPlaylistBtn->SetImage(new GuiImage(uiRound));
+	audiobarPlaylistBtn->SetImageOver(new GuiImage(uiRoundOver));
+	audiobarPlaylistBtn->SetIcon(audiobarPlaylistImg);
+	audiobarPlaylistBtn->SetTooltip(audiobarPlaylistTip);
+	audiobarPlaylistBtn->SetTrigger(trigA);
+
+	// "1 Screensaver" at the right end (wide screens: there is no room for it on 4:3)
+	audiobarSaverTxt = new GuiText("Screensaver", 15, UI_TEXT);
+	audiobarSaverTxt->SetAlignment(ALIGN_LEFT, ALIGN_MIDDLE);
+	audiobarSaverTxt->SetPosition(44, 0);
+	audiobarSaverTxt->SetMaxWidth(92);
+	audiobarSaverBtn = new GuiButton(uiPillOne->GetWidth(), uiPillOne->GetHeight());
+	audiobarSaverBtn->SetPosition(cw-140-4, row);
+	audiobarSaverBtn->SetImage(new GuiImage(uiPillOne));
+	audiobarSaverBtn->SetImageOver(new GuiImage(uiPillOneOver));
+	audiobarSaverBtn->SetLabel(audiobarSaverTxt);
+	audiobarSaverBtn->SetTrigger(trigA);
+	audiobarSaverBtn->SetSelectable(false);
+	audiobarSaverBtn->SetUpdateCallback(AudioSaverCallback);
+	if(screenwidth <= 640)
+	{
+		audiobarSaverBtn->SetVisible(false);
+		audiobarSaverBtn->SetState(STATE_DISABLED);
+	}
+
 	audiobarVolumeLevelBtn = new GuiButton(audiobarVolumeLevelImg->GetWidth(), audiobarVolumeLevelImg->GetHeight());
 	audiobarVolumeLevelBtn->SetImage(audiobarVolumeLevelImg);
-	audiobarVolumeLevelBtn->SetPosition(320, -90);
+	audiobarVolumeLevelBtn->SetPosition(VOL_X, VOL_Y);
 	audiobarVolumeLevelBtn->SetAlignment(ALIGN_LEFT, ALIGN_BOTTOM);
 	audiobarVolumeLevelBtn->SetTrigger(trigA);
 	audiobarVolumeLevelBtn->SetSelectable(false);
@@ -8085,28 +8287,35 @@ static void SetupGui()
 	audiobarVolumeLevelBtn->SetState(STATE_DISABLED);
 	audiobarVolumeLevelBtn->SetUpdateCallback(AudioVolumeLevelCallback);
 
-	audiobarVolumeBtn = new GuiButton(40, 40);
-	audiobarVolumeBtn->SetPosition(310, 4);
-	audiobarVolumeBtn->SetImage(audiobarVolumeImg);
+	// the volume button: far left of the grey bar, the same place on every screen
+	volBtnBg = new GuiImage(uiRound);
+	volBtnBgOver = new GuiImage(uiRoundOver);
+	audiobarVolumeBtn = new GuiButton(52, 52);
+	audiobarVolumeBtn->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
+	audiobarVolumeBtn->SetPosition(UI_MARGIN-4, row);
+	audiobarVolumeBtn->SetImage(volBtnBg);
+	audiobarVolumeBtn->SetImageOver(volBtnBgOver);
+	audiobarVolumeBtn->SetIcon(audiobarVolumeImg);
 	audiobarVolumeBtn->SetTooltip(audiobarVolumeTip);
-	audiobarVolumeTip->SetPosition(-1, 0);
 	audiobarVolumeBtn->SetTrigger(trigA);
+	audiobarVolumeBtn->SetSelectable(false);
 	audiobarVolumeBtn->SetUpdateCallback(AudioVolumeCallback);
-	audiobarVolumeBtn->SetEffectGrow();
-	
-	audiobarNowPlaying[0] = new GuiText("now playing", 16, UI_TEXT_SOFT);
+
+	// what is playing: under the cover, to the right of the list
+	audiobarNowPlaying[0] = new GuiText("now playing", 14, UI_TEXT_SOFT);
 	audiobarNowPlaying[0]->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
-	audiobarNowPlaying[0]->SetPosition(10, 0);
+	audiobarNowPlaying[0]->SetPosition(0, 0);
 	
 	for(int i=1; i < 4; i++)
 	{
-		audiobarNowPlaying[i] = new GuiText(NULL, 16, UI_TEXT);
+		audiobarNowPlaying[i] = new GuiText(NULL, 16, i == 1 ? UI_TEXT : UI_TEXT_SOFT);
 		audiobarNowPlaying[i]->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
-		audiobarNowPlaying[i]->SetPosition(10, 20*i);
-		audiobarNowPlaying[i]->SetMaxWidth(screenwidth-460);
+		audiobarNowPlaying[i]->SetPosition(0, 20*i-2);
+		audiobarNowPlaying[i]->SetMaxWidth(UI_COVER);
 	}
 
-	audiobarNowPlayingBtn = new GuiButton(screenwidth-460, 80);
+	audiobarNowPlayingBtn = new GuiButton(UI_COVER, 84);
+	audiobarNowPlayingBtn->SetPosition(NOWPLAYING_X, NOWPLAYING_Y);
 	audiobarNowPlayingBtn->SetLabel(audiobarNowPlaying[0], 0);
 	audiobarNowPlayingBtn->SetLabel(audiobarNowPlaying[1], 1);
 	audiobarNowPlayingBtn->SetLabel(audiobarNowPlaying[2], 2);
@@ -8116,35 +8325,31 @@ static void SetupGui()
 	audiobarNowPlayingBtn->SetUpdateCallback(AudioNowPlayingCallback);
 	audiobarNowPlayingBtn->SetVisible(false);
 
-	audiobar2 = new GuiWindow(360, 80);
-	audiobar2->SetAlignment(ALIGN_RIGHT, ALIGN_TOP);
+	audiobar2 = new GuiWindow(cw, UI_BAR_TALL_H);
+	audiobar2->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
+	audiobar2->SetPosition(UI_MARGIN, 0);
 
-	audiobar2->Append(audiobarLeftImg);
-	audiobar2->Append(audiobarMidImg);
-	audiobar2->Append(audiobarRightImg);
 	audiobar2->Append(audiobarProgressBtn);
 	audiobar2->Append(audiobarProgressLeftImg);
 	audiobar2->Append(audiobarProgressMidImg);
 	audiobar2->Append(audiobarProgressLineImg);
 	audiobar2->Append(audiobarProgressRightImg);
-	audiobar2->Append(audiobarPlaylistBtn);
+	audiobar2->Append(audiobarTimeDone);
+	audiobar2->Append(audiobarTimeTotal);
 	audiobar2->Append(audiobarBackwardBtn);
 	audiobar2->Append(audiobarPauseBtn);
 	audiobar2->Append(audiobarForwardBtn);
 	audiobar2->Append(audiobarModeBtn);
-	audiobar2->Append(audiobarVolumeBtn);
-	audiobar2->Append(audiobarVolumeLevelBtn);
-	audiobar2->Append(audiobarVolumeLevelTopImg);
-	audiobar2->Append(audiobarVolumeLevelMidImg);
-	audiobar2->Append(audiobarVolumeLevelLineImg);
-	audiobar2->Append(audiobarVolumeLevelBottomImg);
+	audiobar2->Append(audiobarPlaylistBtn);
+	audiobar2->Append(audiobarSaverBtn);
 
-	audiobar = new GuiWindow(screenwidth-90, 80);
-	audiobar->SetAlignment(ALIGN_CENTRE, ALIGN_BOTTOM);
-	audiobar->SetPosition(0, -30);
+	audiobar = new GuiWindow(screenwidth, UI_BAR_TALL_H);
+	audiobar->SetAlignment(ALIGN_LEFT, ALIGN_BOTTOM);
+	audiobar->SetPosition(0, 0);
 	audiobar->Append(audiobar2);
 
 	audiobar->Append(audiobarNowPlayingBtn);
+	}
 
 	statusText = new GuiText(NULL, 24, UI_TEXT_ON_DARK); // drawn over the video
 	statusText->SetVisible(false);
@@ -8164,12 +8369,6 @@ static void SetupGui()
 		bgImg->SetScaleX(1.112f);
 	bgImg->SetAlpha(255); // was 200 over black, which would turn the light background grey
 	
-	navDividerImg = new GuiImage (navDivider);
-	navDividerImg->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
-	if(screenwidth > 640)
-		navDividerImg->SetScaleX(1.112f);
-	navDividerImg->SetPosition(0, 85);
-
 	//for dolphin
 	//sprintf(curTheme, "%s", "red");
 
@@ -8177,149 +8376,104 @@ static void SetupGui()
 	ChangeTheme();
 
 	menuWindow->Append(bgImg);
-	menuWindow->Append(navDividerImg);
 
+	// ---- grey bar along the bottom with the volume control at its left end: every screen
+	bottomBar = new GuiWindow(screenwidth, UI_BAR_TALL_H);
+	bottomBar->SetAlignment(ALIGN_LEFT, ALIGN_BOTTOM);
+	barImg = new GuiImage(new GuiImageData(bar_png));
+	barImg->SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
+	SetBarTall(false);
+	volPanelImg = new GuiImage(new GuiImageData(vol_panel_png));
+	volPanelImg->SetAlignment(ALIGN_LEFT, ALIGN_BOTTOM);
+	volPanelImg->SetPosition(UI_MARGIN-2, -64);
+	volPanelImg->SetVisible(false);
+	bottomBar->Append(barImg);
+	bottomBar->Append(audiobarVolumeBtn);
+	bottomBar->Append(volPanelImg);
+	bottomBar->Append(audiobarVolumeLevelBtn);
+	bottomBar->Append(audiobarVolumeLevelTopImg);
+	bottomBar->Append(audiobarVolumeLevelMidImg);
+	bottomBar->Append(audiobarVolumeLevelLineImg);
+	bottomBar->Append(audiobarVolumeLevelBottomImg);
+	menuWindow->Append(bottomBar);
+
+	// ---- top bar: title (right of each screen's own Back button) and the section tabs
+	topBar = new GuiWindow(screenwidth, 64);
+
+	topTitle = new GuiText(NULL, 21, UI_TEXT);
+	topTitle->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
+	topTitle->SetPosition(UI_TITLE_X, UI_TOP_Y+9);
+	topTitle->SetMaxWidth(UI_TITLE_W);
+	topPath = new GuiText(NULL, 14, UI_TEXT_SOFT);
+	topPath->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
+	topPath->SetPosition(UI_TITLE_X, UI_TOP_Y+26);
+	topPath->SetMaxWidth(UI_TITLE_W);
+	GuiButton *topTitleBtn = new GuiButton(0, 0); // carries the two lines; never clicked
+	topTitleBtn->SetLabel(topTitle, 0);
+	topTitleBtn->SetLabel(topPath, 1);
+	topTitleBtn->SetSelectable(false);
+	topTitleBtn->SetClickable(false);
+	topTitleBtn->SetUpdateCallback(TopTitleApply);
+	topBar->Append(topTitleBtn);
+
+	{
+		static const u8 *tabPng[TAB_COUNT][3] = {
+			{ tab_home_png, tab_home_over_png, tab_home_on_png },
+			{ tab_videos_png, tab_videos_over_png, tab_videos_on_png },
+			{ tab_music_png, tab_music_over_png, tab_music_on_png },
+			{ tab_pandora_png, tab_pandora_over_png, tab_pandora_on_png },
+			{ tab_radio_png, tab_radio_over_png, tab_radio_on_png },
+			{ tab_dvd_png, tab_dvd_over_png, tab_dvd_on_png },
+			{ tab_settings_png, tab_settings_over_png, tab_settings_on_png } };
+		static const char *tabName[TAB_COUNT] = { "Home", "Videos", "Music", "Pandora", "Radio", "DVD", "Settings" };
+		static const UpdateCallback tabGo[TAB_COUNT] = { ChangeMenuHome, ChangeMenuVideos, ChangeMenuMusic,
+			TabPandora, TabRadio, ChangeMenuDVD, ChangeMenuSettings };
+
+		for(int i = 0; i < TAB_COUNT; i++)
+		{
+			tabImg[i] = new GuiImage(new GuiImageData(tabPng[i][0]));
+			tabOverImg[i] = new GuiImage(new GuiImageData(tabPng[i][1]));
+			tabOnImg[i] = new GuiImage(new GuiImageData(tabPng[i][2]));
+			tabTip[i] = new GuiTooltip(tabName[i]);
+			tabTip[i]->SetAlignment(ALIGN_RIGHT, ALIGN_TOP); // under the tab, right edges in line
+			tabTip[i]->SetPosition(-4, 54);
+			tabBtn[i] = new GuiButton(52, 52);
+			tabBtn[i]->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
+			tabBtn[i]->SetImage(tabImg[i]);
+			tabBtn[i]->SetImageOver(tabOverImg[i]);
+			tabBtn[i]->SetTooltip(tabTip[i]);
+			tabBtn[i]->SetTrigger(trigA);
+			tabBtn[i]->SetSelectable(false);
+			tabBtn[i]->SetUpdateCallback(tabGo[i]);
+			topBar->Append(tabBtn[i]);
+		}
+		// the old names, for code that still uses them
+		videosBtn = tabBtn[TAB_VIDEOS];
+		musicBtn = tabBtn[TAB_MUSIC];
+		dvdBtn = tabBtn[TAB_DVD];
+		onlineBtn = tabBtn[TAB_RADIO];
+		settingsBtn = tabBtn[TAB_SETTINGS];
+	}
+	LayoutTabs();
+	menuWindow->Append(topBar);
+
+	// the WiiMC name: on the Home screen only (MenuHome puts it there). A on it: credits.
 	logoBtnTip = new GuiTooltip ("Credits");
 	logo = new GuiImageData (logo_png);
 	logoBtnImg = new GuiImage (logo);
 	logoBtn = new GuiButton(logo->GetWidth(), logo->GetHeight());
-	logoBtn->SetAlignment(ALIGN_RIGHT, ALIGN_TOP);
-	logoBtn->SetPosition(-47, 40);
-//	logoBtnTip->SetPosition(-8, -28);
+	logoBtn->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
+	logoBtn->SetPosition(UI_MARGIN, 20);
 	logoBtn->SetImage(logoBtnImg);
 	logoBtn->SetTrigger(trigA);
 	logoBtn->SetSelectable(false);
-//	logoBtn->SetTooltip(logoBtnTip);
 	logoBtn->SetUpdateCallback(DisplayCredits);
-	menuWindow->Append(logoBtn);
 
-	navHighlight = new GuiImageData (nav_highlight_png);
-	videos = new GuiImageData (nav_videos_png);
-	videosOver = new GuiImageData (nav_videos_over_png);
-	videosOn = new GuiImageData (nav_videos_on_png);
-	music = new GuiImageData (nav_music_png);
-	musicOver = new GuiImageData (nav_music_over_png);
-	musicOn = new GuiImageData (nav_music_on_png);
-	dvd = new GuiImageData (nav_dvd_png);
-	dvdOver = new GuiImageData (nav_dvd_over_png);
-	dvdOn = new GuiImageData (nav_dvd_on_png);
-	online = new GuiImageData (nav_onlinemedia_png);
-	onlineOver = new GuiImageData (nav_onlinemedia_over_png);
-	onlineOn = new GuiImageData (nav_onlinemedia_on_png);
-	settings = new GuiImageData (nav_settings_png);
-	settingsOver = new GuiImageData (nav_settings_over_png);
-	settingsOn = new GuiImageData (nav_settings_on_png);
-
-	videosBtnTip = new GuiTooltip ("Videos");
-	videosBtnImg = new GuiImage(videos);
-	videosBtnOnImg = new GuiImage(videosOn);
-	videosBtnOverImg = new GuiImage (videosOver);
-	videosBtnHighlightImg = new GuiImage (navHighlight);
-	videosBtnHighlightImg->SetPosition(-20, 30);
-	videosBtnHighlightImg->SetAlpha(128);
-	videosBtn = new GuiButton(videosBtnImg->GetWidth(), videosBtnImg->GetHeight());
-	videosBtn->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
-	videosBtn->SetPosition(45, 30);
-	videosBtnTip->SetPosition(2, 0); //fixes misalignment in anamorphic mode
-	videosBtn->SetTooltip(videosBtnTip);
-	videosBtn->SetImage(videosBtnImg);
-	videosBtn->SetImageOver(videosBtnOverImg);
-	videosBtn->SetIconOver(videosBtnHighlightImg);
-	videosBtn->SetTrigger(trigA);
-	videosBtn->SetSelectable(false);
-	videosBtn->SetEffectGrow();
-	videosBtn->SetUpdateCallback(ChangeMenuVideos);
-
-	musicBtnTip = new GuiTooltip ("Music");
-	musicBtnImg = new GuiImage(music);
-	musicBtnOnImg = new GuiImage(musicOn);
-	musicBtnOverImg = new GuiImage (musicOver);
-	musicBtnHighlightImg = new GuiImage (navHighlight);
-	musicBtnHighlightImg->SetPosition(-20, 30);
-	musicBtnHighlightImg->SetAlpha(128);
-	musicBtn = new GuiButton(musicBtnImg->GetWidth(), musicBtnImg->GetHeight());
-	musicBtn->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
-	musicBtn->SetPosition(100, 30);
-	musicBtn->SetTooltip(musicBtnTip);
-	musicBtn->SetImage(musicBtnImg);
-	musicBtn->SetImageOver(musicBtnOverImg);
-	musicBtn->SetIconOver(musicBtnHighlightImg);
-	musicBtn->SetTrigger(trigA);
-	musicBtn->SetSelectable(false);
-	musicBtn->SetEffectGrow();
-	musicBtn->SetUpdateCallback(ChangeMenuMusic);
-
-	dvdBtnTip = new GuiTooltip ("DVD");
-	dvdBtnImg = new GuiImage(dvd);
-	dvdBtnOnImg = new GuiImage(dvdOn);
-	dvdBtnOverImg = new GuiImage (dvdOver);
-	dvdBtnHighlightImg = new GuiImage (navHighlight);
-	dvdBtnHighlightImg->SetPosition(-20, 30);
-	dvdBtnHighlightImg->SetAlpha(128);
-	dvdBtn = new GuiButton(dvdBtnImg->GetWidth(), dvdBtnImg->GetHeight());
-	dvdBtn->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
-	dvdBtn->SetPosition(155, 30);
-	dvdBtn->SetTooltip(dvdBtnTip);
-	dvdBtn->SetImage(dvdBtnImg);
-	dvdBtn->SetImageOver(dvdBtnOverImg);
-	dvdBtn->SetIconOver(dvdBtnHighlightImg);
-	dvdBtn->SetTrigger(trigA);
-	dvdBtn->SetSelectable(false);
-	dvdBtn->SetEffectGrow();
-	dvdBtn->SetUpdateCallback(ChangeMenuDVD);
-
-	onlineBtnTip = new GuiTooltip ("Online Media");
-	onlineBtnImg = new GuiImage(online);
-	onlineBtnOnImg = new GuiImage(onlineOn);
-	onlineBtnOverImg = new GuiImage (onlineOver);
-	onlineBtnHighlightImg = new GuiImage (navHighlight);
-	onlineBtnHighlightImg->SetPosition(-20, 30);
-	onlineBtnHighlightImg->SetAlpha(128);
-	onlineBtn = new GuiButton(onlineBtnImg->GetWidth(), onlineBtnImg->GetHeight());
-	onlineBtn->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
-	onlineBtn->SetPosition(210, 30);
-	onlineBtnTip->SetPosition(1, 0); //fixes misalignment in anamorphic mode
-	if(screenwidth > 640)
-		onlineBtnTip->SetPosition(4, 0); //same
-	onlineBtn->SetTooltip(onlineBtnTip);
-	onlineBtn->SetImage(onlineBtnImg);
-	onlineBtn->SetImageOver(onlineBtnOverImg);
-	onlineBtn->SetIconOver(onlineBtnHighlightImg);
-	onlineBtn->SetTrigger(trigA);
-	onlineBtn->SetSelectable(false);
-	onlineBtn->SetEffectGrow();
-	onlineBtn->SetUpdateCallback(ChangeMenuOnline);
-
-	settingsBtnTip = new GuiTooltip ("Settings");
-	settingsBtnImg = new GuiImage(settings);
-	settingsBtnOnImg = new GuiImage(settingsOn);
-	settingsBtnOverImg = new GuiImage (settingsOver);
-	settingsBtnHighlightImg = new GuiImage (navHighlight);
-	settingsBtnHighlightImg->SetPosition(-20, 30);
-	settingsBtnHighlightImg->SetAlpha(128);
-	settingsBtn = new GuiButton(settingsBtnImg->GetWidth(), settingsBtnImg->GetHeight());
-	settingsBtn->SetAlignment(ALIGN_RIGHT, ALIGN_TOP);
-	settingsBtn->SetPosition(-215, 30);
-	settingsBtnTip->SetPosition(-17, 0); //fixes misalignment in anamorphic mode
-	settingsBtn->SetImage(settingsBtnImg);
-	settingsBtn->SetImageOver(settingsBtnOverImg);
-	settingsBtn->SetIconOver(settingsBtnHighlightImg);
-	settingsBtn->SetTooltip(settingsBtnTip);
-	settingsBtn->SetTrigger(trigA);
-	settingsBtn->SetSelectable(false);
-	settingsBtn->SetEffectGrow();
-	settingsBtn->SetUpdateCallback(ChangeMenuSettings);
-
-	menuWindow->Append(videosBtn);
-	menuWindow->Append(musicBtn);
-	menuWindow->Append(dvdBtn);
-	menuWindow->Append(onlineBtn);
-	menuWindow->Append(settingsBtn);
-
-	nowPlaying = new GuiText(NULL, 18, UI_TEXT);
-	nowPlaying->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
-	nowPlaying->SetPosition(45, 10);
-	nowPlaying->SetMaxWidth(screenwidth-180-4); // -4 to get it away from Resume text.
+	// name of the paused video, left of the Resume button in the grey bar
+	nowPlaying = new GuiText(NULL, 16, UI_TEXT);
+	nowPlaying->SetAlignment(ALIGN_RIGHT, ALIGN_MIDDLE);
+	nowPlaying->SetPosition(-(uiPillPlainS->GetWidth()+8), 0);
+	nowPlaying->SetMaxWidth(screenwidth - 2*UI_MARGIN - 52 - uiPillPlainS->GetWidth() - 24);
 	nowPlaying->SetVisible(false);
 
 	// setup MPlayer window
@@ -8404,6 +8558,169 @@ static void StopGuiThreads()
  * Menu
  ***************************************************************************/
 
+/****************************************************************************
+ * Tim's build (tim27): the Home screen - six big tiles, one per section.
+ * Wide screens only; on 4:3 WiiMC starts in a section as before.
+ ***************************************************************************/
+static void MenuHome()
+{
+	static const char *names[6] = { "Videos", "Music", "Pandora", "Radio", "DVD", "Settings" };
+	static const char *subs[6] = { "USB drive and SD card", "Your library by folder", "Your stations",
+		"Internet stations", "Disc in the drive", "Sound, picture, accounts" };
+	const u8 *icons[6] = { home_videos_png, home_music_png, home_pandora_png, home_radio_png,
+		home_dvd_png, home_settings_png };
+
+	HideAudioVolumeLevelBar();
+	SetBarTall(false);
+
+	GuiImageData tileData(tile_png);
+	GuiImageData tileOverData(tile_over_png);
+	GuiImageData *iconData[6];
+	GuiImage *tileImg[6], *tileImgOver[6], *tileIcon[6];
+	GuiText *tileTxt[6], *tileTxtOver[6], *tileSub[6];
+	GuiButton *tile[6];
+
+	const int tw = 248, th = 128, gapy = 14;
+	const int gapx = (UI_CONTENT_W - 3*tw)/2;
+
+	for(int i = 0; i < 6; i++)
+	{
+		iconData[i] = new GuiImageData(icons[i]);
+		tileImg[i] = new GuiImage(&tileData);
+		tileImgOver[i] = new GuiImage(&tileOverData);
+		tileIcon[i] = new GuiImage(iconData[i]);
+		tileIcon[i]->SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
+		tileIcon[i]->SetPosition(0, 4+14);
+		tileTxt[i] = new GuiText(names[i], 22, UI_TEXT);
+		tileTxt[i]->SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
+		tileTxt[i]->SetPosition(0, 4+66);
+		tileTxtOver[i] = new GuiText(names[i], 22, UI_TEXT_BLUE);
+		tileTxtOver[i]->SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
+		tileTxtOver[i]->SetPosition(0, 4+66);
+		tileSub[i] = new GuiText(subs[i], 14, UI_TEXT_SOFT);
+		tileSub[i]->SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
+		tileSub[i]->SetPosition(0, 4+96);
+
+		tile[i] = new GuiButton(tw+8, th+8);
+		tile[i]->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
+		tile[i]->SetPosition(UI_MARGIN + (i%3)*(tw+gapx) - 4, 72 + (i/3)*(th+gapy) - 4);
+		tile[i]->SetImage(tileImg[i]);
+		tile[i]->SetImageOver(tileImgOver[i]);
+		tile[i]->SetIcon(tileIcon[i]);
+		tile[i]->SetLabel(tileTxt[i], 0);
+		tile[i]->SetLabelOver(tileTxtOver[i], 0);
+		tile[i]->SetLabel(tileSub[i], 1);
+		tile[i]->SetTrigger(trigA);
+	}
+
+	if(WiiSettings.dvdDisabled)
+	{
+		tile[4]->SetState(STATE_DISABLED);
+		tile[4]->SetAlpha(110);
+	}
+
+	GuiText hintTxt("Choose where to go", 16, UI_TEXT_SOFT);
+	hintTxt.SetAlignment(ALIGN_RIGHT, ALIGN_TOP);
+	hintTxt.SetPosition(-UI_MARGIN, 28);
+
+	// in the grey bar: Exit (the HOME button does the same), and what is playing
+	GuiText exitTxt("Exit", 15, UI_TEXT);
+	exitTxt.SetAlignment(ALIGN_LEFT, ALIGN_MIDDLE);
+	exitTxt.SetPosition(70, 0);
+	GuiImage exitImg(uiPillHome);
+	GuiImage exitImgOver(uiPillHomeOver);
+	GuiButton exitBtn(uiPillHome->GetWidth(), uiPillHome->GetHeight());
+	exitBtn.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
+	exitBtn.SetPosition(UI_MARGIN+52-4, UI_CTRL_Y-4);
+	exitBtn.SetLabel(&exitTxt);
+	exitBtn.SetImage(&exitImg);
+	exitBtn.SetImageOver(&exitImgOver);
+	exitBtn.SetSelectable(false);
+	exitBtn.SetTrigger(trigA);
+
+	char playing[160] = { 0 };
+	GuiText playingLbl("Now playing", 13, UI_TEXT_SOFT);
+	playingLbl.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
+	playingLbl.SetPosition(UI_MARGIN+52+uiPillHome->GetWidth()+8, UI_CTRL_Y+4);
+	playingLbl.SetVisible(false);
+	GuiText playingTxt(NULL, 16, UI_TEXT);
+	playingTxt.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
+	playingTxt.SetPosition(UI_MARGIN+52+uiPillHome->GetWidth()+8, UI_CTRL_Y+20);
+	playingTxt.SetMaxWidth(screenwidth - 2*UI_MARGIN - 52 - uiPillHome->GetWidth() - 16);
+
+	SuspendGui();
+	mainWindow->Remove(topBar);
+	mainWindow->Append(logoBtn);
+	mainWindow->Append(&hintTxt);
+	for(int i = 0; i < 6; i++)
+		mainWindow->Append(tile[i]);
+	mainWindow->Append(&exitBtn);
+	mainWindow->Append(&playingLbl);
+	mainWindow->Append(&playingTxt);
+	ResumeGui();
+
+	while(menuCurrent == MENU_HOME && !guiShutdown)
+	{
+		usleep(THREAD_SLEEP);
+
+		for(int i = 0; i < 6; i++)
+		{
+			if(tile[i]->GetState() != STATE_CLICKED)
+				continue;
+			tile[i]->ResetState();
+
+			switch(i)
+			{
+				case 0: ChangeMenu(MENU_BROWSE_VIDEOS); break;
+				case 1: ChangeMenu(MENU_BROWSE_MUSIC); break;
+				case 2: GoOnline(true); break;
+				case 3: GoOnline(false); break;
+				case 4: ChangeMenu(MENU_DVD); break;
+				case 5: ChangeMenu(MENU_SETTINGS); break;
+			}
+		}
+
+		if(exitBtn.GetState() == STATE_CLICKED)
+		{
+			exitBtn.ResetState();
+			ExitRequested = true;
+		}
+
+		// the song or station that is playing (music keeps going on this screen)
+		const char *now = wiiAudioOnly() ? loadedFileDisplay : "";
+		if(strncmp(now, playing, sizeof(playing)-1) != 0)
+		{
+			snprintf(playing, sizeof(playing), "%s", now);
+			SuspendGui();
+			playingTxt.SetText(playing[0] ? playing : NULL);
+			playingLbl.SetVisible(playing[0] != 0);
+			ResumeGui();
+		}
+	}
+
+	SuspendGui();
+	mainWindow->Remove(logoBtn);
+	mainWindow->Remove(&hintTxt);
+	for(int i = 0; i < 6; i++)
+		mainWindow->Remove(tile[i]);
+	mainWindow->Remove(&exitBtn);
+	mainWindow->Remove(&playingLbl);
+	mainWindow->Remove(&playingTxt);
+	mainWindow->Append(topBar);
+
+	for(int i = 0; i < 6; i++)
+	{
+		delete tile[i];
+		delete tileImg[i];
+		delete tileImgOver[i];
+		delete tileIcon[i];
+		delete tileTxt[i];
+		delete tileTxtOver[i];
+		delete tileSub[i];
+		delete iconData[i];
+	}
+}
+
 void WiiMenu()
 {
 	static bool firstboot = true;
@@ -8444,19 +8761,16 @@ void WiiMenu()
 
 	if(menuCurrent == -1)
 	{
-		menuCurrent = WiiSettings.startArea;
-		menuPrevious = WiiSettings.startArea;
-		menuUndo = WiiSettings.startArea;
+		int start = WiiSettings.startArea;
+		if(start == MENU_HOME && screenwidth <= 640)
+			start = MENU_BROWSE_VIDEOS; // the Home tiles need the wide screen
+		menuCurrent = start;
+		menuPrevious = (start == MENU_HOME) ? MENU_BROWSE_VIDEOS : start;
+		menuUndo = menuPrevious;
 	}
 	
+	LayoutTabs(); // the settings are loaded now: is DVD switched off?
 	UpdateMenuImages(-1, menuCurrent);
-
-	if(WiiSettings.dvdDisabled)
-	{
-		dvdBtn->SetVisible(false);
-		dvdBtn->SetState(STATE_DISABLED);
-		onlineBtn->SetPosition(155, 30);
-	}
 
 	// Init MPlayer path and vars (only happens once)
 	if(!InitMPlayer())
@@ -8507,8 +8821,24 @@ void WiiMenu()
 
 	while(!guiShutdown)
 	{
+		// between screens: slider away; Settings and DVD have their own (or no) title
+		HideAudioVolumeLevelBar();
+		if(menuCurrent == MENU_DVD)
+		{
+			SetTopTitle("DVD", NULL);
+			SetBarTall(false);
+		}
+		else if(menuCurrent >= MENU_SETTINGS && menuCurrent != MENU_HOME)
+		{
+			SetTopTitle(NULL, NULL);
+			SetBarTall(false);
+		}
+
 		switch (menuCurrent)
 		{
+			case MENU_HOME:
+				MenuHome();
+				break;
 			case MENU_BROWSE_VIDEOS:
 			case MENU_BROWSE_MUSIC:
 			case MENU_BROWSE_ONLINEMEDIA:				
@@ -8553,7 +8883,8 @@ void WiiMenu()
 		}
 
 		// leaving settings area
-		if(menuPrevious >= MENU_SETTINGS && menuCurrent < MENU_SETTINGS)
+		if(menuPrevious >= MENU_SETTINGS && menuPrevious != MENU_HOME &&
+			(menuCurrent < MENU_SETTINGS || menuCurrent == MENU_HOME))
 		{
 			ResumeGui();
 			if(WiiSettings.saveExit == 0)

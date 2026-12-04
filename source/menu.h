@@ -70,7 +70,8 @@ enum
 	MENU_SETTINGS_NETWORK,
 	MENU_SETTINGS_NETWORK_SMB,
 	MENU_SETTINGS_NETWORK_FTP,
-	MENU_SETTINGS_SUBTITLES
+	MENU_SETTINGS_SUBTITLES,
+	MENU_HOME = 100 // Tim's build: the Home screen. Not in the row above: those numbers are saved in settings.xml
 };
 
 #endif

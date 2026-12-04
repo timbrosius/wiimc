@@ -360,7 +360,18 @@ BROWSERENTRY *VideoPlaylistGetNextShuffle()
 		int num = browserVideos.numEntries;
 
 		mem2_free(shuffleList_vid, MEM2_BROWSER);
+		shuffleList_vid = NULL;
+		shuffleIndex_vid = -1;
+
+		// Tim's build: with no videos on the list (or no memory) there is nothing to pick.
+		// This used to read through a null pointer (DSI crash, tim26) when a file would not
+		// open while "Auto-play next video" was set to Shuffle.
+		if(num <= 0)
+			return NULL;
+
 		shuffleList_vid = (int *)mem2_malloc(num*sizeof(int), MEM2_BROWSER);
+		if(!shuffleList_vid)
+			return NULL;
 
 		for(i=0; i < num; i++)
 			shuffleList_vid[i] = i;
@@ -378,8 +389,14 @@ BROWSERENTRY *VideoPlaylistGetNextShuffle()
 		shuffleIndex_vid = 0;
 	}
 
+	if(!shuffleList_vid)
+	{
+		shuffleIndex_vid = -1;
+		return NULL;
+	}
+
 	BROWSERENTRY *s = browserVideos.first;
-	for(int i=0; i < shuffleList_vid[shuffleIndex_vid]; i++)
+	for(int i=0; i < shuffleList_vid[shuffleIndex_vid] && s && s->next; i++)
 		s = s->next;
 	shuffleIndex_vid++;
 
@@ -431,7 +448,29 @@ extern "C" bool FindNextFile(bool load)
 		if(!load)
 			return false;
 
-		if(!WiiSettings.autoPlayNextVideo || (!browserVideos.selIndex && WiiSettings.autoPlayNextVideo <= AUTOPLAY_ON))
+		// Tim's build: work out the next video first. If there is none (an empty list -
+		// e.g. the file never opened, so no list was made) stop as if auto-play were off.
+		BROWSERENTRY *nextVideo = NULL;
+		bool noNext = !WiiSettings.autoPlayNextVideo || (!browserVideos.selIndex && WiiSettings.autoPlayNextVideo <= AUTOPLAY_ON);
+
+		if(!noNext)
+		{
+			if(WiiSettings.autoPlayNextVideo == AUTOPLAY_SHUFFLE)
+			{
+				nextVideo = VideoPlaylistGetNextShuffle();
+			}
+			else
+			{
+				// Continuous: If the last video is over, start from the first video
+				if(WiiSettings.autoPlayNextVideo == AUTOPLAY_CONTINUOUS && browserVideos.selIndex == NULL)
+					browserVideos.selIndex = browserVideos.first;
+				nextVideo = browserVideos.selIndex;
+			}
+			if(!nextVideo || !nextVideo->file)
+				noNext = true;
+		}
+
+		if(noNext)
 		{
 			loadedFile[0] = 0;
 			loadedFileDisplay[0] = 0;
@@ -447,18 +486,9 @@ extern "C" bool FindNextFile(bool load)
 		}
 		else
 		{
-			// Continuous: If the last video is over, start from the first video
-			if(WiiSettings.autoPlayNextVideo == AUTOPLAY_CONTINUOUS && browserVideos.selIndex == NULL)
-				browserVideos.selIndex = browserVideos.first;
-
-			if(WiiSettings.autoPlayNextVideo != AUTOPLAY_SHUFFLE)
-				strcpy(loadedFile, browserVideos.selIndex->file);
+			snprintf(loadedFile, 1024, "%s", nextVideo->file);
 			browserVideos.selIndex = WiiSettings.autoPlayNextVideo == AUTOPLAY_SHUFFLE ?
-						VideoPlaylistGetNextShuffle() : browserVideos.selIndex->next;
-
-			// Lower this to get the second video shuffled, instead of the third
-			if(WiiSettings.autoPlayNextVideo == AUTOPLAY_SHUFFLE)
-				strcpy(loadedFile, browserVideos.selIndex->file);
+						nextVideo : nextVideo->next;
 
 			char *start = strrchr(loadedFile,'/');
 			char ext[7];

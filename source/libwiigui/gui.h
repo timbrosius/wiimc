@@ -74,6 +74,28 @@ extern FreeTypeGX *fontSystem[];
 // Text drawn straight onto a video or a black screen:
 #define UI_TEXT_ON_DARK	(GXColor){255, 255, 255, 255}
 
+// Tim's build (tim27): the mock-up layout. Sizes are in screen units (854 or 640 wide, 480 high).
+#define UI_MARGIN		(screenwidth > 640 ? 40 : 24)	// left and right edge of everything
+#define UI_TOP_Y		16		// top bar: Back, title, section tabs (44 high)
+#define UI_LIST_Y		76		// where lists start
+#define UI_ROW_H		32
+#define UI_ROW_PITCH	36		// row plus the 4 px gap
+#define UI_ROWS			8
+#define UI_SCROLL_W		38		// 6 px gap plus the 32 px scroll column
+#define UI_ROW_W(avail)	(32 + 16*(((avail)-32)/16))	// rows are built from 16 px pieces
+#define UI_CONTENT_W	(screenwidth - 2*UI_MARGIN)
+#define UI_BAR_H		84		// grey bar along the bottom
+#define UI_BAR_TALL_H	100		// ... with a progress line (music, Pandora, radio)
+#define UI_CTRL_Y		418		// top of the 44 px controls in the bar, the same on every screen
+#define UI_POSTER_W		176
+#define UI_POSTER_H		252
+#define UI_COVER		208
+
+// While a pop-up such as the volume slider is open, buttons outside it ignore the pointer
+// inside this rectangle (so a click on the slider does not also click the row under it).
+extern int guiBlockX, guiBlockY, guiBlockW, guiBlockH;
+extern void *guiBlockOwner; // the window whose buttons still work there
+
 #define SCROLL_DELAY_INITIAL	200000
 #define SCROLL_DELAY_LOOP		30000
 #define SCROLL_DELAY_DECREASE	300
@@ -1065,6 +1087,17 @@ class GuiOptionBrowser : public GuiElement
 		GuiImage * optionBg[PAGESIZE];
 		GuiImage * optionBgOver[PAGESIZE];
 		GuiImage * optionIcon[PAGESIZE];
+		GuiImage * rowL[PAGESIZE];
+		GuiImage * rowR[PAGESIZE];
+		GuiImage * rowLOver[PAGESIZE];
+		GuiImage * rowROver[PAGESIZE];
+		GuiImageData * rowLeft;
+		GuiImageData * rowRight;
+		GuiImageData * rowLeftOver;
+		GuiImageData * rowRightOver;
+		int rowW;   //!< width of a row
+		int rowX;   //!< left edge of the rows
+		int pitch;  //!< distance from one row to the next
 
 		int size;
 		int selectedItem;
@@ -1128,6 +1161,16 @@ class GuiFileBrowser : public GuiElement
 		GuiImage * fileListBg[FILE_PAGESIZE];
 		GuiImage * fileListBgOver[FILE_PAGESIZE];
 		GuiImage * fileListIcon[FILE_PAGESIZE];
+		GuiImage * rowL[FILE_PAGESIZE];
+		GuiImage * rowR[FILE_PAGESIZE];
+		GuiImage * rowLOver[FILE_PAGESIZE];
+		GuiImage * rowROver[FILE_PAGESIZE];
+		GuiImageData * rowLeft;
+		GuiImageData * rowRight;
+		GuiImageData * rowLeftOver;
+		GuiImageData * rowRightOver;
+		void PlaceScrollbar();
+		int rowW;   //!< width of a row (the widget is UI_SCROLL_W wider)
 		
 		int size;
 
