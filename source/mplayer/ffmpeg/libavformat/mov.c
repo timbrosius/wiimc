@@ -183,6 +183,21 @@ static int mov_read_covr(MOVContext *c, AVIOContext *pb, int type, int len)
     enum CodecID id;
     int ret;
 
+    // Tim's build: a video's poster is only for the file list (the browser reads it
+    // itself, see utils/mp4cover.c). While a video loads, skip it: nothing shows it,
+    // and decoding it would take memory from the player. Audio files keep their cover.
+    {
+        const char *fn = c->fc ? c->fc->filename : NULL;
+        const char *ext = fn ? strrchr(fn, '.') : NULL;
+        int audio = ext && (!av_strcasecmp(ext, ".m4a") || !av_strcasecmp(ext, ".m4b") ||
+                            !av_strcasecmp(ext, ".m4p") || !av_strcasecmp(ext, ".aac"));
+        if (!audio || len <= 0) {
+            if (len > 0)
+                avio_skip(pb, len);
+            return 0;
+        }
+    }
+
     switch (type) {
     //case 0xd:  id = CODEC_ID_MJPEG; break; //triggers video playback
     case 0xd:  id = CODEC_ID_PNG; break;
@@ -218,6 +233,10 @@ static int mov_read_covr(MOVContext *c, AVIOContext *pb, int type, int len)
 */
 	//pos_pic = (u8 *)mem2_memalign(32, 900*1024, MEM2_OTHER);
 	pos_pic = wiimc_pic_buffer(); // Tim's build: one permanent buffer (was a new 1.5 MB block per song)
+	if (!pos_pic) {
+		avio_skip(pb, len);
+		return 0;
+	}
 	//avio_seek(pb, -len, SEEK_CUR);
 	
 	//If the len is higher than the allocated buffer fix it

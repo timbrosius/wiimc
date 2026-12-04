@@ -19,6 +19,7 @@
 #include "wiimc.h"
 #include "utils/mem2_manager.h"
 #include "utils/jmemsrc.h"
+#include "utils/mp4cover.h"
 #include "utils/http.h"
 #include "pandoraui.h"
 
@@ -266,15 +267,20 @@ static void ReadTags(const char *path, char *title, char *artist, char *album, c
  * ArtSaverReadCover
  *
  * For the browser's thumbnail thread: copies the JPEG cover embedded in an
- * MP3 to the start of buf and returns its length (0 = none). Uses only the
- * caller's buffer, so it allocates nothing.
+ * MP3, or the poster embedded in an MP4, to the start of buf and returns its
+ * length (0 = none). Uses only the caller's buffer, so it allocates nothing.
  ***************************************************************************/
 int ArtSaverReadCover(const char *path, u8 *buf, int max)
 {
 	if(!path || !buf || max < 1024)
 		return 0;
 	int len = strlen(path);
-	if(len < 5 || strcasecmp(path + len - 4, ".mp3") != 0)
+	if(len < 5)
+		return 0;
+	const char *ext = path + len - 4;
+	if(strcasecmp(ext, ".mp4") == 0 || strcasecmp(ext, ".m4v") == 0 || strcasecmp(ext, ".m4a") == 0 || strcasecmp(ext, ".mov") == 0)
+		return Mp4ReadCover(path, buf, max); // the poster stored inside the video
+	if(strcasecmp(ext, ".mp3") != 0)
 		return 0;
 
 	static char t[256], a[256], al[256], y[16]; // thumbnail thread only
