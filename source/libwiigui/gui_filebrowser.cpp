@@ -222,7 +222,7 @@ void GuiFileBrowser::operator delete[](void *p)
 
 void GuiFileBrowser::MakeEntry(int i)
 {
-	fileListText[i] = new GuiText(NULL, 18, (GXColor){255, 255, 255, 0xff});
+	fileListText[i] = new GuiText(NULL, 18, UI_TEXT);
 	fileListText[i]->SetAlignment(ALIGN_LEFT, ALIGN_MIDDLE);
 	fileListText[i]->SetPosition(32,-2);
 	fileListText[i]->SetMaxWidth(width-150);

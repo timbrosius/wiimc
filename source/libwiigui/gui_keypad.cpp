@@ -56,7 +56,7 @@ GuiKeypad::GuiKeypad(char * t, u32 max)
 	keyTextboxImg->SetPosition(0, 0);
 	this->Append(keyTextboxImg);
 
-	kpText = new GuiText(GetDisplayText(kptextstr), 20, (GXColor){255, 255, 255, 0xff});
+	kpText = new GuiText(GetDisplayText(kptextstr), 20, UI_TEXT);
 	kpText->SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
 	kpText->SetPosition(0, 13);
 	this->Append(kpText);
@@ -71,7 +71,7 @@ GuiKeypad::GuiKeypad(char * t, u32 max)
 	
 	keyBackImg = new GuiImage(keyMedium);
 	keyBackOverImg = new GuiImage(keyMediumOver);
-	keyBackText = new GuiText("Back", 20, (GXColor){255, 255, 255, 0xff});
+	keyBackText = new GuiText("Back", 20, UI_TEXT);
 	keyBack = new GuiButton(keyMedium->GetWidth(), keyMedium->GetHeight());
 	keyBack->SetImage(keyBackImg);
 	keyBack->SetImageOver(keyBackOverImg);
@@ -92,7 +92,7 @@ GuiKeypad::GuiKeypad(char * t, u32 max)
 				txt[0] = keys[i][j];
 				keyImg[i][j] = new GuiImage(key);
 				keyImgOver[i][j] = new GuiImage(keyOver);
-				keyTxt[i][j] = new GuiText(txt, 20, (GXColor){255, 255, 255, 0xff});
+				keyTxt[i][j] = new GuiText(txt, 20, UI_TEXT);
 				keyTxt[i][j]->SetAlignment(ALIGN_CENTRE, ALIGN_BOTTOM);
 				keyTxt[i][j]->SetPosition(0, -10);
 				keyBtn[i][j] = new GuiButton(key->GetWidth(), key->GetHeight());

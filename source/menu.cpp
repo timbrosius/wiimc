@@ -523,6 +523,8 @@ static void *ScreensaverThread(void *arg)
 
 		w.Append(audiobarNowPlayingBtn);
 		audiobarNowPlayingBtn->SetPosition(-8, logoLargeImg.GetHeight()+20);
+		for(int i=0; i < 4; i++) // the screensaver is black: light text while it is up
+			audiobarNowPlaying[i]->SetColor(UI_TEXT_ON_DARK);
 
 		static bool correctss;
 		oldWindow->Remove(thumbImg);
@@ -955,6 +957,9 @@ done:
 
 		audiobar->Append(audiobarNowPlayingBtn);
 		audiobarNowPlayingBtn->SetPosition(0, 0);
+		audiobarNowPlaying[0]->SetColor(UI_TEXT_SOFT); // back to the menu's dark text
+		for(int i=1; i < 4; i++)
+			audiobarNowPlaying[i]->SetColor(UI_TEXT);
 		mainWindow = oldWindow;
 		ResumeGui();
 		if(screensaverThreadHalt == 2)
@@ -1660,6 +1665,10 @@ error:
 
 void ChangeTheme()
 {
+	// Tim's build: one light look. The old colour themes swapped dark backgrounds in,
+	// which the dark text of the new look cannot be read on, so they are switched off.
+	return;
+
 	if(curTheme[1] == 0)
 		return;
 
@@ -1749,16 +1758,16 @@ WindowPrompt(const char *title, wchar_t *msg, const char *btn1Label, const char 
 	GuiImage dialogBoxImg(&dialogBox);
 	dialogBoxImg.SetAlpha(220);
 
-	GuiText titleTxt(title, 28, (GXColor){255, 255, 255, 255});
+	GuiText titleTxt(title, 28, UI_TEXT);
 	titleTxt.SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
 	titleTxt.SetPosition(0,18);
-	GuiText msgTxt(NULL, 20, (GXColor){255, 255, 255, 255});
+	GuiText msgTxt(NULL, 20, UI_TEXT);
 	msgTxt.SetWText(msg);
 	msgTxt.SetAlignment(ALIGN_CENTRE, ALIGN_MIDDLE);
 	msgTxt.SetPosition(0,-20);
 	msgTxt.SetWrap(true, 430);
 
-	GuiText btn1Txt(btn1Label, 20, (GXColor){255, 255, 255, 255});
+	GuiText btn1Txt(btn1Label, 20, UI_TEXT);
 	GuiImage btn1Img(&btnOutline);
 	GuiImage btn1ImgOver(&btnOutlineOver);
 	GuiButton btn1(btnOutline.GetWidth(), btnOutline.GetHeight());
@@ -1781,7 +1790,7 @@ WindowPrompt(const char *title, wchar_t *msg, const char *btn1Label, const char 
 	btn1.SetSelectable(false);
 	btn1.SetEffectGrow();
 
-	GuiText btn2Txt(btn2Label, 20, (GXColor){255, 255, 255, 255});
+	GuiText btn2Txt(btn2Label, 20, UI_TEXT);
 	GuiImage btn2Img(&btnOutline);
 	GuiImage btn2ImgOver(&btnOutlineOver);
 	GuiButton btn2(btnOutline.GetWidth(), btnOutline.GetHeight());
@@ -1902,14 +1911,14 @@ ProgressWindow(char *title, char *msg)
 	throbberImg.SetAlignment(ALIGN_CENTRE, ALIGN_MIDDLE);
 	throbberImg.SetPosition(0, 40);
 
-	GuiText titleTxt(title, 28, (GXColor){255, 255, 255, 255});
+	GuiText titleTxt(title, 28, UI_TEXT);
 	titleTxt.SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
 	titleTxt.SetPosition(0,18);
-	GuiText msgTxt(msg, 20, (GXColor){255, 255, 255, 255});
+	GuiText msgTxt(msg, 20, UI_TEXT);
 	msgTxt.SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
 	msgTxt.SetPosition(0, 80);
 
-	GuiText cancelBtnTxt("Cancel", 20, (GXColor){255, 255, 255, 255});
+	GuiText cancelBtnTxt("Cancel", 20, UI_TEXT);
 	GuiImage cancelBtnImg(&btnOutline);
 	GuiImage cancelBtnImgOver(&btnOutlineOver);
 	GuiButton cancelBtn(btnOutline.GetWidth(), btnOutline.GetHeight());
@@ -2202,7 +2211,7 @@ bool OnScreenKeyboard(char *var, u32 maxlen)
 	GuiImageData btnOutline(button_png);
 	GuiImageData btnOutlineOver(button_over_png);
 
-	GuiText okBtnTxt("OK", 20, (GXColor){255, 255, 255, 255});
+	GuiText okBtnTxt("OK", 20, UI_TEXT);
 	GuiImage okBtnImg(&btnOutline);
 	GuiImage okBtnImgOver(&btnOutlineOver);
 	GuiButton okBtn(btnOutline.GetWidth(), btnOutline.GetHeight());
@@ -2216,7 +2225,7 @@ bool OnScreenKeyboard(char *var, u32 maxlen)
 	okBtn.SetTrigger(trigA);
 	okBtn.SetEffectGrow();
 
-	GuiText cancelBtnTxt("Cancel", 20, (GXColor){255, 255, 255, 255});
+	GuiText cancelBtnTxt("Cancel", 20, UI_TEXT);
 	GuiImage cancelBtnImg(&btnOutline);
 	GuiImage cancelBtnImgOver(&btnOutlineOver);
 	GuiButton cancelBtn(btnOutline.GetWidth(), btnOutline.GetHeight());
@@ -2273,7 +2282,7 @@ bool OnScreenKeypad(char *var, u32 maxlen, bool enableNegative = false)
 	GuiImageData btnOutline(button_png);
 	GuiImageData btnOutlineOver(button_over_png);
 
-	GuiText okBtnTxt("OK", 20, (GXColor){255, 255, 255, 255});
+	GuiText okBtnTxt("OK", 20, UI_TEXT);
 	GuiImage okBtnImg(&btnOutline);
 	GuiImage okBtnImgOver(&btnOutlineOver);
 	GuiButton okBtn(btnOutline.GetWidth(), btnOutline.GetHeight());
@@ -2287,7 +2296,7 @@ bool OnScreenKeypad(char *var, u32 maxlen, bool enableNegative = false)
 	okBtn.SetTrigger(trigA);
 	okBtn.SetEffectGrow();
 
-	GuiText cancelBtnTxt("Cancel", 20, (GXColor){255, 255, 255, 255});
+	GuiText cancelBtnTxt("Cancel", 20, UI_TEXT);
 	GuiImage cancelBtnImg(&btnOutline);
 	GuiImage cancelBtnImgOver(&btnOutlineOver);
 	GuiButton cancelBtn(btnOutline.GetWidth(), btnOutline.GetHeight());
@@ -2350,11 +2359,11 @@ SettingWindow(const char *title, GuiWindow *w)
 	GuiImage dialogBoxImg(&dialogBox);
 	dialogBoxImg.SetAlpha(220);
 
-	GuiText titleTxt(title, 28, (GXColor){255, 255, 255, 255});
+	GuiText titleTxt(title, 28, UI_TEXT);
 	titleTxt.SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
 	titleTxt.SetPosition(0,18);
 
-	GuiText okBtnTxt("OK", 20, (GXColor){255, 255, 255, 255});
+	GuiText okBtnTxt("OK", 20, UI_TEXT);
 	GuiImage okBtnImg(&btnOutline);
 	GuiImage okBtnImgOver(&btnOutlineOver);
 	GuiButton okBtn(btnOutline.GetWidth(), btnOutline.GetHeight());
@@ -2369,7 +2378,7 @@ SettingWindow(const char *title, GuiWindow *w)
 	okBtn.SetSelectable(false);
 	okBtn.SetEffectGrow();
 
-	GuiText cancelBtnTxt("Cancel", 20, (GXColor){255, 255, 255, 255});
+	GuiText cancelBtnTxt("Cancel", 20, UI_TEXT);
 	GuiImage cancelBtnImg(&btnOutline);
 	GuiImage cancelBtnImgOver(&btnOutlineOver);
 	GuiButton cancelBtn(btnOutline.GetWidth(), btnOutline.GetHeight());
@@ -2473,74 +2482,74 @@ static void CreditsWindow()
 
 	sprintf(iosVersion, "IOS: %d", IOS_GetVersion());
 
-	txt[i] = new GuiText(NULL, 16, (GXColor){255, 255, 255, 255});
+	txt[i] = new GuiText(NULL, 16, UI_TEXT);
 	txt[i]->SetWText(appVersion);
 	txt[i]->SetAlignment(ALIGN_RIGHT, ALIGN_TOP);
 	txt[i]->SetPosition((screenwidth/2)-45,30); i++;
 
-	txt[i] = new GuiText(iosVersion, 16, (GXColor){255, 255, 255, 255});
+	txt[i] = new GuiText(iosVersion, 16, UI_TEXT);
 	txt[i]->SetAlignment(ALIGN_RIGHT, ALIGN_TOP);
 	txt[i]->SetPosition((screenwidth/2)-45,56); i++;
 
-	txt[i] = new GuiText(" ", 16, (GXColor){255, 255, 255, 255});
+	txt[i] = new GuiText(" ", 16, UI_TEXT);
 	txt[i]->SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
 	txt[i]->SetPosition(0,y); i++; y+=44;
 
-	txt[i] = new GuiText("Programming", 20, (GXColor){160, 160, 160, 255});
+	txt[i] = new GuiText("Programming", 20, UI_TEXT_SOFT);
 	txt[i]->SetAlignment(ALIGN_RIGHT, ALIGN_TOP);
 	txt[i]->SetPosition(-15,y); i++;
-	txt[i] = new GuiText(name, 20, (GXColor){255, 255, 255, 255});
+	txt[i] = new GuiText(name, 20, UI_TEXT);
 	txt[i]->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 	txt[i]->SetPosition(15,y); i++; y+=26;
 
-	txt[i] = new GuiText("Tantric", 20, (GXColor){255, 255, 255, 255});
+	txt[i] = new GuiText("Tantric", 20, UI_TEXT);
 	txt[i]->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 	txt[i]->SetPosition(15,y); i++;
 	
-	txt[i] = new GuiText("|  rodries", 20, (GXColor){255, 255, 255, 255});
+	txt[i] = new GuiText("|  rodries", 20, UI_TEXT);
 	txt[i]->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 	txt[i]->SetPosition(15+80,y); i++; y+=26;
 	
-	txt[i] = new GuiText("Extrems", 20, (GXColor){255, 255, 255, 255});
+	txt[i] = new GuiText("Extrems", 20, UI_TEXT);
 	txt[i]->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 	txt[i]->SetPosition(15,y); i++;
 	
-	txt[i] = new GuiText("|  FFmpeg", 20, (GXColor){255, 255, 255, 255});
+	txt[i] = new GuiText("|  FFmpeg", 20, UI_TEXT);
 	txt[i]->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 	txt[i]->SetPosition(15+80,y); i++; y+=26;
 	
 	//break
-	txt[i] = new GuiText(" ", 20, (GXColor){255, 255, 255, 255});
+	txt[i] = new GuiText(" ", 20, UI_TEXT);
 	txt[i]->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 	txt[i]->SetPosition(15,y); i++; y+=26;
 	
-	txt[i] = new GuiText("Menu artwork", 20, (GXColor){160, 160, 160, 255});
+	txt[i] = new GuiText("Menu artwork", 20, UI_TEXT_SOFT);
 	txt[i]->SetAlignment(ALIGN_RIGHT, ALIGN_TOP);
 	txt[i]->SetPosition(-15,y); i++;
-	txt[i] = new GuiText("Sam Mularczyk", 20, (GXColor){255, 255, 255, 255});
+	txt[i] = new GuiText("Sam Mularczyk", 20, UI_TEXT);
 	txt[i]->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 	txt[i]->SetPosition(15,y); i++; y+=26;
 	
-	txt[i] = new GuiText("Logo", 20, (GXColor){160, 160, 160, 255});
+	txt[i] = new GuiText("Logo", 20, UI_TEXT_SOFT);
 	txt[i]->SetAlignment(ALIGN_RIGHT, ALIGN_TOP);
 	txt[i]->SetPosition(-15,y); i++;
-	txt[i] = new GuiText("Psyche & drmr", 20, (GXColor){255, 255, 255, 255});
+	txt[i] = new GuiText("Psyche & drmr", 20, UI_TEXT);
 	txt[i]->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 	txt[i]->SetPosition(15,y); i++; y+=44;
 
-	txt[i] = new GuiText("\0Thanks to", 20, (GXColor){160, 160, 160, 255});
+	txt[i] = new GuiText("\0Thanks to", 20, UI_TEXT_SOFT);
 	txt[i]->SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
 	txt[i]->SetPosition(0,y); i++; y+=36;
 
-	txt[i] = new GuiText("\0Yuji Naka", 16, (GXColor){255, 255, 255, 255});
+	txt[i] = new GuiText("\0Yuji Naka", 16, UI_TEXT);
 	txt[i]->SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
 	txt[i]->SetPosition(0,y); i++; y+=20;
 
-	txt[i] = new GuiText("\0Makoto Raiku", 16, (GXColor){255, 255, 255, 255});
+	txt[i] = new GuiText("\0Makoto Raiku", 16, UI_TEXT);
 	txt[i]->SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
 	txt[i]->SetPosition(0,y); i++; y+=44;
 
-	txt[i] = new GuiText("\0This is a private build of WiiMC.", 14, (GXColor){160, 160, 160, 255});
+	txt[i] = new GuiText("\0This is a private build of WiiMC.", 14, UI_TEXT_SOFT);
 	txt[i]->SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
 	txt[i]->SetPosition(0,y);
 	txt[i]->SetWrap(true, 500);
@@ -2548,7 +2557,7 @@ static void CreditsWindow()
 	for(i=0; i < numEntries; i++)
 		alignWindow.Append(txt[i]);
 
-	GuiText backBtnTxt("Go back", 18, (GXColor){255, 255, 255, 255});
+	GuiText backBtnTxt("Go back", 18, UI_TEXT);
 	backBtnTxt.SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
 	backBtnTxt.SetPosition(-6, 10);
 	GuiImage backBtnImg(btnBottom);
@@ -3543,7 +3552,7 @@ static void MenuBrowse(int menu)
 		ChangeTheme();
 	}
 	
-	GuiText backBtnTxt("Resume", 18, (GXColor){255, 255, 255, 255});
+	GuiText backBtnTxt("Resume", 18, UI_TEXT);
 	backBtnTxt.SetAlignment(ALIGN_RIGHT, ALIGN_TOP);
 	backBtnTxt.SetPosition(-74, 10);
 	GuiImage backBtnImg(btnBottom);
@@ -3639,11 +3648,11 @@ static void MenuBrowse(int menu)
 		mainWindow->Append(thumbImg);
 		
 		// PLX desc/year
-		fileYear = new GuiText(NULL, 16, (GXColor){200, 200, 200, 255});
+		fileYear = new GuiText(NULL, 16, UI_TEXT_SOFT);
 		fileYear->SetAlignment(ALIGN_RIGHT, ALIGN_BOTTOM);
 		fileYear->SetPosition(-26, -107);
 		
-		fileInfo = new GuiText(NULL, 14, (GXColor){255, 255, 255, 255});
+		fileInfo = new GuiText(NULL, 14, UI_TEXT);
 		fileInfo->SetAlignment(ALIGN_LEFT, ALIGN_BOTTOM);
 		fileInfo->SetPosition(CONF_GetAspectRatio() == CONF_ASPECT_16_9 ? 608 : 396, -92);
 		fileInfo->SetWrap(true, 230);
@@ -3656,12 +3665,12 @@ static void MenuBrowse(int menu)
 		thumbImg->SetPosition(-34, 91);
 		mainWindow->Append(thumbImg);
 		
-		fileYear = new GuiText(NULL, 16, (GXColor){200, 200, 200, 255});
+		fileYear = new GuiText(NULL, 16, UI_TEXT_SOFT);
 		fileYear->SetAlignment(ALIGN_RIGHT, ALIGN_BOTTOM);
 	//	fileYear->SetVisible(false);
 		fileYear->SetPosition(-26, -107);
 		// description
-		fileInfo = new GuiText(NULL, 14, (GXColor){255, 255, 255, 255});
+		fileInfo = new GuiText(NULL, 14, UI_TEXT);
 		fileInfo->SetAlignment(ALIGN_LEFT, ALIGN_BOTTOM);
 	//	fileInfo->SetVisible(false);
 		fileInfo->SetPosition(CONF_GetAspectRatio() == CONF_ASPECT_16_9 ? 608 : 396, -92);
@@ -4613,7 +4622,7 @@ static void MenuDVD()
 	}
 	else
 	{
-		GuiText backBtnTxt("Resume", 18, (GXColor){255, 255, 255, 255});
+		GuiText backBtnTxt("Resume", 18, UI_TEXT);
 		backBtnTxt.SetAlignment(ALIGN_RIGHT, ALIGN_TOP);
 		backBtnTxt.SetPosition(-74, 10);
 		GuiImage backBtnImg(btnBottom);
@@ -4704,11 +4713,11 @@ static void MenuSettingsGlobal()
 		options.icon[i] = 0;
 	}
 
-	GuiText titleTxt("Settings - Global", 28, (GXColor){255, 255, 255, 255});
+	GuiText titleTxt("Settings - Global", 28, UI_TEXT);
 	titleTxt.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 	titleTxt.SetPosition(49, 100);
 
-	GuiText backBtnTxt("Go back", 18, (GXColor){255, 255, 255, 255});
+	GuiText backBtnTxt("Go back", 18, UI_TEXT);
 	backBtnTxt.SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
 	backBtnTxt.SetPosition(-6, 10);
 	GuiImage backBtnImg(btnBottom);
@@ -5125,8 +5134,8 @@ static void ScreenZoomWindow()
 	screenPositionImg.SetAlignment(ALIGN_CENTRE, ALIGN_MIDDLE);
 	screenPositionImg.SetPosition(0, 0);
 
-	settingText = new GuiText(NULL, 20, (GXColor){255, 255, 255, 255});
-	settingText2 = new GuiText(NULL, 20, (GXColor){255, 255, 255, 255});
+	settingText = new GuiText(NULL, 20, UI_TEXT);
+	settingText2 = new GuiText(NULL, 20, UI_TEXT);
 	char zoom[10];
 	sprintf(zoom, "%.2f%%", WiiSettings.videoZoomHor*100);
 	settingText->SetText(zoom);
@@ -5276,7 +5285,7 @@ static void LanguageWindow(char *lang)
 	GuiImage dialogBoxImg(&dialogBox);
 	dialogBoxImg.SetAlpha(220);
 
-	GuiText titleTxt(NULL, 28, (GXColor){255, 255, 255, 255});
+	GuiText titleTxt(NULL, 28, UI_TEXT);
 
 	if(lang == WiiSettings.subtitleLanguage)
 		titleTxt.SetText("Subtitle Language");
@@ -5286,7 +5295,7 @@ static void LanguageWindow(char *lang)
 	titleTxt.SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
 	titleTxt.SetPosition(0,18);
 
-	GuiText okBtnTxt("OK", 20, (GXColor){255, 255, 255, 255});
+	GuiText okBtnTxt("OK", 20, UI_TEXT);
 	GuiImage okBtnImg(&btnOutline);
 	GuiImage okBtnImgOver(&btnOutlineOver);
 	GuiButton okBtn(btnOutline.GetWidth(), btnOutline.GetHeight());
@@ -5301,7 +5310,7 @@ static void LanguageWindow(char *lang)
 	okBtn.SetSelectable(false);
 	okBtn.SetEffectGrow();
 
-	GuiText cancelBtnTxt("Cancel", 20, (GXColor){255, 255, 255, 255});
+	GuiText cancelBtnTxt("Cancel", 20, UI_TEXT);
 	GuiImage cancelBtnImg(&btnOutline);
 	GuiImage cancelBtnImgOver(&btnOutlineOver);
 	GuiButton cancelBtn(btnOutline.GetWidth(), btnOutline.GetHeight());
@@ -5408,11 +5417,11 @@ static void MenuSettingsVideos()
 		options.icon[i] = 0;
 	}
 
-	GuiText titleTxt("Settings - Videos", 28, (GXColor){255, 255, 255, 255});
+	GuiText titleTxt("Settings - Videos", 28, UI_TEXT);
 	titleTxt.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 	titleTxt.SetPosition(49, 100);
 
-	GuiText backBtnTxt("Go back", 18, (GXColor){255, 255, 255, 255});
+	GuiText backBtnTxt("Go back", 18, UI_TEXT);
 	backBtnTxt.SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
 	backBtnTxt.SetPosition(-6, 10);
 	GuiImage backBtnImg(btnBottom);
@@ -5663,11 +5672,11 @@ static void MenuSettingsMusic()
 		options.icon[i] = 0;
 	}
 
-	GuiText titleTxt("Settings - Music", 28, (GXColor){255, 255, 255, 255});
+	GuiText titleTxt("Settings - Music", 28, UI_TEXT);
 	titleTxt.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 	titleTxt.SetPosition(49, 100);
 
-	GuiText backBtnTxt("Go back", 18, (GXColor){255, 255, 255, 255});
+	GuiText backBtnTxt("Go back", 18, UI_TEXT);
 	backBtnTxt.SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
 	backBtnTxt.SetPosition(-6, 10);
 	GuiImage backBtnImg(btnBottom);
@@ -5804,11 +5813,11 @@ static void MenuSettingsDVD()
 		options.icon[i] = 0;
 	}
 
-	GuiText titleTxt("Settings - DVD", 28, (GXColor){255, 255, 255, 255});
+	GuiText titleTxt("Settings - DVD", 28, UI_TEXT);
 	titleTxt.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 	titleTxt.SetPosition(49, 100);
 
-	GuiText backBtnTxt("Go back", 18, (GXColor){255, 255, 255, 255});
+	GuiText backBtnTxt("Go back", 18, UI_TEXT);
 	backBtnTxt.SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
 	backBtnTxt.SetPosition(-6, 10);
 	GuiImage backBtnImg(btnBottom);
@@ -5982,11 +5991,11 @@ static void MenuSettingsOnlineMedia()
 		options.icon[i] = 0;
 	}
 
-	GuiText titleTxt("Settings - Online Media", 28, (GXColor){255, 255, 255, 255});
+	GuiText titleTxt("Settings - Online Media", 28, UI_TEXT);
 	titleTxt.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 	titleTxt.SetPosition(49, 100);
 
-	GuiText backBtnTxt("Go back", 18, (GXColor){255, 255, 255, 255});
+	GuiText backBtnTxt("Go back", 18, UI_TEXT);
 	backBtnTxt.SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
 	backBtnTxt.SetPosition(-6, 10);
 	GuiImage backBtnImg(btnBottom);
@@ -6198,7 +6207,7 @@ static void MenuSettingsNetwork()
 
 	options.length = i;
 
-	GuiText titleTxt("Settings - Network", 28, (GXColor){255, 255, 255, 255});
+	GuiText titleTxt("Settings - Network", 28, UI_TEXT);
 	titleTxt.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 	titleTxt.SetPosition(49, 100);
 
@@ -6207,7 +6216,7 @@ static void MenuSettingsNetwork()
 	GuiImageData iconSMB(icon_smb_png);
 	GuiImageData iconFTP(icon_ftp_png);
 
-	GuiText backBtnTxt("Go back", 18, (GXColor){255, 255, 255, 255});
+	GuiText backBtnTxt("Go back", 18, UI_TEXT);
 	backBtnTxt.SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
 	backBtnTxt.SetPosition(-6, 10);
 	GuiImage backBtnImg(btnBottom);
@@ -6229,7 +6238,7 @@ static void MenuSettingsNetwork()
 	backBtn.SetTrigger(trigA);
 	backBtn.SetTrigger(trigB);
 
-	GuiText addsmbBtnTxt("Add SMB Share", 20, (GXColor){255, 255, 255, 255});
+	GuiText addsmbBtnTxt("Add SMB Share", 20, UI_TEXT);
 	addsmbBtnTxt.SetAlignment(ALIGN_CENTRE, ALIGN_MIDDLE);
 	GuiImage addsmbBtnImg(&btnOutline);
 	GuiImage addsmbBtnImgOver(&btnOutlineOver);
@@ -6242,7 +6251,7 @@ static void MenuSettingsNetwork()
 	addsmbBtn.SetTrigger(trigA);
 	addsmbBtn.SetEffectGrow();
 	
-	GuiText addftpBtnTxt("Add FTP Site", 20, (GXColor){255, 255, 255, 255});
+	GuiText addftpBtnTxt("Add FTP Site", 20, UI_TEXT);
 	addftpBtnTxt.SetAlignment(ALIGN_CENTRE, ALIGN_MIDDLE);
 	GuiImage addftpBtnImg(&btnOutline);
 	GuiImage addftpBtnImgOver(&btnOutlineOver);
@@ -6335,7 +6344,7 @@ static void MenuSettingsNetworkSMB()
 
 	swprintf(titleStr, 100, L"%s - %s", gettext("Settings - Network"), gettext(shareName));
 
-	GuiText titleTxt(NULL, 28, (GXColor){255, 255, 255, 255});
+	GuiText titleTxt(NULL, 28, UI_TEXT);
 	titleTxt.SetWText(titleStr);
 	titleTxt.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 	titleTxt.SetPosition(49, 100);
@@ -6343,7 +6352,7 @@ static void MenuSettingsNetworkSMB()
 	GuiImageData btnOutline(button_png);
 	GuiImageData btnOutlineOver(button_over_png);
 
-	GuiText backBtnTxt("Go back", 18, (GXColor){255, 255, 255, 255});
+	GuiText backBtnTxt("Go back", 18, UI_TEXT);
 	backBtnTxt.SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
 	backBtnTxt.SetPosition(-6, 10);
 	GuiImage backBtnImg(btnBottom);
@@ -6365,7 +6374,7 @@ static void MenuSettingsNetworkSMB()
 	backBtn.SetTrigger(trigA);
 	backBtn.SetTrigger(trigB);
 	
-	GuiText deleteBtnTxt("Delete", 20, (GXColor){255, 255, 255, 255});
+	GuiText deleteBtnTxt("Delete", 20, UI_TEXT);
 	GuiImage deleteBtnImg(&btnOutline);
 	GuiImage deleteBtnImgOver(&btnOutlineOver);
 	GuiButton deleteBtn(btnOutline.GetWidth(), btnOutline.GetHeight());
@@ -6553,7 +6562,7 @@ static void MenuSettingsNetworkFTP()
 
 	swprintf(titleStr, 100, L"%s - %s", gettext("Settings - Network"), gettext(siteName));
 
-	GuiText titleTxt(NULL, 28, (GXColor){255, 255, 255, 255});
+	GuiText titleTxt(NULL, 28, UI_TEXT);
 	titleTxt.SetWText(titleStr);
 	titleTxt.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 	titleTxt.SetPosition(49, 100);
@@ -6561,7 +6570,7 @@ static void MenuSettingsNetworkFTP()
 	GuiImageData btnOutline(button_png);
 	GuiImageData btnOutlineOver(button_over_png);
 
-	GuiText backBtnTxt("Go back", 18, (GXColor){255, 255, 255, 255});
+	GuiText backBtnTxt("Go back", 18, UI_TEXT);
 	backBtnTxt.SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
 	backBtnTxt.SetPosition(-6, 10);
 	GuiImage backBtnImg(btnBottom);
@@ -6583,7 +6592,7 @@ static void MenuSettingsNetworkFTP()
 	backBtn.SetTrigger(trigA);
 	backBtn.SetTrigger(trigB);
 	
-	GuiText deleteBtnTxt("Delete", 20, (GXColor){255, 255, 255, 255});
+	GuiText deleteBtnTxt("Delete", 20, UI_TEXT);
 	GuiImage deleteBtnImg(&btnOutline);
 	GuiImage deleteBtnImgOver(&btnOutlineOver);
 	GuiButton deleteBtn(btnOutline.GetWidth(), btnOutline.GetHeight());
@@ -6741,11 +6750,11 @@ static void CodepageWindow()
 	GuiImage dialogBoxImg(&dialogBox);
 	dialogBoxImg.SetAlpha(220);
 
-	GuiText titleTxt("Subtitle Codepage", 28, (GXColor){255, 255, 255, 255});
+	GuiText titleTxt("Subtitle Codepage", 28, UI_TEXT);
 	titleTxt.SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
 	titleTxt.SetPosition(0,18);
 
-	GuiText okBtnTxt("OK", 20, (GXColor){255, 255, 255, 255});
+	GuiText okBtnTxt("OK", 20, UI_TEXT);
 	GuiImage okBtnImg(&btnOutline);
 	GuiImage okBtnImgOver(&btnOutlineOver);
 	GuiButton okBtn(btnOutline.GetWidth(), btnOutline.GetHeight());
@@ -6760,7 +6769,7 @@ static void CodepageWindow()
 	okBtn.SetSelectable(false);
 	okBtn.SetEffectGrow();
 
-	GuiText cancelBtnTxt("Cancel", 20, (GXColor){255, 255, 255, 255});
+	GuiText cancelBtnTxt("Cancel", 20, UI_TEXT);
 	GuiImage cancelBtnImg(&btnOutline);
 	GuiImage cancelBtnImgOver(&btnOutlineOver);
 	GuiButton cancelBtn(btnOutline.GetWidth(), btnOutline.GetHeight());
@@ -6852,11 +6861,11 @@ static void MenuSettingsSubtitles()
 		options.icon[i] = 0;
 	}
 
-	GuiText titleTxt("Settings - Subtitles", 28, (GXColor){255, 255, 255, 255});
+	GuiText titleTxt("Settings - Subtitles", 28, UI_TEXT);
 	titleTxt.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 	titleTxt.SetPosition(49, 100);
 
-	GuiText backBtnTxt("Go back", 18, (GXColor){255, 255, 255, 255});
+	GuiText backBtnTxt("Go back", 18, UI_TEXT);
 	backBtnTxt.SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
 	backBtnTxt.SetPosition(-6, 10);
 	GuiImage backBtnImg(btnBottom);
@@ -7017,11 +7026,11 @@ static void MenuSettings()
 		options.icon[i] = 0;
 	}
 
-	GuiText titleTxt("Settings", 28, (GXColor){255, 255, 255, 255});
+	GuiText titleTxt("Settings", 28, UI_TEXT);
 	titleTxt.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 	titleTxt.SetPosition(49, 100);
 
-	GuiText backBtnTxt("Go back", 18, (GXColor){255, 255, 255, 255});
+	GuiText backBtnTxt("Go back", 18, UI_TEXT);
 	backBtnTxt.SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
 	backBtnTxt.SetPosition(-6, 10);
 	GuiImage backBtnImg(btnBottom);
@@ -7908,19 +7917,19 @@ static void SetupGui()
 	videobarForwardBtn->SetUpdateCallback(VideoForwardCallback);
 	videobarForwardBtn->SetEffectGrow();
 	
-	videobarTime = new GuiText(NULL, 16, (GXColor){255, 255, 255, 255});
+	videobarTime = new GuiText(NULL, 16, UI_TEXT);
 	videobarTime->SetAlignment(ALIGN_RIGHT, ALIGN_TOP);
 	videobarTime->SetPosition(-20, 14);
 	
-	videobarDropped = new GuiText(NULL, 16, (GXColor){255, 255, 255, 255});
+	videobarDropped = new GuiText(NULL, 16, UI_TEXT);
 	videobarDropped->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 	videobarDropped->SetPosition(50, 12);
 	
-	videobarMemory = new GuiText(NULL, 14, (GXColor){255, 255, 255, 255});
+	videobarMemory = new GuiText(NULL, 14, UI_TEXT);
 	videobarMemory->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 	videobarMemory->SetPosition(50, 0);
 	
-	videobarFPS = new GuiText(NULL, 14, (GXColor){255, 255, 255, 255});
+	videobarFPS = new GuiText(NULL, 14, UI_TEXT);
 	videobarFPS->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 	videobarFPS->SetPosition(50, 28);
 
@@ -8085,13 +8094,13 @@ static void SetupGui()
 	audiobarVolumeBtn->SetUpdateCallback(AudioVolumeCallback);
 	audiobarVolumeBtn->SetEffectGrow();
 	
-	audiobarNowPlaying[0] = new GuiText("now playing", 16, (GXColor){160, 160, 160, 255});
+	audiobarNowPlaying[0] = new GuiText("now playing", 16, UI_TEXT_SOFT);
 	audiobarNowPlaying[0]->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 	audiobarNowPlaying[0]->SetPosition(10, 0);
 	
 	for(int i=1; i < 4; i++)
 	{
-		audiobarNowPlaying[i] = new GuiText(NULL, 16, (GXColor){255, 255, 255, 255});
+		audiobarNowPlaying[i] = new GuiText(NULL, 16, UI_TEXT);
 		audiobarNowPlaying[i]->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 		audiobarNowPlaying[i]->SetPosition(10, 20*i);
 		audiobarNowPlaying[i]->SetMaxWidth(screenwidth-460);
@@ -8137,7 +8146,7 @@ static void SetupGui()
 
 	audiobar->Append(audiobarNowPlayingBtn);
 
-	statusText = new GuiText(NULL, 24, (GXColor){255, 255, 255, 255});
+	statusText = new GuiText(NULL, 24, UI_TEXT_ON_DARK); // drawn over the video
 	statusText->SetVisible(false);
 
 	// setup menu window
@@ -8153,7 +8162,7 @@ static void SetupGui()
 	bgImg->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 	if(screenwidth > 640)
 		bgImg->SetScaleX(1.112f);
-	bgImg->SetAlpha(200);
+	bgImg->SetAlpha(255); // was 200 over black, which would turn the light background grey
 	
 	navDividerImg = new GuiImage (navDivider);
 	navDividerImg->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
@@ -8307,7 +8316,7 @@ static void SetupGui()
 	menuWindow->Append(onlineBtn);
 	menuWindow->Append(settingsBtn);
 
-	nowPlaying = new GuiText(NULL, 18, (GXColor){255, 255, 255, 255});
+	nowPlaying = new GuiText(NULL, 18, UI_TEXT);
 	nowPlaying->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 	nowPlaying->SetPosition(45, 10);
 	nowPlaying->SetMaxWidth(screenwidth-180-4); // -4 to get it away from Resume text.

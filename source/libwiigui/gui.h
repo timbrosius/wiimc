@@ -66,6 +66,14 @@ using namespace std;
 
 extern FreeTypeGX *fontSystem[];
 
+// Tim's build: the light look (see claude/wiimc-design-refresh.md in the project).
+// Text on the light background, on white rows and on the pale grey bars:
+#define UI_TEXT			(GXColor){63, 69, 76, 255}
+#define UI_TEXT_SOFT	(GXColor){90, 96, 104, 255}
+#define UI_TEXT_BLUE	(GXColor){11, 111, 164, 255}
+// Text drawn straight onto a video or a black screen:
+#define UI_TEXT_ON_DARK	(GXColor){255, 255, 255, 255}
+
 #define SCROLL_DELAY_INITIAL	200000
 #define SCROLL_DELAY_LOOP		30000
 #define SCROLL_DELAY_DECREASE	300

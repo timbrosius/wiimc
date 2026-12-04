@@ -111,7 +111,7 @@ void GuiTooltip::SetText(const char * t)
 	if(!t)
 		return;
 
-	text = new GuiText(t, 16, (GXColor){0, 0, 0, 255});
+	text = new GuiText(t, 16, UI_TEXT_ON_DARK);
 	text->SetParent(this);
 
 	int tile = ((float)text->GetTextWidth() / (float)tileImage.GetWidth()) + 1;

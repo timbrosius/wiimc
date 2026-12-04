@@ -92,11 +92,11 @@ GuiOptionBrowser::GuiOptionBrowser(int w, int s, OptionList * l)
 
 	for(int i=0; i<size; i++)
 	{
-		optionTxt[i] = new GuiText(NULL, 18, (GXColor){255, 255, 255, 0xff});
+		optionTxt[i] = new GuiText(NULL, 18, UI_TEXT);
 		optionTxt[i]->SetAlignment(ALIGN_LEFT, ALIGN_MIDDLE);
 		optionTxt[i]->SetPosition(4,-2);
 
-		optionVal[i] = new GuiText(NULL, 18, (GXColor){255, 255, 255, 0xff});
+		optionVal[i] = new GuiText(NULL, 18, UI_TEXT);
 		optionVal[i]->SetAlignment(ALIGN_LEFT, ALIGN_MIDDLE);
 		optionVal[i]->SetPosition(340,-2);
 		optionVal[i]->SetMaxWidth(screenwidth-340-90);

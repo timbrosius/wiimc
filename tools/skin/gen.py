@@ -1,0 +1,131 @@
+import os, subprocess, sys
+from PIL import Image
+OUT = sys.argv[1]
+G='#EEF1F4'; LINE='#E7EBEF'; OL='#C4CAD1'; OL2='#DCE0E5'; BLUE='#2FB5E8'; BT='#0B6FA4'; T='#3F454C'; T2='#5A6068'; BAR='#D8DDE3'; TINT='#E3F4FC'
+A = {}   # name -> (w, h, svg body, keep_alpha)
+def add(name, w, h, body, alpha=True): A[name] = (w, h, body, alpha)
+def glow(shape): return '<g opacity="0.28" filter="url(#b)">%s</g>' % shape
+DEFS = '<defs><filter id="b" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="2"/></filter><filter id="s" x="-10%" y="-10%" width="120%" height="130%"><feGaussianBlur stdDeviation="4"/></filter></defs>'
+
+# ---- background and dividers
+add('bg.jpg', 768, 480, '<rect width="768" height="480" fill="%s"/>' % G + ''.join('<rect y="%d" width="768" height="1" fill="%s"/>' % (y, LINE) for y in range(5, 480, 6)), False)
+add('nav_divider', 768, 4, '<rect width="768" height="2" fill="%s"/>' % OL)
+add('nav_highlight', 84, 28, '<rect x="22" y="21" width="44" height="4" rx="2" fill="%s"/>' % BLUE)
+
+# ---- section buttons
+GLYPH = {
+ 'videos': '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7.5 5v14M16.5 5v14M3 9.7h4.5M3 14.3h4.5M16.5 9.7H21M16.5 14.3H21"/>',
+ 'music': '<path d="M4.5 15v-3a7.5 7.5 0 0 1 15 0v3"/><rect x="3" y="14" width="4.4" height="6.5" rx="1.6"/><rect x="16.6" y="14" width="4.4" height="6.5" rx="1.6"/>',
+ 'dvd': '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.6"/>',
+ 'onlinemedia': '<circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/>',
+ 'settings': '<circle cx="12" cy="12" r="6.2"/><circle cx="12" cy="12" r="2.3"/><path d="M12 2.6v3.2M12 18.2v3.2M2.6 12h3.2M18.2 12h3.2M5.35 5.35l2.27 2.27M16.38 16.38l2.27 2.27M5.35 18.65l2.27-2.27M16.38 7.62l2.27-2.27"/>',
+}
+GLYPH['pictures'] = GLYPH['videos']
+for k, g in GLYPH.items():
+    gl = lambda col, sw: '<g transform="translate(12,12)" fill="none" stroke="%s" stroke-width="%s" stroke-linecap="round" stroke-linejoin="round">%s</g>' % (col, sw, g)
+    add('nav_'+k, 48, 48, '<circle cx="24" cy="24" r="21" fill="#fff" stroke="%s" stroke-width="1.5"/>' % OL + gl(T2, 2))
+    add('nav_'+k+'_over', 48, 48, glow('<circle cx="24" cy="24" r="22" fill="%s"/>' % BLUE) + '<circle cx="24" cy="24" r="20.5" fill="#fff" stroke="%s" stroke-width="3"/>' % BLUE + gl(BT, 2))
+    add('nav_'+k+'_on', 48, 48, '<circle cx="24" cy="24" r="21" fill="%s" stroke="%s" stroke-width="2"/>' % (TINT, BLUE) + gl(BT, 2.2))
+
+# ---- list rows
+add('bg_entry', 16, 32, '<rect y="2" width="16" height="28" fill="#fff"/><rect y="1" width="16" height="1" fill="%s"/><rect y="30" width="16" height="1" fill="%s"/>' % (OL2, OL2))
+add('bg_entry_over', 16, 32, '<rect width="16" height="32" fill="%s"/><rect width="16" height="3" fill="%s"/><rect y="29" width="16" height="3" fill="%s"/>' % (TINT, BLUE, BLUE))
+
+# ---- list icons
+ST = 'fill="#fff" stroke="%s" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"' % T2
+FOLDER = '<path d="M4 9.5a2 2 0 0 1 2-2h6.2l2.6 3H26a2 2 0 0 1 2 2V24a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z" fill="#CDE9F7" stroke="#2E9CCB" stroke-width="1.6" stroke-linejoin="round"/>'
+FILE = '<path d="M9.5 4.5h9.5l5.5 5.5v15.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-19a2 2 0 0 1 2-2z" %s/><path d="M19 4.5V10h5.5" fill="none" stroke="%s" stroke-width="1.6" stroke-linejoin="round"/>' % (ST, T2)
+BADGE = '<circle cx="23" cy="23" r="7.5" fill="%s" stroke="#fff" stroke-width="1.5"/><path d="M19.6 23.2l2.4 2.4 4.4-4.8" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>' % BLUE
+add('icon_folder', 32, 32, FOLDER); add('icon_folder_checked', 32, 32, FOLDER + BADGE)
+add('icon_file', 32, 32, FILE); add('icon_file_checked', 32, 32, FILE + BADGE)
+add('icon_check', 32, 32, '<path d="M7 16.5l6 6L25.5 9.5" fill="none" stroke="%s" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>' % BLUE)
+add('icon_play', 32, 32, '<path d="M11 7.5l13.5 8.5L11 24.5z" fill="%s" stroke="%s" stroke-width="2" stroke-linejoin="round"/>' % (BLUE, BLUE))
+add('icon_sd', 32, 32, '<path d="M9.5 4.5H19l5.5 5.5v15.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-19a2 2 0 0 1 2-2z" %s/><path d="M11.5 8v4.5M15 8v4.5M18.5 9v3.5" fill="none" stroke="%s" stroke-width="1.8" stroke-linecap="round"/>' % (ST, T2))
+add('icon_usb', 32, 32, '<rect x="4.5" y="9.5" width="23" height="13" rx="3" %s/><circle cx="22.5" cy="16" r="1.8" fill="%s"/><path d="M9 16h8" stroke="%s" stroke-width="1.8" stroke-linecap="round"/>' % (ST, BLUE, T2))
+add('icon_dvd', 32, 32, '<circle cx="16" cy="16" r="11.2" %s/><circle cx="16" cy="16" r="3.2" fill="none" stroke="%s" stroke-width="1.6"/>' % (ST, T2))
+add('icon_smb', 32, 32, '<rect x="5" y="6.5" width="22" height="14.5" rx="2" %s/><path d="M16 21v4M11 25.5h10" fill="none" stroke="%s" stroke-width="1.8" stroke-linecap="round"/>' % (ST, T2))
+add('icon_ftp', 32, 32, '<circle cx="16" cy="16" r="11" %s/><ellipse cx="16" cy="16" rx="4.8" ry="11" fill="none" stroke="%s" stroke-width="1.6"/><path d="M5 16h22" stroke="%s" stroke-width="1.6"/>' % (ST, T2, T2))
+
+# ---- arrows and scroll bar
+CH = 'fill="none" stroke-linecap="round" stroke-linejoin="round"'
+for suf, col in (('', T2), ('_over', BLUE)):
+    add('arrow_up'+suf, 32, 20, '<path d="M8 14.5l8-8.5 8 8.5" %s stroke="%s" stroke-width="3.2"/>' % (CH, col))
+    add('arrow_down'+suf, 32, 20, '<path d="M8 5.5l8 8.5 8-8.5" %s stroke="%s" stroke-width="3.2"/>' % (CH, col))
+    add('arrow_left'+suf, 20, 32, '<path d="M13.5 8l-8 8 8 8" %s stroke="%s" stroke-width="3.2"/>' % (CH, col))
+    add('arrow_right'+suf, 20, 32, '<path d="M6.5 8l8 8-8 8" %s stroke="%s" stroke-width="3.2"/>' % (CH, col))
+add('arrow_right_small', 16, 20, '<path d="M5 4l6.5 6L5 16" %s stroke="%s" stroke-width="2.6"/>' % (CH, T2))
+add('scrollbar_top', 32, 20, '<path d="M10 20v-4a6 6 0 0 1 12 0v4z" fill="%s"/>' % OL2)
+add('scrollbar_mid', 32, 16, '<rect x="10" width="12" height="16" fill="%s"/>' % OL2)
+add('scrollbar_bottom', 32, 20, '<path d="M10 0v4a6 6 0 0 0 12 0V0z" fill="%s"/>' % OL2)
+add('scrollbar_box', 32, 60, '<rect x="8" y="2" width="16" height="56" rx="8" fill="#fff" stroke="#9AA3AD" stroke-width="1.6"/>')
+add('scrollbar_box_over', 32, 60, '<rect x="8" y="2" width="16" height="56" rx="8" fill="%s" stroke="%s" stroke-width="2.6"/>' % (TINT, BLUE))
+
+# ---- buttons, bottom bar, pop-ups
+def btn(w, h, r, over):
+    if over:
+        return glow('<rect x="1.5" y="1.5" width="%d" height="%d" rx="%d" fill="%s"/>' % (w-3, h-3, r+1, BLUE)) + '<rect x="4" y="4" width="%d" height="%d" rx="%d" fill="%s" stroke="%s" stroke-width="3"/>' % (w-8, h-8, r-1, TINT, BLUE)
+    return '<rect x="3" y="3" width="%d" height="%d" rx="%d" fill="#fff" stroke="%s" stroke-width="1.5"/>' % (w-6, h-6, r, OL)
+add('button', 232, 44, btn(232, 44, 12, False)); add('button_over', 232, 44, btn(232, 44, 12, True))
+add('button_bottom', 768, 72, '<rect width="768" height="72" fill="%s"/><rect width="768" height="2" fill="%s"/>' % (BAR, OL), False)
+add('button_bottom_over', 768, 72, '<rect width="768" height="72" fill="#CFEAF8"/><rect width="768" height="3" fill="%s"/>' % BLUE, False)
+for name, h in (('dialogue_box', 244), ('dialogue_box_large', 352)):
+    add(name, 556, h, '<rect x="10" y="12" width="536" height="%d" rx="18" fill="#000" opacity="0.22" filter="url(#s)"/><rect x="8" y="6" width="540" height="%d" rx="16" fill="#fff" stroke="%s" stroke-width="1.5"/>' % (h-22, h-18, OL))
+for name, w in (('keyboard_key', 40), ('keyboard_mediumkey', 80), ('keyboard_largekey', 200)):
+    add(name, w, 40, '<rect x="2.5" y="2.5" width="%d" height="35" rx="8" fill="#fff" stroke="%s" stroke-width="1.5"/>' % (w-5, OL))
+    add(name+'_over', w, 40, '<rect x="2.5" y="2.5" width="%d" height="35" rx="8" fill="%s" stroke="%s" stroke-width="3"/>' % (w-5, TINT, BLUE))
+add('keyboard_textbox', 400, 40, '<rect x="1.5" y="1.5" width="397" height="37" rx="8" fill="#fff" stroke="#9AA3AD" stroke-width="1.6"/>')
+
+# ---- progress and volume
+for name, w in (('progressbar_empty', 360), ('progressbar_long_empty', 560), ('progressbar_short_empty', 240)):
+    add(name, w, 16, '<rect x="0.5" y="4.5" width="%d" height="7" rx="3.5" fill="%s" stroke="#8D96A0" stroke-width="1"/>' % (w-1, OL))
+add('progressbar_left', 8, 16, '<path d="M8 4v8H4a4 4 0 0 1 0-8z" fill="%s"/>' % BLUE)
+add('progressbar_mid', 4, 16, '<rect y="4" width="4" height="8" fill="%s"/>' % BLUE)
+add('progressbar_right', 8, 16, '<path d="M0 4v8h4a4 4 0 0 0 0-8z" fill="%s"/>' % BLUE)
+add('progressbar_line', 4, 16, '<rect y="1" width="4" height="14" rx="2" fill="%s"/>' % BT)
+add('volume_empty', 16, 140, '<rect x="4.5" y="0.5" width="7" height="139" rx="3.5" fill="%s" stroke="#8D96A0" stroke-width="1"/>' % OL)
+add('volume_top', 16, 8, '<path d="M4 8V4a4 4 0 0 1 8 0v4z" fill="%s"/>' % BLUE)
+add('volume_mid', 16, 4, '<rect x="4" width="8" height="4" fill="%s"/>' % BLUE)
+add('volume_bottom', 16, 8, '<path d="M4 0v4a4 4 0 0 0 8 0V0z" fill="%s"/>' % BLUE)
+add('volume_line', 16, 4, '<rect x="1" width="14" height="4" rx="2" fill="%s"/>' % BT)
+
+# ---- player bar and its buttons
+add('actionbar_left', 40, 48, '<path d="M40 1H24a23 23 0 0 0 0 46h16z" fill="%s"/><path d="M40 1H24a23 23 0 0 0 0 46h16" fill="none" stroke="%s" stroke-width="1.5"/>' % (BAR, OL))
+add('actionbar_mid', 20, 48, '<rect y="1" width="20" height="46" fill="%s"/><rect y="0.25" width="20" height="1.5" fill="%s"/><rect y="46.25" width="20" height="1.5" fill="%s"/>' % (BAR, OL, OL))
+add('actionbar_right', 40, 48, '<path d="M0 1h16a23 23 0 0 1 0 46H0z" fill="%s"/><path d="M0 1h16a23 23 0 0 1 0 46H0" fill="none" stroke="%s" stroke-width="1.5"/>' % (BAR, OL))
+S = 'fill="none" stroke="%s" stroke-linecap="round" stroke-linejoin="round"' % T
+F = 'fill="%s" stroke="%s" stroke-width="1.6" stroke-linejoin="round"' % (T, T)
+add('actionbar_backward', 32, 32, '<path d="M9.5 9v14" %s stroke-width="3"/><path d="M24 9v14l-11-7z" %s/>' % (S, F))
+add('actionbar_forward', 32, 32, '<path d="M22.5 9v14" %s stroke-width="3"/><path d="M8 9v14l11-7z" %s/>' % (S, F))
+add('actionbar_pause', 32, 32, '<rect x="9" y="8.5" width="5" height="15" rx="1.6" fill="%s"/><rect x="18" y="8.5" width="5" height="15" rx="1.6" fill="%s"/>' % (T, T))
+add('actionbar_play', 32, 32, '<path d="M11.5 8.5l12.5 7.5-12.5 7.5z" %s/>' % F)
+add('actionbar_playlist', 32, 32, '<path d="M8 10.5h16M8 16h16M8 21.5h10" %s stroke-width="2.8"/>' % S)
+add('actionbar_close', 32, 32, '<path d="M10 10l12 12M22 10L10 22" %s stroke-width="3.2"/>' % S)
+add('actionbar_volume', 32, 32, '<path d="M6.5 13h4l6-5v16l-6-5h-4z" %s/><path d="M20.5 12.2a5.5 5.5 0 0 1 0 7.6M23.5 9.5a9.5 9.5 0 0 1 0 13" %s stroke-width="2.2"/>' % (F, S))
+add('actionbar_single', 32, 32, '<circle cx="16" cy="16" r="10" %s stroke-width="2.2"/><path d="M13.6 13.4L16.4 11v10" %s stroke-width="2.6"/>' % (S, S))
+add('actionbar_continuous', 32, 32, '<path d="M6 16h18M18.5 10.5L24 16l-5.5 5.5" %s stroke-width="2.8"/>' % S)
+add('actionbar_through', 32, 32, '<path d="M5.5 16h14M14.5 10.5L20 16l-5.5 5.5M25 9v14" %s stroke-width="2.8"/>' % S)
+add('actionbar_loop', 32, 32, '<path d="M8.5 14.5a7.5 7.5 0 0 1 13.2-3.4l2.3 2.4M24 8.5v5h-5M23.5 17.5a7.5 7.5 0 0 1-13.2 3.4L8 18.5M8 23.5v-5h5" %s stroke-width="2.4"/>' % S)
+add('actionbar_shuffle', 32, 32, '<path d="M6 10.5h3.5c6.5 0 6.5 11 13 11H26M22.5 18l3.5 3.5-3.5 3.5M6 21.5h3.5c2.2 0 3.5-1.2 4.6-2.8M17.9 13.3c1.1-1.600 2.4-2.8 4.6-2.8H26M22.5 7l3.5 3.5-3.5 3.5" %s stroke-width="2.4"/>' % S)
+
+# ---- tooltip, wait spinner, screen position, logos
+add('tooltip_left', 8, 24, '<path d="M8 0H7a7 7 0 0 0-7 7v10a7 7 0 0 0 7 7h1z" fill="%s"/>' % T)
+add('tooltip_tile', 4, 24, '<rect width="4" height="24" fill="%s"/>' % T, False)
+add('tooltip_right', 8, 24, '<path d="M0 0h1a7 7 0 0 1 7 7v10a7 7 0 0 1-7 7H0z" fill="%s"/>' % T)
+add('throbber', 48, 48, '<circle cx="24" cy="24" r="17" fill="none" stroke="#D0D6DC" stroke-width="5"/><path d="M24 7a17 17 0 0 1 17 17" fill="none" stroke="%s" stroke-width="5" stroke-linecap="round"/>' % BLUE)
+add('screen_position', 68, 64, '<circle cx="34" cy="32" r="4" fill="%s"/><path d="M26 16l8-8 8 8M26 48l8 8 8-8M18 24l-8 8 8 8M50 24l8 8-8 8" %s stroke-width="3.2"/>' % (T, S))
+add('logo', 152, 32, '<text x="76" y="26" text-anchor="middle" font-family="NunitoLogo" font-size="30"><tspan fill="%s">Wii</tspan><tspan fill="%s">MC</tspan></text>' % (T, BT))
+add('logo_large', 348, 72, '<text x="174" y="58" text-anchor="middle" font-family="NunitoLogo" font-size="68"><tspan fill="#fff">Wii</tspan><tspan fill="%s">MC</tspan></text>' % BLUE)
+
+os.makedirs(OUT, exist_ok=True)
+for name, (w, h, body, alpha) in A.items():
+    svg = '<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">%s%s</svg>' % (w, h, w, h, DEFS, body)
+    open('/tmp/a.svg', 'w').write(svg)
+    subprocess.run(['rsvg-convert', '-w', str(w), '-h', str(h), '/tmp/a.svg', '-o', '/tmp/a.png'], check=True)
+    im = Image.open('/tmp/a.png').convert('RGBA'); assert im.size == (w, h), (name, im.size)
+    if name.endswith('.jpg'):
+        im.convert('RGB').save(os.path.join(OUT, name), 'JPEG', quality=95, subsampling=0, progressive=False)
+    elif not alpha:
+        bgc = Image.new('RGB', (w, h), (255, 255, 255)); bgc.paste(im, mask=im.split()[3]); bgc.save(os.path.join(OUT, name + '.png'), optimize=True)
+    else:
+        im.save(os.path.join(OUT, name + '.png'), optimize=True)
+print(len(A), 'images written to', OUT)
