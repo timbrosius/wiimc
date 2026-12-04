@@ -529,11 +529,14 @@ static void *ScreensaverThread(void *arg)
 		static bool correctss;
 		oldWindow->Remove(thumbImg);
 
-		// Tim's build: full-screen cover screensavers for music
-		bool artMode = (WiiSettings.screensaverArt == ART_REFLECT || WiiSettings.screensaverArt == ART_PAN
-				|| WiiSettings.screensaverArt == ART_VIS)
-			&& thumbImg != NULL && audiobarNowPlayingBtn->IsVisible() && wiiAudioOnly()
-			&& menuCurrent != MENU_BROWSE_VIDEOS;
+		// Tim's build: full-screen cover screensavers for music. Internet radio always
+		// gets the visualizer, whatever Screensaver Art is set to.
+		bool artSetting = WiiSettings.screensaverArt == ART_REFLECT || WiiSettings.screensaverArt == ART_PAN
+				|| WiiSettings.screensaverArt == ART_VIS;
+		bool radioPlaying = audiobarNowPlayingBtn->IsVisible() && wiiAudioOnly()
+				&& (strncmp(loadedFile, "http", 4) == 0 || strncmp(loadedFile, "mms", 3) == 0);
+		bool artMode = thumbImg != NULL && audiobarNowPlayingBtn->IsVisible() && wiiAudioOnly()
+			&& (radioPlaying || (artSetting && menuCurrent != MENU_BROWSE_VIDEOS));
 		int savedX = w.GetLeft(), savedY = w.GetTop();
 
 		if(artMode) {
@@ -545,7 +548,7 @@ static void *ScreensaverThread(void *arg)
 			w.Remove(&logoLargeImg);
 			w.Remove(audiobarNowPlayingBtn);
 			w.Remove(thumbImg);
-			artSaver->Start(WiiSettings.screensaverArt);
+			artSaver->Start(artSetting ? WiiSettings.screensaverArt : ART_VIS);
 			artSaver->Poll();
 			w.Append(artSaver);
 			w.SetPosition(0, 0);
@@ -1139,7 +1142,9 @@ static void *GuiThread (void *arg)
 
 		if(mainWindow->GetState() != STATE_DISABLED)
 		{
-			if(menuCurrent == MENU_BROWSE_MUSIC && (userInput[0].wpad->btns_d & WPAD_BUTTON_1) && screensaverThreadHalt != 0)
+			if((menuCurrent == MENU_BROWSE_MUSIC || (menuCurrent == MENU_BROWSE_ONLINEMEDIA
+					&& audiobarNowPlayingBtn->IsVisible() && wiiAudioOnly()))
+				&& (userInput[0].wpad->btns_d & WPAD_BUTTON_1) && screensaverThreadHalt != 0)
 			{
 				// Screensaver button: starts as soon as the remote is idle (button released)
 				ssStartNow = true;
@@ -1218,7 +1223,9 @@ static void *GuiThread (void *arg)
 
 		if(mainWindow->GetState() != STATE_DISABLED)
 		{
-			if(menuCurrent == MENU_BROWSE_MUSIC && (userInput[0].wpad->btns_d & WPAD_BUTTON_1) && screensaverThreadHalt != 0)
+			if((menuCurrent == MENU_BROWSE_MUSIC || (menuCurrent == MENU_BROWSE_ONLINEMEDIA
+					&& audiobarNowPlayingBtn->IsVisible() && wiiAudioOnly()))
+				&& (userInput[0].wpad->btns_d & WPAD_BUTTON_1) && screensaverThreadHalt != 0)
 			{
 				// Screensaver button: starts as soon as the remote is idle (button released)
 				ssStartNow = true;
