@@ -23,12 +23,19 @@ jobs:
         run-id: ${{ steps.req.outputs.run }}
         github-token: ${{ github.token }}
         path: dl
+    - uses: actions/download-artifact@v4
+      with:
+        name: WiiMC
+        run-id: ${{ steps.req.outputs.run }}
+        github-token: ${{ github.token }}
+        path: app
     - name: Save symbols on this branch
       run: |
         R=${{ steps.req.outputs.run }}
         mkdir -p symbols
         gzip -9 -c dl/symbols.txt > symbols/$R.txt.gz
         cp dl/dol.sha1 symbols/$R.sha1
+        python3 dump.py "$(find app -name boot.dol | head -1)" request.txt symbols/$R.dump.txt
         git config user.name "github-actions"
         git config user.email "actions@github.com"
         git add symbols
