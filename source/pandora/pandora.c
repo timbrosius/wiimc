@@ -158,7 +158,7 @@ static void CopyStr(cJSON *obj, const char *key, char *dst, size_t max)
 		snprintf(dst, max, "%s", v->valuestring);
 }
 
-static const char *Explain(int code, const char *message)
+static const char *Explain(int code, const char *message, const char *method)
 {
 	switch(code)
 	{
@@ -176,7 +176,9 @@ static const char *Explain(int code, const char *message)
 		default: break;
 	}
 	static char buf[200];
-	snprintf(buf, sizeof(buf), "Pandora error %d%s%s", code, message && message[0] ? ": " : "", message ? message : "");
+	snprintf(buf, sizeof(buf), "Pandora error %d%s%s%s%s", code,
+		method && method[0] ? " in " : "", method ? method : "",
+		message && message[0] ? ": " : "", message ? message : "");
 	return buf;
 }
 
@@ -252,7 +254,11 @@ static cJSON *Call(const char *query, cJSON *body, int encrypt, cJSON **result)
 		cJSON *code = cJSON_GetObjectItemCaseSensitive(root, "code");
 		cJSON *msg = cJSON_GetObjectItemCaseSensitive(root, "message");
 		lastCode = cJSON_IsNumber(code) ? code->valueint : -1;
-		SetError("%s", Explain(lastCode, cJSON_IsString(msg) ? msg->valuestring : NULL));
+		char method[48] = "";
+		const char *m = strstr(query, "method=");
+		if(m)
+			sscanf(m + 7, "%47[^&]", method); // which call failed, for the error message
+		SetError("%s", Explain(lastCode, cJSON_IsString(msg) ? msg->valuestring : NULL, method));
 		cJSON_Delete(root);
 		return NULL;
 	}
@@ -318,7 +324,7 @@ static int DoLogin(void)
 	if(!root)
 	{
 		if(lastCode == P_INVALID_LOGIN) // ambiguous code: at this step it means the user's login
-			SetError("%s", Explain(1012, NULL));
+			SetError("%s", Explain(1012, NULL, NULL));
 		return -1;
 	}
 

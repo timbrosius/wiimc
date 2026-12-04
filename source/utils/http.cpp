@@ -416,7 +416,9 @@ static u32 http_request(char *url, FILE *hfile, char *buffer, u32 maxsize, bool 
 	r += sprintf(r, "User-Agent: %s/%s (IOS%d)\r\n", APPNAME, APPVERSION, IOS_GetVersion());
 	if (post)
 	{
-		r += sprintf(r, "Content-Type: application/x-www-form-urlencoded\r\n");
+		// text/plain, as pianobar sends: with a form type, Pandora's server reads the
+		// body as form fields and answers "parameter missing" (error 9)
+		r += sprintf(r, "Content-Type: text/plain\r\n");
 		r += sprintf(r, "Content-Length: %d\r\n", (int)strlen(post));
 		r += sprintf(r, "Connection: close\r\n");
 	}
