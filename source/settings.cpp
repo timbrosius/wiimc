@@ -393,6 +393,7 @@ prepareSettingsData ()
 	createXMLSetting("onlineBanners", "Online Screensaver", toStr(WiiSettings.onlineBanners));
 	createXMLSetting("pandoraEmail", "Pandora email", WiiSettings.pandoraEmail);
 	createXMLSetting("pandoraPassword", "Pandora password", WiiSettings.pandoraPassword);
+	createXMLSetting("pandoraRecent", "Pandora stations played, newest first", WiiSettings.pandoraRecent);
 	// Network
 	createXMLSection("Network", "Network Settings");
 	for(int i=0; i<MAX_SHARES; i++)
@@ -817,6 +818,7 @@ void DefaultSettings ()
 	WiiSettings.onlineBanners = 1;
 	WiiSettings.pandoraEmail[0] = 0;
 	WiiSettings.pandoraPassword[0] = 0;
+	WiiSettings.pandoraRecent[0] = 0;
 	// Network
 	for(int i=0; i<MAX_SHARES; i++)
 	{
@@ -1325,6 +1327,7 @@ static bool LoadSettingsFile(char * filepath)
 				loadXMLSetting(&WiiSettings.onlineBanners, "onlineBanners");
 				loadXMLSetting(WiiSettings.pandoraEmail, "pandoraEmail", sizeof(WiiSettings.pandoraEmail));
 				loadXMLSetting(WiiSettings.pandoraPassword, "pandoraPassword", sizeof(WiiSettings.pandoraPassword));
+				loadXMLSetting(WiiSettings.pandoraRecent, "pandoraRecent", sizeof(WiiSettings.pandoraRecent));
 				// Network
 				
 				for(int i=0; i<MAX_SHARES; i++)

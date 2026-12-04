@@ -2565,8 +2565,7 @@ int ParseOnlineMedia()
 	// Tim's build: Online > Pandora lists the account's stations
 	if(PandoraIsFolder(browser.dir))
 	{
-		PandoraAddStations();
-		SortBrowser(&browser, FileSortCallback);
+		PandoraAddStations(); // already in order (most recently played first): no sorting
 		UpdateBrowser();
 		return browser.numEntries;
 	}

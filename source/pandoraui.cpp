@@ -118,6 +118,9 @@ int PandoraAddStations()
 		return -1;
 	}
 
+	// most recently played first, like the Pandora app
+	PandoraOrderStations(list, n, WiiSettings.pandoraRecent);
+
 	for(int i = 0; i < n; i++)
 	{
 		BROWSERENTRY *e = AddEntryFiles();
@@ -182,6 +185,12 @@ bool PandoraStartStation(const char *token, const char *name)
 	if(ok)
 		SetCurrent(&queue[0]);
 	LWP_MutexUnlock(netLock);
+
+	if(ok) // remember it for the "most recently played" order (saved now, in case of a power-off)
+	{
+		PandoraRememberStation(WiiSettings.pandoraRecent, sizeof(WiiSettings.pandoraRecent), token);
+		SaveSettings(SILENT);
+	}
 	return ok;
 }
 

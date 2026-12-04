@@ -409,6 +409,114 @@ static cJSON *UserCall(const char *method, cJSON *body, cJSON **result)
  * Stations
  ***************************************************************************/
 
+// a time given as a number, a numeric string or {"time": number}
+static double TimeField(cJSON *obj, const char *key)
+{
+	cJSON *v = cJSON_GetObjectItemCaseSensitive(obj, key);
+	if(cJSON_IsObject(v))
+		v = cJSON_GetObjectItemCaseSensitive(v, "time");
+	if(cJSON_IsNumber(v))
+		return v->valuedouble;
+	if(cJSON_IsString(v) && v->valuestring)
+		return atof(v->valuestring);
+	return 0;
+}
+
+void PandoraOrderStations(PandoraStation *list, int count, const char *recent)
+{
+	if(!list || count < 2)
+		return;
+
+	PandoraStation *out = (PandoraStation *)malloc(count * sizeof(PandoraStation));
+	char *used = (char *)calloc(count, 1);
+	if(!out || !used)
+	{
+		free(out); free(used);
+		return;
+	}
+	int n = 0;
+
+	for(int i = 0; i < count; i++) // Shuffle stays on top
+		if(list[i].isQuickMix) { out[n++] = list[i]; used[i] = 1; }
+
+	int serverTimes = 0;
+	for(int i = 0; i < count; i++)
+		if(list[i].lastPlayed > 0) serverTimes = 1;
+
+	if(serverTimes)
+	{
+		// Pandora's own times: newest first; never-played stations keep their order at the end
+		for(;;)
+		{
+			int best = -1;
+			for(int i = 0; i < count; i++)
+				if(!used[i] && list[i].lastPlayed > 0 && (best < 0 || list[i].lastPlayed > list[best].lastPlayed))
+					best = i;
+			if(best < 0)
+				break;
+			out[n++] = list[best]; used[best] = 1;
+		}
+	}
+	else if(recent)
+	{
+		// stations played on this console, newest first
+		const char *p = recent;
+		while(*p)
+		{
+			const char *end = strchr(p, ',');
+			size_t len = end ? (size_t)(end - p) : strlen(p);
+			for(int i = 0; i < count && len > 0; i++)
+				if(!used[i] && strlen(list[i].token) == len && strncmp(list[i].token, p, len) == 0)
+				{
+					out[n++] = list[i]; used[i] = 1;
+					break;
+				}
+			p += len;
+			if(*p == ',') p++;
+		}
+	}
+
+	for(int i = 0; i < count; i++) // everything else, in Pandora's order
+		if(!used[i]) out[n++] = list[i];
+
+	memcpy(list, out, count * sizeof(PandoraStation));
+	free(out); free(used);
+}
+
+void PandoraRememberStation(char *recent, int max, const char *token)
+{
+	if(!recent || max < 2 || !token || !token[0] || strchr(token, ','))
+		return;
+	size_t tlen = strlen(token);
+	if((int)tlen >= max)
+		return;
+
+	char *old = strdup(recent);
+	if(!old)
+		return;
+	strcpy(recent, token);
+	size_t used = tlen;
+
+	for(const char *p = old; *p; )
+	{
+		const char *end = strchr(p, ',');
+		size_t len = end ? (size_t)(end - p) : strlen(p);
+		int same = len == tlen && strncmp(p, token, len) == 0;
+		if(len > 0 && !same)
+		{
+			if(used + 1 + len >= (size_t)max)
+				break; // full: the oldest fall off
+			recent[used++] = ',';
+			memcpy(recent + used, p, len);
+			used += len;
+			recent[used] = 0;
+		}
+		p += len;
+		if(*p == ',') p++;
+	}
+	free(old);
+}
+
 int PandoraGetStations(PandoraStation **list)
 {
 	cJSON *res;
@@ -438,6 +546,11 @@ int PandoraGetStations(PandoraStation **list)
 		CopyStr(s, "stationName", st->name, sizeof(st->name));
 		CopyStr(s, "stationToken", st->token, sizeof(st->token));
 		st->isQuickMix = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(s, "isQuickMix"));
+		// The documented API has no last-played time; newer replies might. Take it if present.
+		static const char *names[] = { "lastPlayed", "lastPlayedTime", "timeLastPlayed", "lastListened", NULL };
+		st->lastPlayed = 0;
+		for(int k = 0; names[k] && st->lastPlayed <= 0; k++)
+			st->lastPlayed = TimeField(s, names[k]);
 		if(st->token[0])
 			count++;
 	}
