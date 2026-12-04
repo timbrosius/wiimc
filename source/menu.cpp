@@ -1449,6 +1449,10 @@ static void *GuiThread (void *arg)
 
 		if(ExitRequested)
 		{
+			// Tim's build: start the exit watchdog first, so nothing below (or a menu
+			// that is busy waiting) can leave the app stuck behind a black screen
+			ActivateExitThread();
+
 			if(screensaverThreadHalt) {
 				for(i = 0; i <= 255; i += 15)
 				{

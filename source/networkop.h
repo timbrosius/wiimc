@@ -31,6 +31,7 @@ void UpdateCheck();
 bool DownloadUpdate();
 void StartNetworkThread();
 bool InitializeNetwork(bool silent);
+bool NetworkIsReady(); // Tim's build
 bool ConnectShare (int num, bool silent);
 void CloseShare(int num);
 void ReconnectShare(int num, bool silent);

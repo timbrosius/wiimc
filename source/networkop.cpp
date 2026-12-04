@@ -160,6 +160,14 @@ void CheckMplayerNetwork() //to use in cache2.c in mplayer
 }
 }
 
+// Tim's build: true once the Wii has an address. Code that isn't started through
+// InitializeNetwork() must check this before using sockets: socket calls made while
+// the Wii is still starting its network can leave the network stuck.
+bool NetworkIsReady()
+{
+	return networkInit;
+}
+
 static bool cancelNetworkInit = false;
 
 static void networkInitCallback(void *ptr)
@@ -185,12 +193,14 @@ bool InitializeNetwork(bool silent)
 	{
 		StartNetworkThread();
 
-		while (!LWP_ThreadIsSuspended(networkthread) && !cancelNetworkInit)
+		// Tim's build: also stop waiting when the app is exiting (Home pressed);
+		// this loop used to keep the app alive behind a black screen
+		while (!LWP_ThreadIsSuspended(networkthread) && !cancelNetworkInit && !ExitRequested)
 			usleep(50 * 1000);
 
 		StopNetworkThread();
 
-		if(silent || cancelNetworkInit)
+		if(silent || cancelNetworkInit || ExitRequested)
 			break;
 	}
 

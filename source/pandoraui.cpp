@@ -15,6 +15,8 @@
 #include "wiimc.h"
 #include "utils/mem2_manager.h"
 #include "utils/wiitls.h"
+#include "utils/http.h"
+#include "networkop.h"
 
 // netLock: one Pandora request at a time (GUI and MPlayer threads both make them).
 // infoLock: the current song; held only for a copy, so the screen never waits on the network.
@@ -33,7 +35,14 @@ static void Init()
 {
 	if(netLock == LWP_MUTEX_NULL) LWP_MutexInit(&netLock, false);
 	if(infoLock == LWP_MUTEX_NULL) LWP_MutexInit(&infoLock, false);
-	PandoraSetTransportError(wiitls_last_error);
+	PandoraSetTransportError(http_last_error);
+}
+
+// Waits for the Wii's network like the radio stations do ("Initializing network...",
+// with Cancel). GUI thread only. False if cancelled.
+static bool WaitForNetwork()
+{
+	return InitializeNetwork(NOTSILENT);
 }
 
 static bool SignIn() // call with netLock held
@@ -87,6 +96,9 @@ int PandoraAddStations()
 		ErrorPrompt("Enter your Pandora email and password in Settings > Online Media first.");
 		return -1;
 	}
+
+	if(!WaitForNetwork())
+		return -1;
 
 	ShowAction("Signing in to Pandora...");
 	PandoraStation *list = NULL;

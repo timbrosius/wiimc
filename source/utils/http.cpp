@@ -96,6 +96,20 @@ static int _httoi(const char *value)
 	return result;
 }
 
+bool NetworkIsReady(); // networkop.cpp
+
+// Tim's build: where the last request failed, in plain words ("" if it didn't).
+// There is no log to read on the Wii, so error prompts show this.
+static char http_stage[96] = "";
+static void Stage(const char *fmt, const char *a = "", int n = 0)
+{
+	snprintf(http_stage, sizeof(http_stage), fmt, a, n);
+}
+extern "C" const char *http_last_error()
+{
+	return http_stage;
+}
+
 static s32 tcp_socket(void)
 {
 	s32 s, res;
@@ -135,7 +149,10 @@ static s32 tcp_connect(char *host, const u16 port)
 
 	s = tcp_socket();
 	if (s < 0)
+	{
+		Stage("the Wii's network isn't ready (code %s%d)", "", s);
 		return s;
+	}
 
 	memset(&sa, 0, sizeof(struct sockaddr_in));
 	sa.sin_family= PF_INET;
@@ -152,6 +169,7 @@ static s32 tcp_connect(char *host, const u16 port)
 		if (!hp || !(hp->h_addrtype == PF_INET))
 		{
 			net_close(s); // was leaked, and errno could be 0 (a valid socket number)
+			Stage("couldn't look up %.60s (DNS)", host);
 			return -1;
 		}
 
@@ -169,6 +187,7 @@ static s32 tcp_connect(char *host, const u16 port)
 	if(res != -EISCONN)
 	{		
 		net_close(s);
+		Stage("couldn't connect to %.60s (code %d)", host, res);
 		return -1;
 	}
 
@@ -348,6 +367,13 @@ static u32 http_request(char *url, FILE *hfile, char *buffer, u32 maxsize, bool 
 
 	u32 http_status = 404;
 	u32 sizeread = 0, content_length = 0;
+	http_stage[0] = 0;
+
+	if(!NetworkIsReady()) // never touch sockets while the Wii is still starting its network
+	{
+		Stage("the Wii's network isn't ready%s", "");
+		return 0;
+	}
 
 	int linecount;
 
@@ -400,6 +426,7 @@ static u32 http_request(char *url, FILE *hfile, char *buffer, u32 maxsize, bool 
 	if (https && (verify ? wiitls_attach_verified(s, http_host, TCP_BLOCK_RECV_TIMEOUT)
 			: wiitls_attach(s, http_host, TCP_BLOCK_RECV_TIMEOUT)) < 0)
 	{
+		Stage("%.90s", wiitls_last_error());
 		wiitls_close(s);
 		free(http_path);
 		free(http_host);
@@ -434,6 +461,7 @@ static u32 http_request(char *url, FILE *hfile, char *buffer, u32 maxsize, bool 
 
 	if(res == 0) // can't send request to server
 	{
+		Stage("couldn't send the request%s", "");
 		wiitls_close(s);
 		return 0;
 	}
@@ -452,15 +480,20 @@ static u32 http_request(char *url, FILE *hfile, char *buffer, u32 maxsize, bool 
 		if (tcp_readln(s, line, 1054) != 0)
 		{
 			http_status = 404;
+			Stage("the server didn't answer%s", "");
 			break;
 		}
 		if (strlen(line) < 1)
 			break;
 
 		sscanf(line, "HTTP/1.%*u %u", &http_status);
-		sscanf(line, "Content-Length: %u", &content_length);
-		sscanf(line, "Location: %s", redirect);
-		sscanf(line, "Transfer-Encoding: %s", encoding);		
+		// header names in any letter case (newer servers send them in lower case)
+		if(strncasecmp(line, "Content-Length:", 15) == 0)
+			sscanf(line + 15, " %u", &content_length);
+		else if(strncasecmp(line, "Location:", 9) == 0)
+			sscanf(line + 9, " %1023s", redirect);
+		else if(strncasecmp(line, "Transfer-Encoding:", 18) == 0)
+			sscanf(line + 18, " %127s", encoding);
 		if(strncasecmp(line, "Content-Type:", 13) == 0)
 		{
 			const char *v = line + 13;
@@ -484,6 +517,8 @@ static u32 http_request(char *url, FILE *hfile, char *buffer, u32 maxsize, bool 
 			free(redirect);
 			return ret; 
 		}
+		if(!http_stage[0])
+			Stage("the server answered with HTTP error %s%d", "", (int)http_status);
 		return 0;
 	}
 	free(redirect);
@@ -511,7 +546,7 @@ static u32 http_request(char *url, FILE *hfile, char *buffer, u32 maxsize, bool 
 		return 0;
 	}
 
-	chunked = !(strcmp("chunked",encoding));
+	chunked = !(strcasecmp("chunked",encoding));
 	if (buffer != NULL)
 	{
 		if(!silent)
