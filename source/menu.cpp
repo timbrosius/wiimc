@@ -8659,13 +8659,13 @@ static void MenuHome()
 	playingTxt.SetMaxWidth(screenwidth - 2*UI_MARGIN - 52 - uiPillHome->GetWidth() - 16);
 
 	SuspendGui();
-	mainWindow->Remove(topBar);
-	mainWindow->Append(logoBtn);
-	mainWindow->Append(&hintTxt);
-	mainWindow->Append(&tilesWin);
-	mainWindow->Append(&exitBtn);
-	mainWindow->Append(&playingLbl);
-	mainWindow->Append(&playingTxt);
+	menuWindow->Remove(topBar);
+	menuWindow->Append(logoBtn);
+	menuWindow->Append(&hintTxt);
+	menuWindow->Append(&tilesWin);
+	menuWindow->Append(&exitBtn);
+	menuWindow->Append(&playingLbl);
+	menuWindow->Append(&playingTxt);
 	ResumeGui();
 
 	while(menuCurrent == MENU_HOME && !guiShutdown)
@@ -8708,13 +8708,13 @@ static void MenuHome()
 	}
 
 	SuspendGui();
-	mainWindow->Remove(logoBtn);
-	mainWindow->Remove(&hintTxt);
-	mainWindow->Remove(&tilesWin);
-	mainWindow->Remove(&exitBtn);
-	mainWindow->Remove(&playingLbl);
-	mainWindow->Remove(&playingTxt);
-	mainWindow->Append(topBar);
+	menuWindow->Remove(logoBtn);
+	menuWindow->Remove(&hintTxt);
+	menuWindow->Remove(&tilesWin);
+	menuWindow->Remove(&exitBtn);
+	menuWindow->Remove(&playingLbl);
+	menuWindow->Remove(&playingTxt);
+	menuWindow->Append(topBar);
 
 	for(int i = 0; i < 6; i++)
 	{
