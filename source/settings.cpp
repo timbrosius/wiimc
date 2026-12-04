@@ -574,7 +574,10 @@ static void RecurseOnlineMedia(mxml_node_t * top, char * path)
 				else if(strncmp(type, "playlist", 8) == 0)
 					o_entry->type = TYPE_PLAYLIST;
 				else
+				{
 					o_entry->type = TYPE_FILE;
+					o_entry->isStream = true; // Tim's build: marked as a file, never probe it
+				}
 			}
 			else
 			{

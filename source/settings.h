@@ -24,7 +24,8 @@ enum {
 	ART_FULL,
 	ART_FULL_ALT,
 	ART_REFLECT,	// Tim's build: cover + reflection over a blurred backdrop, text bottom-left
-	ART_PAN		// Tim's build: cover fills the width and pans up and down, text bottom-left
+	ART_PAN,	// Tim's build: cover fills the width and pans up and down, text bottom-left
+	ART_VIS		// Tim's build: spectrum visualizer, text bottom-left (radio uses it in every art mode)
 };
 
 enum {

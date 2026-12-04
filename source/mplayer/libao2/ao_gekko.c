@@ -69,18 +69,49 @@ static int request_size = BUFFER_SIZE;
 static float request_mult = 1.0;
 static ao_control_vol_t volume = { 0x8E, 0x8E };
 
+// Tim's build: the buffer the speakers are playing right now (read by the visualizer)
+static u8 * volatile vis_now = NULL;
+
 static void switch_buffers()
 {
 	if (playing && buffered > 0)
 	{
+		vis_now = buffers[buffer_play];
 		AUDIO_InitDMA((u32)buffers[buffer_play], BUFFER_SIZE);
 		buffer_play = (buffer_play + 1) % BUFFER_COUNT;
 		buffered -= BUFFER_SIZE;
 	}
 	else
 	{
+		vis_now = silence;
 		AUDIO_InitDMA((u32)silence, BUFFER_SIZE);
 	}
+}
+
+/****************************************************************************
+ * Tim's build: visualizer tap
+ * Copies up to n samples (mixed to mono) of the audio playing right now.
+ * Returns the number copied; 0 when nothing is playing. *rate gets the
+ * output sample rate. Safe to call from any thread: a buffer is only
+ * refilled after it has finished playing, and at worst a frame of the
+ * picture shows the next block of sound.
+ ***************************************************************************/
+int wiiVisGetSamples(short *mono, int n, int *rate)
+{
+	u8 *b = vis_now;
+	if (rate)
+		*rate = ao_data.samplerate > 0 ? ao_data.samplerate : 48000;
+	if (!b || !playing)
+		return 0;
+
+	int frames = BUFFER_SIZE / (sizeof(s16) * HW_CHANNELS);
+	if (n > frames)
+		n = frames;
+
+	const s16 *p = (const s16 *)b;
+	for (int i = 0; i < n; i++)
+		mono[i] = (s16)(((s32)p[2*i] + (s32)p[2*i + 1]) >> 1);
+	return n;
 }
 
 static int control(int cmd, void *arg)
@@ -162,6 +193,7 @@ static void reset(void)
 		usleep(100);
 
 	playing = false;
+	vis_now = NULL;
 
 	buffer_fill = 0;
 	buffer_play = 0;

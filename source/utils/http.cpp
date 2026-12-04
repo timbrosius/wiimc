@@ -10,6 +10,7 @@
 
 #include <malloc.h>
 #include <string.h>
+#include <strings.h>
 #include <stdio.h>
 #include <unistd.h>
 #include <ogcsys.h>
@@ -309,6 +310,29 @@ static u32 tcp_write(const s32 s, const u8 *buffer, const u32 length)
 }
 
 /****************************************************************************
+ * IsLiveStream (Tim's build)
+ * True when a response with no length is a radio or video stream rather than
+ * a playlist or web page
+ ***************************************************************************/
+static bool IsLiveStream(const char *ctype, bool icy)
+{
+	static const char *playlists[] = {
+		"audio/x-mpegurl", "audio/mpegurl", "application/vnd.apple.mpegurl",
+		"application/x-mpegurl", "audio/x-scpls", "audio/scpls", "audio/x-ms-wax",
+		"video/x-ms-asf", "video/x-ms-wvx", "video/x-ms-wmx", "audio/x-pn-realaudio",
+		"application/xspf+xml", NULL };
+
+	for(int i = 0; playlists[i]; i++)
+		if(strcmp(ctype, playlists[i]) == 0)
+			return false;
+
+	if(icy)
+		return true;
+	return strncmp(ctype, "audio/", 6) == 0 || strncmp(ctype, "video/", 6) == 0
+		|| strcmp(ctype, "application/ogg") == 0;
+}
+
+/****************************************************************************
  * http_request
  * Retrieves the specified URL, and stores it in the specified file or buffer
  ***************************************************************************/
@@ -397,6 +421,8 @@ static u32 http_request(char *url, FILE *hfile, char *buffer, u32 maxsize, bool 
 	char *line = NULL;
 	char *redirect = NULL;
 	char encoding[128] = { 0 };
+	char ctype[64] = { 0 };
+	bool icy = false;
 	bool chunked = false;
 	redirect = (char*) malloc(1024);
 	line = (char*) malloc(1055);
@@ -415,6 +441,16 @@ static u32 http_request(char *url, FILE *hfile, char *buffer, u32 maxsize, bool 
 		sscanf(line, "Content-Length: %u", &content_length);
 		sscanf(line, "Location: %s", redirect);
 		sscanf(line, "Transfer-Encoding: %s", encoding);		
+		if(strncasecmp(line, "Content-Type:", 13) == 0)
+		{
+			const char *v = line + 13;
+			while(*v == ' ') v++;
+			int k = 0;
+			while(v[k] && v[k] != ';' && v[k] != ' ' && k < (int)sizeof(ctype)-1) { ctype[k] = tolower(v[k]); k++; }
+			ctype[k] = 0;
+		}
+		if(strncasecmp(line, "icy-", 4) == 0)
+			icy = true;
 	}
 
 	if (http_status != 200)
@@ -431,6 +467,17 @@ static u32 http_request(char *url, FILE *hfile, char *buffer, u32 maxsize, bool 
 		return 0;
 	}
 	free(redirect);
+
+	// Tim's build: a live radio stream has no length and never ends. Reading it here
+	// (for example to check whether a link is a playlist) only wastes time - up to the
+	// whole buffer, about 20 seconds for a 512 KB check - so stop as soon as the headers
+	// say it is audio or video.
+	if(content_length == 0 && IsLiveStream(ctype, icy))
+	{
+		free(line);
+		wiitls_close(s);
+		return 0;
+	}
 
 	// length unknown - just read as much as we can
 	if(content_length == 0)

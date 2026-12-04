@@ -33,6 +33,14 @@ bool artSaverFullRes = false; // read by DecodeJPEG: keep covers at full resolut
 #define SLOT_BYTES (ARTSAVER_MAX_SIZE*ARTSAVER_MAX_SIZE*4)
 #define SETTLE_US 2000000     // wait this long after a song starts before loading its cover
 
+extern char streamtitle[128]; // ICY data from the radio station (http.c)
+extern char streamname[128];
+
+static bool IsStream(const char *file)
+{
+	return strncmp(file, "http", 4) == 0 || strncmp(file, "mms", 3) == 0;
+}
+
 /****************************************************************************
  * ID3 tag reading
  ***************************************************************************/
@@ -340,6 +348,24 @@ static float Clamp01(float v) { return v < 0 ? 0 : (v > 1 ? 1 : v); }
 static float MsSince(u64 t) { return (float)(ticks_to_microsecs(diff_ticks(t, gettime())) / 1000.0); }
 static GXColor Col(u8 r, u8 g, u8 b, u8 a) { GXColor c = {r, g, b, a}; return c; }
 
+static GXColor Hsv(float h, float s, float v, u8 a)
+{
+	h -= floorf(h);
+	float r, g, b;
+	int i = (int)(h * 6);
+	float f = h * 6 - i, p = v * (1 - s), q = v * (1 - f * s), t = v * (1 - (1 - f) * s);
+	switch(i % 6)
+	{
+		case 0: r = v; g = t; b = p; break;
+		case 1: r = q; g = v; b = p; break;
+		case 2: r = p; g = v; b = t; break;
+		case 3: r = p; g = q; b = v; break;
+		case 4: r = t; g = p; b = v; break;
+		default: r = v; g = p; b = q; break;
+	}
+	return Col((u8)(r * 255), (u8)(g * 255), (u8)(b * 255), a);
+}
+
 /****************************************************************************
  * GuiArtSaver
  ***************************************************************************/
@@ -370,6 +396,9 @@ GuiArtSaver::GuiArtSaver(GuiImage *fallbackArt)
 	height = screenheight;
 	for(int i = 0; i < ARTSAVER_MAX_LINES; i++)
 		lines[i].text = NULL;
+	VisInit(&vis, 48);
+	visTime = 0;
+	lastIcy[0] = 0;
 }
 
 GuiArtSaver::~GuiArtSaver()
@@ -388,6 +417,9 @@ void GuiArtSaver::Start(int m)
 	retries = 0;
 	lastFile[0] = 0; // forces Poll() to load the playing song
 	waitFile[0] = 0;
+	lastIcy[0] = 0;
+	VisInit(&vis, screenwidth > 700 ? 48 : 40);
+	visTime = 0;
 	for(int i = 0; i < 2; i++)
 		if(!slot[i])
 			slot[i] = (u8 *)mem2_memalign(32, SLOT_BYTES, MEM2_PICTURE);
@@ -416,6 +448,12 @@ void GuiArtSaver::Poll()
 	strncpy(file, loadedFile, sizeof(file)-1);
 	file[sizeof(file)-1] = 0;
 	u64 now = gettime();
+
+	if(IsStream(file))
+	{
+		PollStream(file);
+		return;
+	}
 
 	if(strcmp(file, lastFile) == 0)
 	{
@@ -454,7 +492,7 @@ void GuiArtSaver::Poll()
 		u8 *tag; const u8 *img; int imgLen;
 		ReadTags(file, pendingTitle, pendingArtist, pendingAlbum, pendingYear, &tag, &img, &imgLen);
 		bool failed = false;
-		if(img && imgLen > 8 && img[0] == 0xFF && img[1] == 0xD8) // JPEG covers only
+		if(mode != ART_VIS && img && imgLen > 8 && img[0] == 0xFF && img[1] == 0xD8) // JPEG covers only
 		{
 			int w = 0, h = 0;
 			artSaverFullRes = true;
@@ -487,6 +525,48 @@ void GuiArtSaver::Poll()
 			if(dot) *dot = 0;
 		}
 	}
+	pendingReady = true;
+}
+
+// Internet radio: no cover; the text is the station and the song the station
+// announces (ICY title, usually "Artist - Title"), updated when it changes
+void GuiArtSaver::PollStream(const char *file)
+{
+	static char key[512], t[128], n[128]; // static: only the screensaver thread calls this
+	strncpy(t, streamtitle, sizeof(t)-1); t[sizeof(t)-1] = 0;
+	strncpy(n, streamname, sizeof(n)-1); n[sizeof(n)-1] = 0;
+	snprintf(key, sizeof(key), "%s\n%s\n%s", t, n, file);
+	if(strcmp(key, lastIcy) == 0)
+		return;
+	strcpy(lastIcy, key);
+	strcpy(lastFile, file);
+	retries = 0;
+
+	pendingArt.data = NULL;
+	pendingTitle[0] = pendingArtist[0] = pendingAlbum[0] = pendingYear[0] = 0;
+
+	// trim spaces
+	int len = strlen(t);
+	while(len > 0 && t[len-1] == ' ') t[--len] = 0;
+	char *s = t;
+	while(*s == ' ') s++;
+
+	const char *station = loadedFileDisplay[0] ? loadedFileDisplay : n;
+
+	char *dash = strstr(s, " - ");
+	if(dash && dash > s && dash[3])
+	{
+		snprintf(pendingArtist, sizeof(pendingArtist), "%.*s", (int)(dash - s), s);
+		snprintf(pendingTitle, sizeof(pendingTitle), "%s", dash + 3);
+	}
+	else if(s[0])
+		snprintf(pendingTitle, sizeof(pendingTitle), "%s", s);
+
+	if(!pendingTitle[0])
+		snprintf(pendingTitle, sizeof(pendingTitle), "%s", station[0] ? station : "Internet Radio");
+	else if(station[0])
+		snprintf(pendingAlbum, sizeof(pendingAlbum), "%s", station);
+
 	pendingReady = true;
 }
 
@@ -629,7 +709,7 @@ void GuiArtSaver::LayoutText()
 		return;
 
 	int x = Margin();
-	int maxW = (mode == ART_REFLECT) ? ArtLeft() - x - 28 : screenwidth - 2*x;
+	int maxW = (mode == ART_REFLECT && !UseVis()) ? ArtLeft() - x - 28 : screenwidth - 2*x;
 	if(maxW > 470) maxW = 470;
 
 	static char tl[3][256], al[2][256], bl[2][256];
@@ -769,6 +849,62 @@ void GuiArtSaver::DrawArt(u8 *data, int w, int h, u8 *bl, u8 a, float panMs)
 	}
 }
 
+bool GuiArtSaver::UseVis()
+{
+	return mode == ART_VIS || IsStream(loadedFile);
+}
+
+// Spectrum bars with falling peak caps and a faint reflection, over a dark
+// backdrop with a glow that pulses with the bass. Colours drift slowly.
+void GuiArtSaver::DrawVis()
+{
+	int sw = screenwidth, sh = screenheight;
+	int nb = vis.nbars;
+	float base = sh * 0.62f, maxH = sh * 0.50f;
+	int margin = Margin();
+	float pitch = (float)(sw - 2*margin) / nb;
+	float bw = pitch * 0.70f;
+	if(bw < 2) bw = 2;
+	float hue0 = 0.52f + frameSince / 120000.0f; // one trip round the colour wheel every 2 minutes
+
+	Menu_DrawGradient(0, 0, sw, base, Col(8, 10, 24, 255), Col(3, 4, 10, 255));
+	Menu_DrawGradient(0, base, sw, sh - base, Col(3, 4, 10, 255), Col(0, 0, 0, 255));
+
+	float g = vis.bass * 1.2f;
+	if(g > 1) g = 1;
+	u8 ga = (u8)(25 + 110 * g);
+	GXColor glow0 = Hsv(hue0 + 0.12f, 0.8f, 0.9f, 0);
+	GXColor glow1 = glow0; glow1.a = ga;
+	GXColor glow2 = glow0; glow2.a = (u8)(ga * 0.7f);
+	Menu_DrawGradient(0, base - maxH * 0.9f, sw, maxH * 0.9f, glow0, glow1);
+	Menu_DrawGradient(0, base, sw, sh * 0.16f, glow2, glow0);
+
+	for(int b = 0; b < nb; b++)
+	{
+		float x = margin + b * pitch + (pitch - bw) / 2;
+		float l = vis.level[b];
+		float h = l * maxH;
+		if(h < 2) h = 2;
+		float hue = hue0 + (float)b / nb * 0.32f;
+		GXColor bottom = Hsv(hue, 0.9f, 0.5f, 255);
+		GXColor top = Hsv(hue + 0.05f * l, 0.85f - 0.35f * l, 1.0f, 255);
+		Menu_DrawGradient(x, base - h, bw, h, top, bottom);
+
+		GXColor r0 = bottom; r0.a = 110;
+		GXColor r1 = bottom; r1.a = 0;
+		Menu_DrawGradient(x, base + 2, bw, h * 0.38f, r0, r1);
+
+		if(vis.peak[b] > 0.015f)
+		{
+			float py = base - vis.peak[b] * maxH - 5;
+			Menu_DrawGradient(x, py, bw, 3, Col(255, 255, 255, 225), Col(255, 255, 255, 225));
+		}
+	}
+
+	// darken the bottom so the text stays readable
+	Menu_DrawGradient(0, base + 4, sw, sh - base - 4, Col(0, 0, 0, 0), Col(0, 0, 0, 205));
+}
+
 void GuiArtSaver::Draw()
 {
 	if(!this->IsVisible())
@@ -789,8 +925,18 @@ void GuiArtSaver::Draw()
 		frameSince = MsSince(startTime);
 		frameFade = Clamp01(MsSince(changeTime) / FADE_MS);
 		frameTextFade = Clamp01(MsSince(textTime) / TEXT_FADE_MS);
+
+		if(UseVis())
+		{
+			int rate = 48000;
+			int n = wiiVisGetSamples(visSamples, VIS_FFT_SIZE, &rate);
+			float dt = visTime ? MsSince(visTime) / 1000.0f : 1.0f / 60;
+			visTime = now;
+			VisUpdate(&vis, visSamples, n, rate, dt);
+		}
 	}
 	float since = frameSince;
+	bool useVis = UseVis();
 
 	// current cover: the embedded art, or the browser thumbnail when the song has none
 	u8 *data; int w, h;
@@ -798,15 +944,12 @@ void GuiArtSaver::Draw()
 	else if(fallback) { data = fallback->GetImage(); w = fallback->GetWidth(); h = fallback->GetHeight(); }
 	else { data = NULL; w = h = 0; }
 
-	if(mode == ART_REFLECT && data && (!blur || blurKey != data))
+	if(mode == ART_REFLECT && !useVis && data && (!blur || blurKey != data))
 	{
 		if(blur) free(blur);
 		blur = MakeBlurTex(data, w, h);
 		blurKey = data;
 	}
-
-	if(mode != ART_PAN || !data)
-		Menu_DrawGradient(0, 0, sw, sh, Col(0, 0, 0, 255), Col(0, 0, 0, 255));
 
 	float f = frameFade;
 	if(f >= 1 && prevArt.data) // crossfade finished: its buffer can take the next cover
@@ -814,12 +957,21 @@ void GuiArtSaver::Draw()
 		prevArt.data = NULL;
 		if(prevBlur) { free(prevBlur); prevBlur = NULL; }
 	}
-	bool fading = f < 1 && prevArt.data;
-	if(fading)
-		DrawArt(prevArt.data, prevArt.w, prevArt.h, prevBlur, 255, since);
-	DrawArt(data, w, h, blur, (u8)(255 * (fading ? f : 1)), since);
 
-	if(mode == ART_PAN) // darken the bottom so the text stays readable
+	if(useVis)
+		DrawVis();
+	else
+	{
+		if(mode != ART_PAN || !data)
+			Menu_DrawGradient(0, 0, sw, sh, Col(0, 0, 0, 255), Col(0, 0, 0, 255));
+
+		bool fading = f < 1 && prevArt.data;
+		if(fading)
+			DrawArt(prevArt.data, prevArt.w, prevArt.h, prevBlur, 255, since);
+		DrawArt(data, w, h, blur, (u8)(255 * (fading ? f : 1)), since);
+	}
+
+	if(mode == ART_PAN && !useVis) // darken the bottom so the text stays readable
 		Menu_DrawGradient(0, sh * 0.42f, sw, sh * 0.58f + 1, Col(0, 0, 0, 0), Col(0, 0, 0, 215));
 
 	DrawText((u8)(255 * frameTextFade));

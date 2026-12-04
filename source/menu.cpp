@@ -530,7 +530,8 @@ static void *ScreensaverThread(void *arg)
 		oldWindow->Remove(thumbImg);
 
 		// Tim's build: full-screen cover screensavers for music
-		bool artMode = (WiiSettings.screensaverArt == ART_REFLECT || WiiSettings.screensaverArt == ART_PAN)
+		bool artMode = (WiiSettings.screensaverArt == ART_REFLECT || WiiSettings.screensaverArt == ART_PAN
+				|| WiiSettings.screensaverArt == ART_VIS)
 			&& thumbImg != NULL && audiobarNowPlayingBtn->IsVisible() && wiiAudioOnly()
 			&& menuCurrent != MENU_BROWSE_VIDEOS;
 		int savedX = w.GetLeft(), savedY = w.GetTop();
@@ -3935,7 +3936,8 @@ static void MenuBrowse(int menu)
 					(browser.selIndex->type == TYPE_PLAYLIST ||
 					IsPlaylistExt(ext) || 
 					!IsAllowedProtocol(browser.selIndex->file) || 
-					(wiitls_is_http_url(browser.selIndex->file) && !IsInternetStream(browser.selIndex->file)))
+					(wiitls_is_http_url(browser.selIndex->file) && !IsInternetStream(browser.selIndex->file)
+						&& !browser.selIndex->isStream))
 					)
 				{
 					if(wiitls_is_http_url(browser.selIndex->file))
@@ -5605,7 +5607,7 @@ static void MenuSettingsMusic()
 				break;
 			case 1:
 				WiiSettings.screensaverArt++;
-				if(WiiSettings.screensaverArt > ART_PAN)
+				if(WiiSettings.screensaverArt > ART_VIS)
 					WiiSettings.screensaverArt = 0;
 				break;
 			case 2:
@@ -5651,6 +5653,7 @@ static void MenuSettingsMusic()
 				case ART_FULL_ALT:	sprintf(options.value[1], "Full Alt"); break;
 				case ART_REFLECT:	sprintf(options.value[1], "Cover + Reflection"); break;
 				case ART_PAN:		sprintf(options.value[1], "Full Screen Pan"); break;
+				case ART_VIS:		sprintf(options.value[1], "Visualizer"); break;
 			}
 			sprintf(options.value[2], "%04d", WiiSettings.nativeLoops);
 			snprintf(options.value[3], 60, "%s", WiiSettings.musicFolder);

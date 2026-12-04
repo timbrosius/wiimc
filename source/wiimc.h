@@ -13,7 +13,7 @@
 
 #define APPNAME			"WiiMC"
 #define APPVERSION		"3.0.0"
-#define APPBUILD		"tim14-https" // Tim's build label, shown on the Credits screen and in hbc/meta.xml
+#define APPBUILD		"tim15" // Tim's build label, shown on the Credits screen and in hbc/meta.xml
 #define APPFOLDER		"wiimc"
 
 enum {
@@ -78,6 +78,7 @@ void wiiGetMemory(char *buf);
 void wiiGetFPS(char *buf);
 void wiiSetDVDDevice(char *dev);
 bool wiiAudioOnly();
+int wiiVisGetSamples(short *mono, int n, int *rate); // Tim's build: audio playing now, for the visualizer
 char * wiiGetMetaTitle();
 char * wiiGetMetaArtist();
 char * wiiGetMetaAlbum();

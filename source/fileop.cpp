@@ -2628,6 +2628,7 @@ int ParseOnlineMedia()
 			}
 			f_entry->length = 0;
 			f_entry->type = om_entry->type;
+			f_entry->isStream = om_entry->isStream;
 			f_entry->icon = ICON_NONE;
 		}
 		else if(filepathLen > dirLen && 

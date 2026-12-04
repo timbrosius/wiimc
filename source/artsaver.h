@@ -8,12 +8,16 @@
  *                 darkened copy of the cover that fills the screen
  *   ART_PAN     - cover scaled to the full screen width, panning slowly
  *                 top to bottom and back (30 s each way, eased)
+ *   ART_VIS     - spectrum visualizer (bars with falling peaks and a
+ *                 reflection). Internet radio always uses it, whichever
+ *                 art mode is chosen, with the station and song as text.
  ***************************************************************************/
 
 #ifndef _ARTSAVER_H_
 #define _ARTSAVER_H_
 
 #include "libwiigui/gui.h"
+#include "visualizer.h"
 
 #define ARTSAVER_MAX_LINES 8
 #define ARTSAVER_MAX_SIZE 448   // covers are decoded at up to 448x448
@@ -26,7 +30,7 @@ class GuiArtSaver : public GuiElement
 	public:
 		GuiArtSaver(GuiImage *fallbackArt);
 		~GuiArtSaver();
-		//! Call when the screensaver starts (mode = ART_REFLECT or ART_PAN)
+		//! Call when the screensaver starts (mode = ART_REFLECT, ART_PAN or ART_VIS)
 		void Start(int mode);
 		//! Call when the screensaver ends; frees the art
 		void Stop();
@@ -47,6 +51,9 @@ class GuiArtSaver : public GuiElement
 		int ArtSize();
 		int Margin();
 		void DrawText(u8 alpha);
+		bool UseVis();
+		void DrawVis();
+		void PollStream(const char *file);
 
 		GuiImage *fallback;      // the browser's thumbnail image (used when a song has no embedded art)
 		int mode;
@@ -78,6 +85,12 @@ class GuiArtSaver : public GuiElement
 		u64 retryTime;
 		bool textDirty;
 		u64 textTime;
+
+		// visualizer
+		VisState vis;
+		u64 visTime;             // when the bars were last updated
+		short visSamples[VIS_FFT_SIZE];
+		char lastIcy[512];       // radio: station and song last shown
 
 		Line lines[ARTSAVER_MAX_LINES];
 		int numLines;

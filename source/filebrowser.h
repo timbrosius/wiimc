@@ -38,6 +38,8 @@ typedef struct _bentry
 	char *desc;
 	int icon; // icon to display
 	int pos;
+	bool isStream; // Tim's build: onlinemedia.xml link with type="file": play it directly
+	               // instead of first downloading it to check whether it is a playlist
 	_bentry *next;
 	_bentry *prior;
 } BROWSERENTRY;
