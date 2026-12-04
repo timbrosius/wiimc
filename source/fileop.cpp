@@ -1164,6 +1164,11 @@ bool IsOnlineMediaPath(char *path)
 	if(dirLen < 2 || path[dirLen-1] != '/')
 		return false;
 
+	// Tim's build: the Pandora folder isn't in onlinemedia.xml, but it is a real
+	// Online folder (without this, the path was wiped and the click did nothing)
+	if(PandoraIsFolder(path))
+		return true;
+
 	BROWSERENTRY *i;
 	i=browserOnlineMedia.first;
 	while(i!=NULL)
