@@ -21,6 +21,7 @@
 
 extern "C" {
 #include "mplayer/playtree.h"
+#include "utils/wiitls.h"
 }
 
 static int *shuffleList = NULL;
@@ -113,7 +114,7 @@ int MusicPlaylistLoad()
 	char ext[7];
 	GetExt(browser.dir, ext);
 
-	if(IsPlaylistExt(ext) || strncmp(browser.dir, "http:", 5) == 0)
+	if(IsPlaylistExt(ext) || wiitls_is_http_url(browser.dir))
 		f_entry->type = TYPE_PLAYLIST;
 	else
 		f_entry->type = TYPE_FOLDER;

@@ -38,6 +38,7 @@
 
 extern "C" {
 #include "mplayer/stream/url.h"
+#include "wiitls.h"
 }
 
 #define TCP_CONNECT_TIMEOUT 	13  // 13 secs to make a connection
@@ -98,7 +99,7 @@ static s32 tcp_socket(void)
 {
 	s32 s, res;
 
-	s = net_socket(PF_INET, SOCK_STREAM, IPPROTO_IP);
+	s = wiitls_socket(PF_INET, SOCK_STREAM, IPPROTO_IP);
 	if (s < 0)
 		return s;
 
@@ -148,7 +149,10 @@ static s32 tcp_connect(char *host, const u16 port)
 	{
 		hp = net_gethostbyname (host);
 		if (!hp || !(hp->h_addrtype == PF_INET))
-			return errno;
+		{
+			net_close(s); // was leaked, and errno could be 0 (a valid socket number)
+			return -1;
+		}
 
 		memcpy((char *) &sa.sin_addr, hp->h_addr_list[0], hp->h_length);
 	}
@@ -182,7 +186,7 @@ static int tcp_readln(const s32 s, char *buf, const u16 max_length)
 		if (ticks_to_millisecs(diff_ticks(start_time, gettime())) > HTTP_TIMEOUT)
 			break;
 
-		ret = net_read(s, &buf[c], 1);
+		ret = wiitls_recv(s, &buf[c], 1, 0);
 
 		if (ret == -EAGAIN)
 		{
@@ -230,7 +234,7 @@ static u32 tcp_read(const s32 s, u8 *buffer, const u32 length)
 		if (block > TCP_RECV_SIZE)
 			block = TCP_RECV_SIZE;
 
-		res = net_read(s, p, block);
+		res = wiitls_recv(s, p, block, 0);
 
 		if (res == -EAGAIN)
 		{
@@ -278,7 +282,7 @@ static u32 tcp_write(const s32 s, const u8 *buffer, const u32 length)
 		if (block > TCP_SEND_SIZE)
 			block = TCP_SEND_SIZE;
 
-		res = net_write(s, p, block);
+		res = wiitls_send(s, p, block, 0);
 
 		if ((res == 0) || (res == -56))
 		{
@@ -314,6 +318,7 @@ static u32 http_request(char *url, FILE *hfile, char *buffer, u32 maxsize, bool 
 	char *http_host=NULL;
 	char *http_path=NULL;
 	u16 http_port;
+	bool https;
 	URL_t *tmpurl;
 
 	u32 http_status = 404;
@@ -343,9 +348,10 @@ static u32 http_request(char *url, FILE *hfile, char *buffer, u32 maxsize, bool 
 	strcpy(http_host, tmpurl->hostname);
 	strcpy(http_path, tmpurl->file);
 	http_port = tmpurl->port;
+	https = tmpurl->protocol && strcasecmp(tmpurl->protocol, "https") == 0;
 
 	if(http_port == 0)
-		http_port = 80;
+		http_port = https ? 443 : 80;
 
 	url_free(tmpurl);
 
@@ -353,6 +359,14 @@ static u32 http_request(char *url, FILE *hfile, char *buffer, u32 maxsize, bool 
 
 	if (s < 0)
 	{
+		free(http_path);
+		free(http_host);
+		return 0;
+	}
+
+	if (https && wiitls_attach(s, http_host, TCP_BLOCK_RECV_TIMEOUT) < 0)
+	{
+		wiitls_close(s);
 		free(http_path);
 		free(http_host);
 		return 0;
@@ -376,7 +390,7 @@ static u32 http_request(char *url, FILE *hfile, char *buffer, u32 maxsize, bool 
 
 	if(res == 0) // can't send request to server
 	{
-		net_close(s);
+		wiitls_close(s);
 		return 0;
 	}
 
@@ -406,7 +420,7 @@ static u32 http_request(char *url, FILE *hfile, char *buffer, u32 maxsize, bool 
 	if (http_status != 200)
 	{
 		free(line);
-		net_close(s);
+		wiitls_close(s);
 
 		if((http_status == 301 || http_status == 302) && redirect[0] != 0 && total_redirects < 5)  //only 5 redirects allowed
 		{
@@ -426,7 +440,7 @@ static u32 http_request(char *url, FILE *hfile, char *buffer, u32 maxsize, bool 
 	else if (content_length > maxsize)
 	{
 		free(line);
-		net_close(s);
+		wiitls_close(s);
 		return 0;
 	}
 
@@ -445,7 +459,7 @@ static u32 http_request(char *url, FILE *hfile, char *buffer, u32 maxsize, bool 
 				{
 					http_status = 404;
 					free(line);
-					net_close(s);
+					wiitls_close(s);
 					return sizeread;
 				}
 
@@ -464,7 +478,7 @@ static u32 http_request(char *url, FILE *hfile, char *buffer, u32 maxsize, bool 
 				{
 					http_status = 404;
 					free(line);
-					net_close(s);
+					wiitls_close(s);
 					return sizeread;
 				}
 			} while(content_length > 0);
@@ -518,7 +532,7 @@ static u32 http_request(char *url, FILE *hfile, char *buffer, u32 maxsize, bool 
 			CancelAction();
 	}
 
-	net_close(s);
+	wiitls_close(s);
 
 	if (content_length < maxsize && sizeread != content_length)
 	{

@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <app version="1">
   <name>WiiMC (Tim's build)</name>
-  <version>3.0.0-tim13</version>
+  <version>3.0.0-tim14-https</version>
   <coder>Tantric, rodries, SuperrSonic, Tim</coder>
   <release_date>20261203</release_date>
   <ahb_access/>

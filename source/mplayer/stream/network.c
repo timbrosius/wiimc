@@ -209,7 +209,7 @@ http_send_request( URL_t *url, off_t pos ) {
 		server_url = url;
 		http_set_uri( http_hdr, server_url->file );
 	}
-	if (server_url->port && server_url->port != 80)
+	if (server_url->port && server_url->port != (strcasecmp(server_url->protocol, "https") ? 80 : 443))
 	    snprintf(str, sizeof(str), "Host: %s:%d", server_url->hostname, server_url->port );
 	else
 	    snprintf(str, sizeof(str), "Host: %s", server_url->hostname );
@@ -268,8 +268,15 @@ http_send_request( URL_t *url, off_t pos ) {
 		url_free( server_url );
 		server_url = NULL;
 	} else {
-		if( server_url->port==0 ) server_url->port = 80;	// Default port for the web server
+		int is_https = !strcasecmp(server_url->protocol, "https");
+		if( server_url->port==0 ) server_url->port = is_https ? 443 : 80;	// Default port for the web server
 		fd = connect2Server( server_url->hostname, server_url->port,1 );
+#ifdef GEKKO
+		if( fd>=0 && is_https && wiitls_attach(fd, server_url->hostname, 15000) < 0 ) {
+			mp_msg(MSGT_NETWORK,MSGL_ERR,"https: secure connection to %s failed\n", server_url->hostname);
+			goto err_out;
+		}
+#endif
 	}
 	if( fd<0 ) {
 		goto err_out;

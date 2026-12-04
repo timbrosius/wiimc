@@ -40,6 +40,7 @@
 
 extern "C" {
 #include "mplayer/stream/url.h"
+#include "utils/wiitls.h"
 }
 
 u32 getipbyname(char *domain)
@@ -3050,8 +3051,8 @@ static void *ThumbThread (void *arg)
 			{
 				BROWSERENTRY *loadIndex = thumbIndex;
 				int read = 0;
-				//if(!bannerSSactive && loadIndex->image && strncmp(loadIndex->image, "http:", 5) == 0) {
-				if(!bannerSSactive && loadIndex->image && strncmp(browser.selIndex->file, "http:", 5) == 0) {
+				//if(!bannerSSactive && loadIndex->image && wiitls_is_http_url(loadIndex->image)) {
+				if(!bannerSSactive && loadIndex->image && wiitls_is_http_url(browser.selIndex->file)) {
 					//read = http_request(loadIndex->image, NULL, thumbBuffer, 200*1024, SILENT);
 					//read = http_request("https://cdn-albums.tunein.com/gn/B3XTN3P0BRg.jpg", NULL, thumbBuffer, 200*1024, SILENT);
 
@@ -3388,6 +3389,7 @@ static int LoadNewFile()
 		return 0;
 
 	isLoadingFile = true;
+	wiitls_clear_error();
 
 	ResetVideos();
 	DisableVideoImg();
@@ -3426,6 +3428,8 @@ static int LoadNewFile()
 
 		if(wii_error == 1)
 			ErrorPrompt("This video is too large for the Wii (maximum 1280x1024). Re-encode it at 480p.");
+		else if(wiitls_is_https_url(loadedFile) && wiitls_last_error()[0])
+			ErrorPrompt(wiitls_last_error());
 		else
 			ErrorPrompt("Error loading file!");
 
@@ -3701,7 +3705,7 @@ static void MenuBrowse(int menu)
 		}
 	}
 
-	if(strncmp(browser.dir, "http:", 5) == 0)
+	if(wiitls_is_http_url(browser.dir))
 	{
 		mainWindow->Append(disabled);
 		mainWindow->SetState(STATE_DISABLED);
@@ -3815,7 +3819,7 @@ static void MenuBrowse(int menu)
 		{
 			upOneLevelBtn.ResetState();
 
-			if(browser.selIndex && browser.selIndex->file && strncmp(browser.selIndex->file, "http:", 5) == 0)
+			if(browser.selIndex && browser.selIndex->file && wiitls_is_http_url(browser.selIndex->file))
 			{
 				mainWindow->Append(disabled);
 				mainWindow->SetState(STATE_DISABLED);
@@ -3931,10 +3935,10 @@ static void MenuBrowse(int menu)
 					(browser.selIndex->type == TYPE_PLAYLIST ||
 					IsPlaylistExt(ext) || 
 					!IsAllowedProtocol(browser.selIndex->file) || 
-					(strncmp(browser.selIndex->file, "http:", 5) == 0 && !IsInternetStream(browser.selIndex->file)))
+					(wiitls_is_http_url(browser.selIndex->file) && !IsInternetStream(browser.selIndex->file)))
 					)
 				{
-					if(strncmp(browser.selIndex->file, "http:", 5) == 0)
+					if(wiitls_is_http_url(browser.selIndex->file))
 					{
 						mainWindow->Append(disabled);
 						mainWindow->SetState(STATE_DISABLED);
@@ -7373,14 +7377,14 @@ static void AudioNowPlayingCallback(void *ptr)
 						artSettingsChanged = false;
 					}
 		}
-		//if(strncmp(loadedFile, "http:", 5) == 0) //use to limit
+		//if(wiitls_is_http_url(loadedFile)) //use to limit
 		artTimer = 0;
 	}
 
 	// display ICY data
 	if(total <= 0.01)
 	{
-		if(strncmp(loadedFile, "http:", 5) == 0)
+		if(wiitls_is_http_url(loadedFile))
 		{
 			if(streamtitle_changed)
 			{
@@ -8442,7 +8446,7 @@ void MPlayerMenu()
 
 	HideVideoVolumeLevelBar();
 	
-	if(strncmp(loadedFile, "http:", 5) == 0)
+	if(wiitls_is_http_url(loadedFile))
 	{
 		videobar->Remove(videobarBackwardBtn);
 		videobar->Remove(videobarForwardBtn);

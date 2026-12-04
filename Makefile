@@ -23,7 +23,7 @@ TARGETDIR	:=	executables
 BUILD		:=	build
 SOURCES		:=	source source/libwiigui source/utils source/utils/unzip
 DATA		:=	source/images source/lang source/fonts
-INCLUDES	:=	source source/mplayer
+INCLUDES	:=	source source/mplayer source/bearssl/inc
 
 #---------------------------------------------------------------------------------
 # options for code generation
@@ -42,7 +42,7 @@ LDFLAGS		+=	-L../buildtools
 #---------------------------------------------------------------------------------
 # any extra libraries we wish to link with the project
 #---------------------------------------------------------------------------------
-LIBS    := -lmplayerwii -lavformat -lavcodec -lswscale -lavutil \
+LIBS    := -lmplayerwii -lavformat -lavcodec -lswscale -lavutil -lbearssl \
                         -ljpeg -ldi -liso9660 -liconv -lpng -lz -lmxml $(FREETYPE_LIBS) \
                         -lfat -lwiiuse -lbte -logc -ltinysmb -lexif
 
@@ -115,6 +115,7 @@ export INCLUDE	:=	$(foreach dir,$(INCLUDES), -iquote $(CURDIR)/$(dir)) \
  
 export LIBPATHS	:= -L$(LIBOGC_LIB) $(foreach dir,$(LIBDIRS),-L$(dir)/lib) \
 				-L$(MPLAYER)/ \
+				-L$(CURDIR)/source/bearssl \
 				-L$(MPLAYER)/ffmpeg/libavcodec \
 				-L$(MPLAYER)/ffmpeg/libavformat \
 				-L$(MPLAYER)/ffmpeg/libavutil \
@@ -127,6 +128,7 @@ export OUTPUT	:=	$(CURDIR)/$(TARGETDIR)/$(TARGET)
 $(BUILD):
 	@[ -d $(TARGETDIR) ] || mkdir -p $(TARGETDIR)
 	cd source/mplayer; $(MAKE) -f Makefile; cd ../..
+	$(MAKE) -C source/bearssl -f Makefile.wii
 	@[ -d $@ ] || mkdir -p $@
 	@make --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
 
@@ -141,6 +143,7 @@ clean:
 	$(BUILD)/*.o $(BUILD)/*.s
 	@rm -fr $(OUTPUT).elf $(OUTPUT).dol
 	cd source/mplayer; $(MAKE) -f Makefile clean
+	$(MAKE) -C source/bearssl -f Makefile.wii clean
 
 #---------------------------------------------------------------------------------
 run:

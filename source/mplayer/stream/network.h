@@ -40,12 +40,19 @@
 
 #if defined(GEKKO)
 #include <network.h>
-#define send(a, b, c, d) net_send(a, b, c, d)
-#define recv(a, b, c, d) net_recv(a, b, c, d)
+// Tim's build: sockets go through wiitls (source/utils/wiitls.c), which adds
+// https. For plain sockets these calls pass straight to net_send/net_recv/...
+int wiitls_attach(int fd, const char *host, int timeout_ms);
+int wiitls_send(int fd, const void *buf, int len, unsigned int flags);
+int wiitls_recv(int fd, void *buf, int len, unsigned int flags);
+int wiitls_close(int fd);
+int wiitls_socket(int domain, int type, int protocol);
+#define send(a, b, c, d) wiitls_send(a, b, c, d)
+#define recv(a, b, c, d) wiitls_recv(a, b, c, d)
 #define select(a, b, c, d, e) net_select(a, b, c, d, e)
-#define socket(a, b, c) net_socket(a, b, c)
+#define socket(a, b, c) wiitls_socket(a, b, c)
 #define gethostbyname(a) net_gethostbyname(a)
-#define closesocket(a) net_close(a)
+#define closesocket(a) wiitls_close(a)
 #define setsockopt(a, b, c, d, e) net_setsockopt(a, b, c, d, e)
 #define bind(a, b, c) net_bind(a, b, c)
 #define connect(a, b, c) net_connect(a, b, c)

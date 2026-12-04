@@ -1,0 +1,28 @@
+# Builds libbearssl.a for the Wii (Tim's build of WiiMC).
+ifeq ($(strip $(DEVKITPPC)),)
+$(error "Please set DEVKITPPC in your environment. export DEVKITPPC=<path to>devkitPPC")
+endif
+
+PREFIX	:=	$(DEVKITPPC)/bin/powerpc-eabi-
+CC		:=	$(PREFIX)gcc
+AR		:=	$(PREFIX)ar
+
+# Byte-by-byte loads instead of unaligned word loads, to be safe on Broadway.
+CFLAGS	:=	-O2 -Wall -DGEKKO -mrvl -mcpu=750 -meabi -mhard-float \
+			-DBR_BE_UNALIGNED=0 -DBR_LE_UNALIGNED=0 -Iinc -Isrc
+
+SRCS	:=	$(shell find src -name '*.c')
+OBJS	:=	$(patsubst src/%.c,build/%.o,$(SRCS))
+
+libbearssl.a: $(OBJS)
+	@rm -f $@
+	$(AR) rcs $@ $(OBJS)
+
+build/%.o: src/%.c
+	@mkdir -p $(dir $@)
+	@$(CC) $(CFLAGS) -c $< -o $@
+
+clean:
+	rm -rf build libbearssl.a
+
+.PHONY: clean

@@ -25,6 +25,7 @@ using namespace std;
 #include "settings.h"
 #include "utils/mem2_manager.h"
 #include "utils/gettext.h"
+#include "utils/wiitls.h"
 
 BROWSER browser;
 BROWSER browserSubs;
@@ -373,7 +374,7 @@ static int UpdateDirName()
 
 	// entering a playlist - this is handled when the playlist is parsed
 	if(browser.selIndex->type == TYPE_PLAYLIST || 
-		strncmp(browser.selIndex->file, "http:", 5) == 0)
+		wiitls_is_http_url(browser.selIndex->file))
 	{
 		BrowserHistoryStore(browser.dir);
 		GetFullPath(browser.selIndex, browser.dir);
@@ -490,7 +491,7 @@ int BrowserChangeFolder(bool updateDir, bool waitParse)
 		}
 	}
 
-	if(isPlaylist || (strlen(browser.dir) > 10 && strncmp(browser.dir,"http:", 5) == 0))
+	if(isPlaylist || (strlen(browser.dir) > 10 && wiitls_is_http_url(browser.dir)))
 	{
 		int res = ParsePlaylistFile();
 
