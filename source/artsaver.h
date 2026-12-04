@@ -83,6 +83,9 @@ class GuiArtSaver : public GuiElement
 		char waitFile[1024];
 		int retries;             // cover decode retries for the current song
 		u64 retryTime;
+		bool coverWanted;        // Pandora: the song's text is up, its cover is still to be fetched
+		int coverTries;
+		u64 coverTime;
 		bool textDirty;
 		u64 textTime;
 

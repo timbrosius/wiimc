@@ -35,6 +35,13 @@ bool artSaverFullRes = false; // read by DecodeJPEG: keep covers at full resolut
 #define TAG_MAX (640*1024)   // tags bigger than this (huge covers) are skipped
 #define SLOT_BYTES (ARTSAVER_MAX_SIZE*ARTSAVER_MAX_SIZE*4)
 #define SETTLE_US 2000000     // wait this long after a song starts before loading its cover
+// Pandora covers are a second download next to the song's own stream. Fetching one while the
+// song is still starting competes with it (seen as a missing cover and stuttering sound), so
+// wait until the song has played for a few seconds, and try again if a fetch fails.
+#define COVER_AFTER_S 4.0     // seconds of the song played before its cover is fetched
+#define COVER_GAP_US 8000000  // between attempts
+#define COVER_TRIES 3
+#define COVER_WAIT_US 25000000 // a song that never gets going still gets its text after this
 
 extern char streamtitle[128]; // ICY data from the radio station (http.c)
 extern char streamname[128];
@@ -423,6 +430,9 @@ void GuiArtSaver::Start(int m)
 	startTime = changeTime = textTime = gettime();
 	frameTime = 0;
 	retries = 0;
+	coverWanted = false;
+	coverTries = 0;
+	coverTime = 0;
 	lastFile[0] = 0; // forces Poll() to load the playing song
 	waitFile[0] = 0;
 	lastIcy[0] = 0;
@@ -465,14 +475,24 @@ void GuiArtSaver::Poll()
 		return;
 	}
 
-	if(strcmp(file, lastFile) == 0)
+	const bool wantCover = pandora && mode != ART_VIS && ps.coverArt[0];
+	const bool again = strcmp(file, lastFile) == 0; // this song's text is already on screen
+
+	if(again)
 	{
-		if(!(retries > 0 && diff_usec(retryTime, now) > 1000000))
+		if(wantCover && coverWanted)
+		{
+			if(wiiGetTimePos() < COVER_AFTER_S || diff_usec(coverTime, now) < COVER_GAP_US)
+				return;
+		}
+		else if(!(retries > 0 && diff_usec(retryTime, now) > 1000000))
 			return;
 	}
 	else
 	{
 		retries = 0;
+		coverWanted = false;
+		coverTries = 0;
 		// A new song: let MPlayer finish opening it before reading the file ourselves
 		// (not needed for the screensaver's first load, when the song is already playing)
 		if(lastFile[0])
@@ -484,6 +504,10 @@ void GuiArtSaver::Poll()
 				return;
 			}
 			if(diff_usec(fileSeen, now) < SETTLE_US)
+				return;
+			// Pandora: keep the previous song on screen until this one is under way, so its
+			// text and cover arrive together
+			if(wantCover && wiiGetTimePos() < COVER_AFTER_S && diff_usec(fileSeen, now) < COVER_WAIT_US)
 				return;
 		}
 	}
@@ -541,7 +565,14 @@ void GuiArtSaver::Poll()
 		snprintf(pendingArtist, sizeof(pendingArtist), "%s", ps.artist);
 		snprintf(pendingAlbum, sizeof(pendingAlbum), "%s", ps.album);
 
-		if(mode != ART_VIS && ps.coverArt[0])
+		bool got = false;
+		if(wantCover && wiiGetTimePos() < COVER_AFTER_S)
+		{
+			// the song is still starting: show its text now and fetch the cover once it plays
+			coverWanted = true;
+			coverTime = 0;
+		}
+		else if(wantCover)
 		{
 			// from the picture pool when it has room, so the main heap is left to the player
 			const u32 maxCover = 512*1024;
@@ -564,11 +595,18 @@ void GuiArtSaver::Poll()
 				{
 					DCFlushRange(dst, SLOT_BYTES);
 					pendingArt.data = dst; pendingArt.w = w; pendingArt.h = h;
+					got = true;
 				}
 			}
 			if(pool) mem2_free(buf, MEM2_PICTURE);
 			else free(buf);
+
+			coverTries++;
+			coverWanted = !got && coverTries < COVER_TRIES; // a failed fetch is tried again later
+			coverTime = gettime();
 		}
+		if(again && !got)
+			return; // the text is already up and there is still no cover: nothing new to show
 	}
 	pendingReady = true;
 }

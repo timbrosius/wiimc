@@ -6089,6 +6089,9 @@ static void MenuSettingsOnlineMedia()
 			case 5:
 				OnScreenKeyboard(WiiSettings.pandoraEmail, sizeof(WiiSettings.pandoraEmail) - 1);
 				PandoraSignOut(); // sign in again with the new details
+				// WiiMC normally writes settings only on a clean exit; a crash or power-off after
+				// this would bring back the old sign-in details next time, so save them now
+				SaveSettings(SILENT);
 				break;
 			case 6:
 			{
@@ -6098,6 +6101,7 @@ static void MenuSettingsOnlineMedia()
 				{
 					snprintf(WiiSettings.pandoraPassword, sizeof(WiiSettings.pandoraPassword), "%s", pw);
 					PandoraSignOut();
+					SaveSettings(SILENT); // see the note on the email row
 				}
 				memset(pw, 0, sizeof(pw));
 				break;
