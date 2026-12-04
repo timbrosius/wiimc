@@ -8379,6 +8379,7 @@ static void SetupGui()
 
 	// ---- grey bar along the bottom with the volume control at its left end: every screen
 	bottomBar = new GuiWindow(screenwidth, UI_BAR_TALL_H);
+	bottomBar->SetFocus(-1); // never takes the focus: that belongs to the list (d-pad)
 	bottomBar->SetAlignment(ALIGN_LEFT, ALIGN_BOTTOM);
 	barImg = new GuiImage(new GuiImageData(bar_png));
 	barImg->SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
@@ -8399,6 +8400,7 @@ static void SetupGui()
 
 	// ---- top bar: title (right of each screen's own Back button) and the section tabs
 	topBar = new GuiWindow(screenwidth, 64);
+	topBar->SetFocus(-1); // as above
 
 	topTitle = new GuiText(NULL, 21, UI_TEXT);
 	topTitle->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
@@ -8603,7 +8605,7 @@ static void MenuHome()
 
 		tile[i] = new GuiButton(tw+8, th+8);
 		tile[i]->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
-		tile[i]->SetPosition(UI_MARGIN + (i%3)*(tw+gapx) - 4, 72 + (i/3)*(th+gapy) - 4);
+		tile[i]->SetPosition(UI_MARGIN + (i%3)*(tw+gapx) - 4, (i/3)*(th+gapy));
 		tile[i]->SetImage(tileImg[i]);
 		tile[i]->SetImageOver(tileImgOver[i]);
 		tile[i]->SetIcon(tileIcon[i]);
@@ -8618,6 +8620,14 @@ static void MenuHome()
 		tile[4]->SetState(STATE_DISABLED);
 		tile[4]->SetAlpha(110);
 	}
+
+	// The tiles sit in a window of their own: it gets the focus, so the d-pad moves
+	// from tile to tile (and one tile is picked out to begin with).
+	GuiWindow tilesWin(screenwidth, 2*th + gapy + 8);
+	tilesWin.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
+	tilesWin.SetPosition(0, 72-4);
+	for(int i = 0; i < 6; i++)
+		tilesWin.Append(tile[i]);
 
 	GuiText hintTxt("Choose where to go", 16, UI_TEXT_SOFT);
 	hintTxt.SetAlignment(ALIGN_RIGHT, ALIGN_TOP);
@@ -8652,8 +8662,7 @@ static void MenuHome()
 	mainWindow->Remove(topBar);
 	mainWindow->Append(logoBtn);
 	mainWindow->Append(&hintTxt);
-	for(int i = 0; i < 6; i++)
-		mainWindow->Append(tile[i]);
+	mainWindow->Append(&tilesWin);
 	mainWindow->Append(&exitBtn);
 	mainWindow->Append(&playingLbl);
 	mainWindow->Append(&playingTxt);
@@ -8701,8 +8710,7 @@ static void MenuHome()
 	SuspendGui();
 	mainWindow->Remove(logoBtn);
 	mainWindow->Remove(&hintTxt);
-	for(int i = 0; i < 6; i++)
-		mainWindow->Remove(tile[i]);
+	mainWindow->Remove(&tilesWin);
 	mainWindow->Remove(&exitBtn);
 	mainWindow->Remove(&playingLbl);
 	mainWindow->Remove(&playingTxt);
