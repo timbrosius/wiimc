@@ -1,0 +1,36 @@
+name: Crash lookup
+
+on:
+  push:
+    branches: [crash-lookup]
+    paths: [request.txt]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  lookup:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - name: Read request
+      id: req
+      run: echo "run=$(head -1 request.txt | tr -d '\r ')" >> "$GITHUB_OUTPUT"
+    - uses: actions/download-artifact@v4
+      with:
+        name: WiiMC-symbols
+        run-id: ${{ steps.req.outputs.run }}
+        github-token: ${{ github.token }}
+        path: dl
+    - name: Save symbols on this branch
+      run: |
+        R=${{ steps.req.outputs.run }}
+        mkdir -p symbols
+        gzip -9 -c dl/symbols.txt > symbols/$R.txt.gz
+        cp dl/dol.sha1 symbols/$R.sha1
+        git config user.name "github-actions"
+        git config user.email "actions@github.com"
+        git add symbols
+        git commit -m "Symbols for run $R [skip ci]" || true
+        git push
