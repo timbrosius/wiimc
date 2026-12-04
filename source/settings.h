@@ -192,6 +192,8 @@ struct SWiiSettings {
 	int 	yggdrasilQuality;
 	int 	anisonfmQuality;
 	int 	onlineBanners;
+	char	pandoraEmail[128];    // Tim's build: Pandora sign-in
+	char	pandoraPassword[128];
 	// Network
 	SMBSettings smbConf[MAX_SHARES];
 	FTPSettings ftpConf[MAX_SHARES];

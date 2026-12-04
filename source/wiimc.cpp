@@ -41,6 +41,7 @@ char MPLAYER_CSSDIR[512];
 
 #include "mplayer/input/input.h"
 #include "mplayer/osdep/gx_supp.h"
+#include "pandoraui.h"
 
 bool want3DS = false;
 bool isReload = false;
@@ -410,6 +411,17 @@ extern "C" bool FindNextFile(bool load)
 
 	if(controlledbygui == 2) // file termination requested, do not load another file
 		return false;
+
+	// Tim's build: a Pandora song ended - play the station's next song
+	if(controlledbygui != 0 && PandoraIsSong(loadedFile))
+	{
+		if(!PandoraAdvance())
+			return false;
+		nowPlayingSet = false; // the now-playing bar may have caught the old song meanwhile
+		if(load)
+			wiiLoadFile(loadedFile, NULL);
+		return true;
+	}
 
 	if(controlledbygui == 0) // playing a video
 	{

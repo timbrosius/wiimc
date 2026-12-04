@@ -391,6 +391,8 @@ prepareSettingsData ()
 	createXMLSetting("yggdrasilQuality", "Yggdrasil Radio artsyle", toStr(WiiSettings.yggdrasilQuality));
 	createXMLSetting("anisonfmQuality", "ANISON.FM artstyle", toStr(WiiSettings.anisonfmQuality));
 	createXMLSetting("onlineBanners", "Online Screensaver", toStr(WiiSettings.onlineBanners));
+	createXMLSetting("pandoraEmail", "Pandora email", WiiSettings.pandoraEmail);
+	createXMLSetting("pandoraPassword", "Pandora password", WiiSettings.pandoraPassword);
 	// Network
 	createXMLSection("Network", "Network Settings");
 	for(int i=0; i<MAX_SHARES; i++)
@@ -813,6 +815,8 @@ void DefaultSettings ()
 	WiiSettings.yggdrasilQuality = YGG_TUNEIN;
 	WiiSettings.anisonfmQuality = ANISON_TUNEIN_ANISON;
 	WiiSettings.onlineBanners = 1;
+	WiiSettings.pandoraEmail[0] = 0;
+	WiiSettings.pandoraPassword[0] = 0;
 	// Network
 	for(int i=0; i<MAX_SHARES; i++)
 	{
@@ -1319,6 +1323,8 @@ static bool LoadSettingsFile(char * filepath)
 				loadXMLSetting(&WiiSettings.yggdrasilQuality, "yggdrasilQuality");
 				loadXMLSetting(&WiiSettings.anisonfmQuality, "anisonfmQuality");
 				loadXMLSetting(&WiiSettings.onlineBanners, "onlineBanners");
+				loadXMLSetting(WiiSettings.pandoraEmail, "pandoraEmail", sizeof(WiiSettings.pandoraEmail));
+				loadXMLSetting(WiiSettings.pandoraPassword, "pandoraPassword", sizeof(WiiSettings.pandoraPassword));
 				// Network
 				
 				for(int i=0; i<MAX_SHARES; i++)

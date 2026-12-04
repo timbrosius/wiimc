@@ -12,4 +12,9 @@
 
 u32 http_request (char *url, FILE *hfile, char *buffer, u32 maxsize, bool silent);
 
+#ifdef __cplusplus
+extern "C"
+#endif
+u32 http_post(const char *url, const char *body, char *buffer, u32 maxsize); // Tim's build: checked https POST
+
 #endif

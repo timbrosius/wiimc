@@ -48,6 +48,7 @@ extern "C" {
 #include "utils/http.h"
 #include "utils/gettext.h"
 #include "utils/wiitls.h"
+#include "pandoraui.h"
 
 #define PARSESTACK (32*1024)
 #define DEVICESTACK (32*1024)
@@ -2555,6 +2556,17 @@ int ParseOnlineMedia()
 		f_entry->type = TYPE_FOLDER;
 		f_entry->icon = ICON_FOLDER;
 	}
+
+	// Tim's build: Online > Pandora lists the account's stations
+	if(PandoraIsFolder(browser.dir))
+	{
+		PandoraAddStations();
+		SortBrowser(&browser, FileSortCallback);
+		UpdateBrowser();
+		return browser.numEntries;
+	}
+	if(browser.dir[0] == 0)
+		PandoraAddRootFolder();
 
 	char tmpurl[MAXPATHLEN];
 	char tmpurl2[MAXPATHLEN*3];

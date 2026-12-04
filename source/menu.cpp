@@ -41,6 +41,7 @@
 extern "C" {
 #include "mplayer/stream/url.h"
 #include "utils/wiitls.h"
+#include "pandoraui.h"
 }
 
 u32 getipbyname(char *domain)
@@ -3595,6 +3596,14 @@ static void MenuBrowse(int menu)
 	playlistResetBtn.SetTrigger(&trigMinus);
 	playlistResetBtn.SetSelectable(false);
 
+	// Tim's build: + and - are thumbs up and down while Pandora plays (Online only)
+	GuiButton pandoraUpBtn(0, 0);
+	pandoraUpBtn.SetTrigger(&trigPlus);
+	pandoraUpBtn.SetSelectable(false);
+	GuiButton pandoraDownBtn(0, 0);
+	pandoraDownBtn.SetTrigger(&trigMinus);
+	pandoraDownBtn.SetSelectable(false);
+
 	BROWSERENTRY *currentIndex = NULL;
 
 	if(menu == MENU_BROWSE_ONLINEMEDIA)
@@ -3763,6 +3772,8 @@ static void MenuBrowse(int menu)
 		}
 		else // hide playlist functionality for online media area
 		{
+			mainWindow->Append(&pandoraUpBtn);
+			mainWindow->Append(&pandoraDownBtn);
 			audiobarPlaylistBtn->SetVisible(false);
 			audiobarModeBtn->SetVisible(false);
 			audiobarBackwardBtn->SetVisible(false);
@@ -3910,6 +3921,27 @@ static void MenuBrowse(int menu)
 				GetExt(browser.selIndex->file, ext);
 				int numItems = 0;
 
+				// Tim's build: a Pandora station - fetch its first songs and play
+				bool pandoraStation = strncmp(browser.selIndex->file, PANDORA_PREFIX, strlen(PANDORA_PREFIX)) == 0;
+				if(pandoraStation)
+				{
+					char name[128];
+					GetDisplay(browser.selIndex, name, 128);
+					if(!mainWindow->Find(disabled))
+						mainWindow->Append(disabled);
+					mainWindow->SetState(STATE_DISABLED);
+					ShowAction("Starting Pandora station...");
+					bool ok = PandoraStartStation(browser.selIndex->file + strlen(PANDORA_PREFIX), name);
+					CancelAction();
+					mainWindow->Remove(disabled);
+					mainWindow->SetState(STATE_DEFAULT);
+					if(!ok)
+					{
+						ErrorPrompt(PandoraError());
+						continue;
+					}
+				}
+
 				/*if(strncmp(browser.selIndex->file, "http://www.youtube.", 19) == 0)
 				{
 					if(!mainWindow->Find(disabled))
@@ -3939,7 +3971,7 @@ static void MenuBrowse(int menu)
 
 				// identified as a playlist, or file is an unrecognized audio or video extension or allowed protocol
 				// parse as a playlist
-				if(!IsAllowedExt(ext) && 
+				if(!pandoraStation && !IsAllowedExt(ext) && 
 					(browser.selIndex->type == TYPE_PLAYLIST ||
 					IsPlaylistExt(ext) || 
 					!IsAllowedProtocol(browser.selIndex->file) || 
@@ -3996,7 +4028,7 @@ static void MenuBrowse(int menu)
 					}
 				}
 
-				if(numItems == 0)
+				if(numItems == 0 && !pandoraStation) // a Pandora station has set loadedFile already
 				{
 					if(menuCurrent == MENU_BROWSE_VIDEOS) 
 					{
@@ -4296,7 +4328,69 @@ static void MenuBrowse(int menu)
 		}
 
 		if(menu == MENU_BROWSE_ONLINEMEDIA)
+		{
+			// Tim's build: Pandora controls - skip button on the audio bar, + / - for thumbs
+			bool pandora = wiiAudioOnly() && PandoraIsSong(loadedFile);
+			bool skip = false;
+
+			if(audiobarForwardBtn->IsVisible() != pandora)
+			{
+				audiobarForwardBtn->SetVisible(pandora);
+				audiobarForwardBtn->SetState(pandora ? STATE_DEFAULT : STATE_DISABLED);
+			}
+			if(audiobarForwardBtn->GetState() == STATE_CLICKED)
+			{
+				audiobarForwardBtn->ResetState();
+				skip = pandora;
+			}
+			if(pandoraUpBtn.GetState() == STATE_CLICKED)
+			{
+				pandoraUpBtn.ResetState();
+				if(pandora)
+				{
+					ShowAction("Thumbs up...");
+					int r = PandoraRateCurrent(true);
+					CancelAction();
+					if(r < 0)
+						ErrorPrompt(PandoraError());
+					else
+						nowPlayingSet = false; // show the thumbs up
+				}
+			}
+			if(pandoraDownBtn.GetState() == STATE_CLICKED)
+			{
+				pandoraDownBtn.ResetState();
+				if(pandora)
+				{
+					ShowAction("Thumbs down - skipping...");
+					int r = PandoraRateCurrent(false);
+					CancelAction();
+					if(r < 0)
+						ErrorPrompt(PandoraError());
+					skip = true;
+				}
+			}
+			if(skip)
+			{
+				if(!mainWindow->Find(disabled))
+					mainWindow->Append(disabled);
+				mainWindow->SetState(STATE_DISABLED);
+				ShowAction("Next song...");
+				StopMPlayerFile(); // end this song
+				while(controlledbygui == 2) // wait for song to end
+					usleep(THREAD_SLEEP);
+				if(!FindNextFile(true))
+				{
+					CancelAction();
+					ErrorPrompt(PandoraError());
+				}
+				else
+					CancelAction();
+				mainWindow->Remove(disabled);
+				mainWindow->SetState(STATE_DEFAULT);
+			}
 			continue;
+		}
 
 		if(audiobarPlaylistBtn->GetState() == STATE_CLICKED)
 		{
@@ -4441,6 +4535,12 @@ done:
 	{
 		mainWindow->Remove(&playlistAddBtn);
 		mainWindow->Remove(&playlistResetBtn);
+	}
+	else if(menu == MENU_BROWSE_ONLINEMEDIA)
+	{
+		mainWindow->Remove(&pandoraUpBtn);
+		mainWindow->Remove(&pandoraDownBtn);
+		audiobarForwardBtn->SetVisible(false);
 	}
 
 	if(guiShutdown)
@@ -5869,6 +5969,8 @@ static void MenuSettingsOnlineMedia()
 	else
 		sprintf(options.name[i++], nulo);
 	sprintf(options.name[i++], "Banner Screensaver");
+	sprintf(options.name[i++], "Pandora Email");
+	sprintf(options.name[i++], "Pandora Password");
 
 	options.length = i;
 
@@ -5979,6 +6081,22 @@ static void MenuSettingsOnlineMedia()
 				if(WiiSettings.onlineBanners > 1)
 					WiiSettings.onlineBanners = 0;
 				break;
+			case 5:
+				OnScreenKeyboard(WiiSettings.pandoraEmail, sizeof(WiiSettings.pandoraEmail) - 1);
+				PandoraSignOut(); // sign in again with the new details
+				break;
+			case 6:
+			{
+				char pw[128] = {0}; // start empty: the saved password is never shown
+				OnScreenKeyboard(pw, sizeof(pw) - 1);
+				if(pw[0])
+				{
+					snprintf(WiiSettings.pandoraPassword, sizeof(WiiSettings.pandoraPassword), "%s", pw);
+					PandoraSignOut();
+				}
+				memset(pw, 0, sizeof(pw));
+				break;
+			}
 		}
 
 		if(ret >= 0 || firstRun)
@@ -6016,6 +6134,8 @@ static void MenuSettingsOnlineMedia()
 			}
 			//sprintf (options.value[3], "%d", WiiSettings.anisonfmQuality);
 			sprintf(options.value[4], "%s", WiiSettings.onlineBanners ? "On" : "Off");
+			snprintf(options.value[5], 60, "%s", WiiSettings.pandoraEmail[0] ? WiiSettings.pandoraEmail : "(not set)");
+			sprintf(options.value[6], "%s", WiiSettings.pandoraPassword[0] ? "********" : "(not set)");
 			optionBrowser.TriggerUpdate();
 		}
 
@@ -7389,6 +7509,22 @@ static void AudioNowPlayingCallback(void *ptr)
 		}
 		//if(wiitls_is_http_url(loadedFile)) //use to limit
 		artTimer = 0;
+	}
+
+	// Tim's build: Pandora sends the song details with the song
+	{
+		static PandoraSong ps; // static: only the GUI thread runs this
+		if(PandoraSongInfo(loadedFile, &ps))
+		{
+			nowPlayingSet = true;
+			audiobarNowPlaying[1]->SetText(ps.title);
+			audiobarNowPlaying[2]->SetText(ps.artist);
+			static char line[200];
+			snprintf(line, sizeof(line), "%s%s%s", ps.album, ps.album[0] && ps.rating ? "  -  " : "",
+				ps.rating ? "Thumbs up" : "");
+			audiobarNowPlaying[3]->SetText(line[0] ? line : NULL);
+			return;
+		}
 	}
 
 	// display ICY data

@@ -336,7 +336,8 @@ static bool IsLiveStream(const char *ctype, bool icy)
  * http_request
  * Retrieves the specified URL, and stores it in the specified file or buffer
  ***************************************************************************/
-static u32 http_request(char *url, FILE *hfile, char *buffer, u32 maxsize, bool silent, int total_redirects)
+static u32 http_request(char *url, FILE *hfile, char *buffer, u32 maxsize, bool silent, int total_redirects,
+	const char *post = NULL, bool verify = false)
 {
 	u32 res = 0;
 	char *http_host=NULL;
@@ -388,7 +389,16 @@ static u32 http_request(char *url, FILE *hfile, char *buffer, u32 maxsize, bool 
 		return 0;
 	}
 
-	if (https && wiitls_attach(s, http_host, TCP_BLOCK_RECV_TIMEOUT) < 0)
+	if (verify && !https) // a checked request must never fall back to plain http
+	{
+		wiitls_close(s);
+		free(http_path);
+		free(http_host);
+		return 0;
+	}
+
+	if (https && (verify ? wiitls_attach_verified(s, http_host, TCP_BLOCK_RECV_TIMEOUT)
+			: wiitls_attach(s, http_host, TCP_BLOCK_RECV_TIMEOUT)) < 0)
 	{
 		wiitls_close(s);
 		free(http_path);
@@ -401,12 +411,20 @@ static u32 http_request(char *url, FILE *hfile, char *buffer, u32 maxsize, bool 
 	request = (char*) malloc(1024);
 	r = request;
 
-	r += sprintf(r, "GET %s HTTP/1.1\r\n", http_path);
+	r += sprintf(r, "%s %s HTTP/1.1\r\n", post ? "POST" : "GET", http_path);
 	r += sprintf(r, "Host: %s\r\n", http_host);
 	r += sprintf(r, "User-Agent: %s/%s (IOS%d)\r\n", APPNAME, APPVERSION, IOS_GetVersion());
+	if (post)
+	{
+		r += sprintf(r, "Content-Type: application/x-www-form-urlencoded\r\n");
+		r += sprintf(r, "Content-Length: %d\r\n", (int)strlen(post));
+		r += sprintf(r, "Connection: close\r\n");
+	}
 	r += sprintf(r, "Cache-Control: no-cache\r\n\r\n");
 
 	res = tcp_write(s, (u8 *) request, strlen(request));
+	if (res > 0 && post && post[0])
+		res = tcp_write(s, (const u8 *) post, strlen(post));
 
 	free(request);
 	free(http_path);
@@ -460,7 +478,7 @@ static u32 http_request(char *url, FILE *hfile, char *buffer, u32 maxsize, bool 
 
 		if((http_status == 301 || http_status == 302) && redirect[0] != 0 && total_redirects < 5)  //only 5 redirects allowed
 		{
-			u32 ret = http_request(redirect, hfile, buffer, maxsize, silent, total_redirects+1);
+			u32 ret = http_request(redirect, hfile, buffer, maxsize, silent, total_redirects+1, post, verify);
 			free(redirect);
 			return ret; 
 		}
@@ -592,4 +610,23 @@ static u32 http_request(char *url, FILE *hfile, char *buffer, u32 maxsize, bool 
 u32 http_request(char *url, FILE *hfile, char *buffer, u32 maxsize, bool silent)
 {
 	return http_request(url, hfile, buffer, maxsize, silent, 0);
+}
+
+/****************************************************************************
+ * http_post (Tim's build)
+ * POSTs body to an https address over a certificate-checked connection and
+ * reads the reply into buffer (NUL-terminated). Returns the reply length,
+ * 0 on failure (wiitls_last_error() says why when the connection failed).
+ ***************************************************************************/
+extern "C" u32 http_post(const char *url, const char *body, char *buffer, u32 maxsize)
+{
+	if(!url || !buffer || maxsize < 2)
+		return 0;
+	char *u = strdup(url);
+	if(!u)
+		return 0;
+	u32 n = http_request(u, NULL, buffer, maxsize - 1, true, 0, body ? body : "", true);
+	free(u);
+	buffer[n < maxsize ? n : maxsize - 1] = 0;
+	return n;
 }

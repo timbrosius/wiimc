@@ -19,6 +19,8 @@
 #include "wiimc.h"
 #include "utils/mem2_manager.h"
 #include "utils/jmemsrc.h"
+#include "utils/http.h"
+#include "pandoraui.h"
 
 bool artSaverFullRes = false; // read by DecodeJPEG: keep covers at full resolution (up to 640 px)
 
@@ -449,7 +451,9 @@ void GuiArtSaver::Poll()
 	file[sizeof(file)-1] = 0;
 	u64 now = gettime();
 
-	if(IsStream(file))
+	static PandoraSong ps;
+	bool pandora = PandoraSongInfo(file, &ps); // Pandora songs have covers: shown like music
+	if(IsStream(file) && !pandora)
 	{
 		PollStream(file);
 		return;
@@ -523,6 +527,33 @@ void GuiArtSaver::Poll()
 			pendingTitle[255] = 0;
 			char *dot = strrchr(pendingTitle, '.');
 			if(dot) *dot = 0;
+		}
+	}
+	else if(pandora)
+	{
+		snprintf(pendingTitle, sizeof(pendingTitle), "%s", ps.title);
+		snprintf(pendingArtist, sizeof(pendingArtist), "%s", ps.artist);
+		snprintf(pendingAlbum, sizeof(pendingAlbum), "%s", ps.album);
+
+		if(mode != ART_VIS && ps.coverArt[0])
+		{
+			const u32 maxCover = 1024*1024;
+			char *buf = (char *)malloc(maxCover);
+			u32 len = buf ? http_request(ps.coverArt, NULL, buf, maxCover, true) : 0;
+			const u8 *img = (const u8 *)buf;
+			if(len > 8 && img[0] == 0xFF && img[1] == 0xD8)
+			{
+				int w = 0, h = 0;
+				artSaverFullRes = true;
+				u8 *r = DecodeJPEG(img, len, &w, &h, dst);
+				artSaverFullRes = false;
+				if(r && w > 0 && h > 0 && w <= ARTSAVER_MAX_SIZE && h <= ARTSAVER_MAX_SIZE)
+				{
+					DCFlushRange(dst, SLOT_BYTES);
+					pendingArt.data = dst; pendingArt.w = w; pendingArt.h = h;
+				}
+			}
+			free(buf);
 		}
 	}
 	pendingReady = true;
@@ -851,7 +882,7 @@ void GuiArtSaver::DrawArt(u8 *data, int w, int h, u8 *bl, u8 a, float panMs)
 
 bool GuiArtSaver::UseVis()
 {
-	return mode == ART_VIS || IsStream(loadedFile);
+	return mode == ART_VIS || (IsStream(loadedFile) && !PandoraIsSong(loadedFile));
 }
 
 // Spectrum bars with falling peak caps and a faint reflection, over a dark
