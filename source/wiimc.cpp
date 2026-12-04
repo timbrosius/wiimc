@@ -1118,7 +1118,9 @@ int main(int argc, char *argv[])
 	SYS_SetResetCallback(ResetCB);
 	
 	// Tim's build: a crash screen stays for 10 minutes (was 8 seconds) so it can be
-	// photographed; the console's Reset button leaves it at once
+	// photographed; the console's Reset button leaves it at once.
+	// TEMPORARY, for troubleshooting: set back to 8 once Tim is comfortable with this
+	// version (see claude/wiimc-release-checklist.md in the project).
 	__exception_setreload(600);
 
 	// path sent by the plugin's argument
