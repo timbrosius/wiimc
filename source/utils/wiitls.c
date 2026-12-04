@@ -6,10 +6,12 @@
  * https support: TLS on top of the Wii's sockets, using BearSSL
  * (source/bearssl, MIT licence).
  *
- * Certificates are not checked yet: the connection is encrypted, but the
- * server is not proven to be who it says it is. That is fine for radio and
- * media files; it must change (trust anchors on the SD card + clock) before
- * anything sends a password.
+ * Two kinds of connection:
+ * - wiitls_attach: encrypted, certificate not checked. Used for radio and
+ *   media files, so a wrong Wii clock can't stop playback.
+ * - wiitls_attach_verified: the server's certificate chain is checked
+ *   against the Mozilla root set (wiitls_roots.c), its name and the Wii's
+ *   date. Required for anything that sends a password (Pandora).
  ***************************************************************************/
 
 #include <stdio.h>
@@ -21,6 +23,7 @@
 
 #include "bearssl.h"
 #include "wiitls.h"
+#include "wiitls_roots.h"
 
 #ifdef GEKKO
 #include <gccore.h>
@@ -256,6 +259,10 @@ static const char *describe(int err)
 	}
 	switch(err)
 	{
+		case BR_ERR_X509_EXPIRED: return "Certificate out of date - check the Wii's date and time in Wii Settings";
+		case BR_ERR_X509_NOT_TRUSTED: return "Server's certificate is not from a trusted authority";
+		case BR_ERR_X509_BAD_SERVER_NAME: return "Server's certificate is for a different site";
+		case BR_ERR_X509_TIME_UNKNOWN: return "The Wii's clock is not set";
 		case BR_ERR_IO: return "Secure connection dropped";
 		case BR_ERR_UNSUPPORTED_VERSION:
 		case BR_ERR_BAD_VERSION: return "Server requires a TLS version the Wii does not support";
@@ -358,7 +365,7 @@ static void gather_entropy(unsigned char out[32], int fd)
  * Public functions
  ***************************************************************************/
 
-int wiitls_attach(int fd, const char *host, int timeout_ms)
+static int attach(int fd, const char *host, int timeout_ms, int verify)
 {
 	tls_session *s;
 	tls_session *old;
@@ -384,9 +391,26 @@ int wiitls_attach(int fd, const char *host, int timeout_ms)
 	s->fd = fd;
 	s->timeout_ms = timeout_ms > 0 ? timeout_ms : 15000;
 
-	br_ssl_client_init_full(&s->cc, &s->xm, NULL, 0);
-	s->xc.vtable = &x509_noverify_vtable;
-	br_ssl_engine_set_x509(&s->cc.eng, &s->xc.vtable);
+	if(verify)
+	{
+		// days since 1 Jan of year 0 (719528 up to 1970) and seconds into the day.
+		// The Wii clock keeps local time, not UTC; a few hours off doesn't matter here.
+		time_t now = time(NULL);
+		br_ssl_client_init_full(&s->cc, &s->xm, wiitls_roots, wiitls_roots_num);
+		if(now < 1700000000) // before Nov 2023: clock not set
+		{
+			set_error(describe(BR_ERR_X509_TIME_UNKNOWN), BR_ERR_X509_TIME_UNKNOWN);
+			free(s);
+			return -1;
+		}
+		br_x509_minimal_set_time(&s->xm, (uint32_t)(now / 86400) + 719528, (uint32_t)(now % 86400));
+	}
+	else
+	{
+		br_ssl_client_init_full(&s->cc, &s->xm, NULL, 0);
+		s->xc.vtable = &x509_noverify_vtable;
+		br_ssl_engine_set_x509(&s->cc.eng, &s->xc.vtable);
+	}
 	br_ssl_engine_set_buffer(&s->cc.eng, s->iobuf, sizeof(s->iobuf), 0);
 
 	gather_entropy(seed, fd);
@@ -430,6 +454,16 @@ int wiitls_attach(int fd, const char *host, int timeout_ms)
 		return -1;
 	}
 	return 0;
+}
+
+int wiitls_attach(int fd, const char *host, int timeout_ms)
+{
+	return attach(fd, host, timeout_ms, 0);
+}
+
+int wiitls_attach_verified(int fd, const char *host, int timeout_ms)
+{
+	return attach(fd, host, timeout_ms, 1);
 }
 
 int wiitls_is_tls(int fd)

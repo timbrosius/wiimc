@@ -24,6 +24,10 @@ extern "C" {
  * stays open on failure; the caller closes it. */
 int wiitls_attach(int fd, const char *host, int timeout_ms);
 
+/* Same, but the server's certificate is checked (trusted root, site name,
+ * dates). Use for anything that sends a password. Needs the Wii's date set. */
+int wiitls_attach_verified(int fd, const char *host, int timeout_ms);
+
 /* 1 if fd is a TLS socket */
 int wiitls_is_tls(int fd);
 
