@@ -23,6 +23,7 @@ typedef struct
 	char token[64];
 	int isQuickMix;   // "Shuffle" station
 	double lastPlayed; // when Pandora says it was last played (ms since 1970); 0 if it doesn't say
+	double created;    // when the station was made (ms since 1970); 0 if Pandora doesn't say
 } PandoraStation;
 
 typedef struct
@@ -48,6 +49,10 @@ void PandoraLogout(void);
 //! Station list in Pandora's order, Shuffle first if present.
 //! *list is malloc'd; free() it. Returns the count, -1 on failure.
 int PandoraGetStations(PandoraStation **list);
+
+// If set, the station list as Pandora sent it is also written to this file each time it is
+// read (to see what Pandora tells us about each station, e.g. for ordering the list).
+void PandoraSetStationDump(const char *path);
 
 //! Puts the list in "most recently played first" order, Shuffle staying on top.
 //! Uses Pandora's own last-played times when it sends them. Otherwise uses

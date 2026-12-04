@@ -289,10 +289,34 @@ static const char *describe(int err)
  * A socket registered here is switched to non-blocking, and send/recv on it
  * wait for data themselves, but only for so long.
  ***************************************************************************/
+// Counters for the stream log (streamlog.cpp). Plain adds from several threads: a rare
+// lost update does not matter for a once-a-minute report.
+static volatile unsigned stat_player_bytes = 0; // received on the player's sockets
+static volatile unsigned stat_other_bytes = 0;  // received over https by everything else
+static volatile unsigned stat_wait_ms = 0;      // time the player waited for data to arrive
+static volatile unsigned stat_timeouts = 0;     // waits that ran into the time limit
+
+void wiitls_stats(unsigned *player_bytes, unsigned *other_bytes, unsigned *wait_ms, unsigned *timeouts)
+{
+	if(player_bytes) *player_bytes = stat_player_bytes;
+	if(other_bytes) *other_bytes = stat_other_bytes;
+	if(wait_ms) *wait_ms = stat_wait_ms;
+	if(timeouts) *timeouts = stat_timeouts;
+}
+
 #define MAX_TIMED 8
 typedef struct { int used; int fd; int ms; unsigned gen; } timed_socket;
 static timed_socket timed[MAX_TIMED];
 static unsigned timed_gen = 0;
+
+int wiitls_timed_count(void) // sockets with a time limit right now (stream log)
+{
+	int i, n = 0;
+	for(i = 0; i < MAX_TIMED; i++)
+		if(timed[i].used)
+			n++;
+	return n;
+}
 
 // time limit for fd in ms, 0 if it has none. *gen changes when the socket is closed or reused.
 static int timed_get(int fd, unsigned *gen)
@@ -333,6 +357,17 @@ int wiitls_set_timeout(int fd, int ms)
 	for(i = 0; slot < 0 && i < MAX_TIMED; i++)
 		if(!timed[i].used)
 			slot = i;
+	if(slot < 0)
+	{
+		// Table full. The player has one or two sockets open at a time, so the rest are
+		// left-overs from sockets that were closed some other way: take the oldest. (Without
+		// this the new socket would stay non-blocking with no time limit, and every read on
+		// it would fail at once.)
+		slot = 0;
+		for(i = 1; i < MAX_TIMED; i++)
+			if((int)(timed[i].gen - timed[slot].gen) < 0)
+				slot = i;
+	}
 	if(slot >= 0)
 	{
 		timed[slot].used = 1;
@@ -735,9 +770,16 @@ int wiitls_recv(int fd, void *buf, int len, unsigned int flags)
 			{
 				r = PLAT_RECV(fd, buf, len);
 				if(!PLAT_WOULDBLOCK(r))
+				{
+					if(r > 0)
+						stat_player_bytes += r;
+					stat_wait_ms += now_ms() - start;
 					return r;
+				}
 				if(now_ms() - start >= (unsigned)ms)
 				{
+					stat_wait_ms += now_ms() - start;
+					stat_timeouts++;
 					set_error("The server stopped sending data", 0);
 					return -1;
 				}
@@ -759,11 +801,21 @@ int wiitls_recv(int fd, void *buf, int len, unsigned int flags)
 		return 0;
 	}
 
-	r = br_sslio_read(&s->ioc, buf, (size_t)len);
-	if(r > 0)
 	{
-		release(s);
-		return r;
+		unsigned start = now_ms();
+		int player = timed_get(fd, NULL) > 0; // the player's sockets have a time limit set
+		r = br_sslio_read(&s->ioc, buf, (size_t)len);
+		if(player)
+			stat_wait_ms += now_ms() - start; // includes decrypting, which is small next to waiting
+		if(r > 0)
+		{
+			if(player)
+				stat_player_bytes += r;
+			else
+				stat_other_bytes += r;
+			release(s);
+			return r;
+		}
 	}
 
 	// The engine has stopped. A server that simply closes the connection at

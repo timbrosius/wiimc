@@ -54,6 +54,11 @@ int wiitls_resolve(const char *host, unsigned int *addr);
 /* Forgets the remembered answer for host (call when connecting to it failed). */
 void wiitls_resolve_forget(const char *host);
 
+// Counters since start-up, for the stream log: bytes received by the player, bytes received
+// over https by everything else, milliseconds the player waited for data, waits that timed out.
+void wiitls_stats(unsigned *player_bytes, unsigned *other_bytes, unsigned *wait_ms, unsigned *timeouts);
+int wiitls_timed_count(void); // player sockets open (or left over) right now
+
 /* Short description of the last TLS failure, "" if none. */
 const char *wiitls_last_error(void);
 void wiitls_clear_error(void);

@@ -204,6 +204,7 @@ static char *partitionlabel=NULL;
 static char partitionlabelplaying[50];
 
 static int enable_restore_points=1;
+int wii_low_cache_events=0; // Tim's build: times playback paused to refill the buffer (stream log)
 static int end_film_error=0;
 static int end_film_played=0; // the file that just ended had been opened
 static int end_film_retry=0;  // files in a row that ended with a read error (or would not open after one)
@@ -4623,6 +4624,7 @@ total_time_usage_start=GetTimer();
 	if (mpctx->osd_function != OSD_PAUSE && stream_cache_size > 0.0 && stream_cache_min_percent> 1.0 && cache_fill_status<6.0 && cache_fill_status>=0.0)
 	{
 		pause_low_cache=1;
+		wii_low_cache_events++;
 		mpctx->osd_function = OSD_PAUSE;
 	}
 	else if (mpctx->osd_function == OSD_PAUSE)

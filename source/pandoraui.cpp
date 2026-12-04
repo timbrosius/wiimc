@@ -36,6 +36,13 @@ static void Init()
 	if(netLock == LWP_MUTEX_NULL) LWP_MutexInit(&netLock, false);
 	if(infoLock == LWP_MUTEX_NULL) LWP_MutexInit(&infoLock, false);
 	PandoraSetTransportError(http_last_error);
+
+	if(appPath[0])
+	{
+		char path[1100];
+		snprintf(path, sizeof(path), "%s/pandora_stations.txt", appPath);
+		PandoraSetStationDump(path);
+	}
 }
 
 // Waits for the Wii's network like the radio stations do ("Initializing network...",

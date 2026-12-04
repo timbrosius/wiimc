@@ -25,6 +25,7 @@
 
 #include "libwiigui/gui.h"
 #include "menu.h"
+#include "streamlog.h"
 #include "wiimc.h"
 #include "settings.h"
 #include "fileop.h"
@@ -1688,6 +1689,7 @@ static void *GuiThread (void *arg)
 		}
 
 		CheckSleepTimer();
+		StreamLogPoll(); // once a second: how is the internet stream doing (streamlog.txt)
 
 		if(userInput[0].wpad->btns_d & (WPAD_BUTTON_HOME | WPAD_CLASSIC_BUTTON_HOME) ||
 				userInput[0].pad.btns_d & PAD_BUTTON_START || userInput[0].cpad.data.down & CTR_BUTTON_START)
@@ -4639,10 +4641,14 @@ static void MenuBrowse(int menu)
 				pandoraDownBtn.SetVisible(pandora);
 			}
 
-			if(audiobarForwardBtn->IsVisible() != pandora)
+			// The skip button: there, lit and working while a Pandora song plays. (Until tim28
+			// the queue code further down switched it off again on every pass, because the
+			// music queue is empty here: it showed greyed out and did not react.)
+			if(audiobarForwardBtn->IsVisible() != pandora || (pandora && audiobarForwardBtn->GetAlpha() != 255))
 			{
 				audiobarForwardBtn->SetVisible(pandora);
 				audiobarForwardBtn->SetState(pandora ? STATE_DEFAULT : STATE_DISABLED);
+				audiobarForwardBtn->SetAlpha(pandora ? 255 : 128);
 			}
 			if(audiobarForwardBtn->GetState() == STATE_CLICKED)
 			{
@@ -4754,7 +4760,11 @@ static void MenuBrowse(int menu)
 			UpdateAudiobarModeBtn();
 		}
 
-		if(browserMusic.numEntries > 0)
+		if(menu == MENU_BROWSE_ONLINEMEDIA)
+		{
+			// Online: the forward button is Pandora's skip, looked after above
+		}
+		else if(browserMusic.numEntries > 0)
 		{
 			if(browserMusic.numEntries == 1)
 			{

@@ -435,6 +435,29 @@ static double TimeField(cJSON *obj, const char *key)
 	return 0;
 }
 
+static char stationDump[1100] = "";
+
+void PandoraSetStationDump(const char *path)
+{
+	snprintf(stationDump, sizeof(stationDump), "%s", path ? path : "");
+}
+
+static int InRecent(const char *token, const char *recent)
+{
+	size_t len = strlen(token);
+	const char *p = recent;
+	while(p && *p && len > 0)
+	{
+		const char *end = strchr(p, ',');
+		size_t l = end ? (size_t)(end - p) : strlen(p);
+		if(l == len && strncmp(p, token, len) == 0)
+			return 1;
+		p += l;
+		if(*p == ',') p++;
+	}
+	return 0;
+}
+
 void PandoraOrderStations(PandoraStation *list, int count, const char *recent)
 {
 	if(!list || count < 2)
@@ -472,6 +495,22 @@ void PandoraOrderStations(PandoraStation *list, int count, const char *recent)
 	}
 	else if(recent)
 	{
+		// Stations made in the last two weeks and not yet played on this console come first,
+		// newest first: a station just added on the phone is then at the top of the list
+		// (Pandora does not tell this interface when a station was last played anywhere).
+		double fresh = ((double)time(NULL) - 14*24*3600.0) * 1000.0;
+		for(;;)
+		{
+			int best = -1;
+			for(int i = 0; i < count; i++)
+				if(!used[i] && list[i].created > fresh && !InRecent(list[i].token, recent) &&
+					(best < 0 || list[i].created > list[best].created))
+					best = i;
+			if(best < 0)
+				break;
+			out[n++] = list[best]; used[best] = 1;
+		}
+
 		// stations played on this console, newest first
 		const char *p = recent;
 		while(*p)
@@ -564,8 +603,24 @@ int PandoraGetStations(PandoraStation **list)
 		st->lastPlayed = 0;
 		for(int k = 0; names[k] && st->lastPlayed <= 0; k++)
 			st->lastPlayed = TimeField(s, names[k]);
+		st->created = TimeField(s, "dateCreated");
 		if(st->token[0])
 			count++;
+	}
+
+	if(stationDump[0]) // the list as Pandora sent it, for a look at what it tells us
+	{
+		char *txt = cJSON_Print(stations);
+		if(txt)
+		{
+			FILE *f = fopen(stationDump, "w");
+			if(f)
+			{
+				fputs(txt, f);
+				fclose(f);
+			}
+			free(txt);
+		}
 	}
 	cJSON_Delete(root);
 
