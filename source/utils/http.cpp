@@ -141,7 +141,6 @@ static s32 tcp_socket(void)
 
 static s32 tcp_connect(char *host, const u16 port)
 {
-	struct hostent *hp;
 	struct sockaddr_in sa;
 	struct in_addr val;
 	s32 s, res;
@@ -165,15 +164,15 @@ static s32 tcp_connect(char *host, const u16 port)
 	}
 	else
 	{
-		hp = net_gethostbyname (host);
-		if (!hp || !(hp->h_addrtype == PF_INET))
+		// one lookup at a time across all threads, with a few tries (see wiitls.c)
+		unsigned int addr = 0;
+		if (wiitls_resolve(host, &addr) < 0)
 		{
 			net_close(s); // was leaked, and errno could be 0 (a valid socket number)
 			Stage("couldn't look up %.60s (DNS)", host);
 			return -1;
 		}
-
-		memcpy((char *) &sa.sin_addr, hp->h_addr_list[0], hp->h_length);
+		sa.sin_addr.s_addr = addr;
 	}
 
 	t1=ticks_to_secs(gettime());
@@ -187,6 +186,7 @@ static s32 tcp_connect(char *host, const u16 port)
 	if(res != -EISCONN)
 	{		
 		net_close(s);
+		wiitls_resolve_forget(host); // the remembered address may be the problem
 		Stage("couldn't connect to %.60s (code %d)", host, res);
 		return -1;
 	}

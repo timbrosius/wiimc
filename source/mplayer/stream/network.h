@@ -47,6 +47,9 @@ int wiitls_send(int fd, const void *buf, int len, unsigned int flags);
 int wiitls_recv(int fd, void *buf, int len, unsigned int flags);
 int wiitls_close(int fd);
 int wiitls_socket(int domain, int type, int protocol);
+int wiitls_set_timeout(int fd, int ms);
+int wiitls_resolve(const char *host, unsigned int *addr);
+void wiitls_resolve_forget(const char *host);
 #define send(a, b, c, d) wiitls_send(a, b, c, d)
 #define recv(a, b, c, d) wiitls_recv(a, b, c, d)
 #define select(a, b, c, d, e) net_select(a, b, c, d, e)

@@ -11,6 +11,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "pandora.h"
 #include "blowfish.h"
@@ -226,7 +227,19 @@ static cJSON *Call(const char *query, cJSON *body, int encrypt, cJSON **result)
 		return NULL;
 	}
 
-	unsigned n = transport(url, post, reply, REPLY_MAX);
+	// A request that never reached Pandora or got no answer is tried again: on the Wii
+	// the first try after start-up often fails (name lookup, a connection that stalls)
+	// and the next one works. Up to 3 tries, none started later than 45 s after the first.
+	unsigned n = 0;
+	time_t began = time(NULL);
+	for(int attempt = 0; attempt < 3; attempt++)
+	{
+		n = transport(url, post, reply, REPLY_MAX);
+		if(n != 0 || time(NULL) - began >= 45)
+			break;
+		if(attempt < 2)
+			usleep(1500000);
+	}
 	free(post);
 
 	if(n == 0)

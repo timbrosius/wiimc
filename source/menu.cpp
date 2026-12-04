@@ -48,14 +48,11 @@ u32 getipbyname(char *domain)
 {
 	//Care should be taken when using net_gethostbyname,
 	//it returns a static buffer which makes it not threadsafe
-	struct hostent *host = net_gethostbyname(domain);
-
-	if(host == NULL) {
+	// Tim's build: wiitls_resolve() takes turns between threads and retries
+	unsigned int ip = 0;
+	if(wiitls_resolve(domain, &ip) < 0)
 		return 0;
-	}
-
-	u32 *ip = (u32*)host->h_addr_list[0];
-	return *ip;
+	return ip;
 }
 
 #define THREAD_SLEEP 	200

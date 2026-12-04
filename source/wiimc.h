@@ -13,7 +13,7 @@
 
 #define APPNAME			"WiiMC"
 #define APPVERSION		"3.0.0"
-#define APPBUILD		"tim24-pandora" // Tim's build label, shown on the Credits screen and in hbc/meta.xml
+#define APPBUILD		"tim25-pandora" // Tim's build label, shown on the Credits screen and in hbc/meta.xml
 #define APPFOLDER		"wiimc"
 
 enum {

@@ -36,6 +36,7 @@
 #define PLAT_CLOSE(fd)			net_close(fd)
 #define PLAT_SOCKET(d, t, p)	net_socket(d, t, p)
 #define PLAT_WOULDBLOCK(r)		((r) == -EAGAIN || (r) == -EWOULDBLOCK)
+#define PLAT_NONBLOCK(fd)		net_fcntl(fd, F_SETFL, net_fcntl(fd, F_GETFL, 0) | 0x04) // IOS_O_NONBLOCK
 
 static mutex_t tls_mutex = LWP_MUTEX_NULL;
 static void lock(void)
@@ -53,6 +54,8 @@ static unsigned now_ms(void) { return (unsigned)ticks_to_millisecs(gettime()); }
 #include <pthread.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <fcntl.h>
+#include <netdb.h>
 
 static int plat_ret(int r) { return r < 0 ? -errno : r; }
 #define PLAT_SEND(fd, b, l)		plat_ret((int)send(fd, b, l, 0))
@@ -60,6 +63,7 @@ static int plat_ret(int r) { return r < 0 ? -errno : r; }
 #define PLAT_CLOSE(fd)			close(fd)
 #define PLAT_SOCKET(d, t, p)	socket(d, t, p)
 #define PLAT_WOULDBLOCK(r)		((r) == -EAGAIN || (r) == -EWOULDBLOCK)
+#define PLAT_NONBLOCK(fd)		fcntl(fd, F_SETFL, fcntl(fd, F_GETFL, 0) | O_NONBLOCK)
 
 static pthread_mutex_t tls_mutex = PTHREAD_MUTEX_INITIALIZER;
 static void lock(void) { pthread_mutex_lock(&tls_mutex); }
@@ -279,6 +283,179 @@ static const char *describe(int err)
 }
 
 /****************************************************************************
+ * Sockets with a time limit. A blocking recv on the Wii waits for ever when a
+ * server goes quiet, which hung the player and the "Loading..." screen with it.
+ * A socket registered here is switched to non-blocking, and send/recv on it
+ * wait for data themselves, but only for so long.
+ ***************************************************************************/
+#define MAX_TIMED 8
+typedef struct { int used; int fd; int ms; unsigned gen; } timed_socket;
+static timed_socket timed[MAX_TIMED];
+static unsigned timed_gen = 0;
+
+// time limit for fd in ms, 0 if it has none. *gen changes when the socket is closed or reused.
+static int timed_get(int fd, unsigned *gen)
+{
+	int i, ms = 0;
+	lock();
+	for(i = 0; i < MAX_TIMED; i++)
+		if(timed[i].used && timed[i].fd == fd)
+		{
+			ms = timed[i].ms;
+			if(gen) *gen = timed[i].gen;
+			break;
+		}
+	unlock();
+	return ms;
+}
+
+static void timed_drop(int fd)
+{
+	int i;
+	lock();
+	for(i = 0; i < MAX_TIMED; i++)
+		if(timed[i].used && timed[i].fd == fd)
+			timed[i].used = 0;
+	unlock();
+}
+
+int wiitls_set_timeout(int fd, int ms)
+{
+	int i, slot = -1;
+	tls_session *s;
+	if(fd < 0 || ms <= 0)
+		return -1;
+	lock();
+	for(i = 0; i < MAX_TIMED; i++)
+		if(timed[i].used && timed[i].fd == fd)
+			slot = i;
+	for(i = 0; slot < 0 && i < MAX_TIMED; i++)
+		if(!timed[i].used)
+			slot = i;
+	if(slot >= 0)
+	{
+		timed[slot].used = 1;
+		timed[slot].fd = fd;
+		timed[slot].ms = ms;
+		timed[slot].gen = ++timed_gen;
+		s = find(fd);
+		if(s)
+			s->timeout_ms = ms;
+	}
+	unlock();
+	if(slot < 0)
+		return -1; // table full: the socket is left as it was
+	PLAT_NONBLOCK(fd);
+	return 0;
+}
+
+/****************************************************************************
+ * Name lookups. net_gethostbyname() returns a shared static buffer, so two
+ * threads looking up names at once (player, cache, downloads, covers) can get
+ * each other's answer; it also fails now and then on the first try. One lookup
+ * at a time here, a few tries, and a short memory of recent answers.
+ ***************************************************************************/
+#define DNS_SLOTS 8
+#define DNS_KEEP_MS 300000
+#define DNS_TRIES 3
+typedef struct { int used; char host[100]; unsigned addr; unsigned when; } dns_entry;
+static dns_entry dns_cache[DNS_SLOTS];
+#ifdef GEKKO
+static mutex_t dns_mutex = LWP_MUTEX_NULL;
+static void dns_lock(void)
+{
+	lock(); // guards the creation of the mutex
+	if(dns_mutex == LWP_MUTEX_NULL)
+		LWP_MutexInit(&dns_mutex, false);
+	unlock();
+	LWP_MutexLock(dns_mutex);
+}
+static void dns_unlock(void) { LWP_MutexUnlock(dns_mutex); }
+#else
+static pthread_mutex_t dns_mutex = PTHREAD_MUTEX_INITIALIZER;
+static void dns_lock(void) { pthread_mutex_lock(&dns_mutex); }
+static void dns_unlock(void) { pthread_mutex_unlock(&dns_mutex); }
+#endif
+
+static int dns_query(const char *host, unsigned *addr)
+{
+#ifdef GEKKO
+	struct hostent *hp = net_gethostbyname(host);
+	if(!hp || hp->h_addrtype != PF_INET || hp->h_length != 4 || !hp->h_addr_list || !hp->h_addr_list[0])
+		return -1;
+#else
+	struct hostent *hp = gethostbyname(host);
+	if(!hp || hp->h_addrtype != AF_INET || hp->h_length != 4 || !hp->h_addr_list || !hp->h_addr_list[0])
+		return -1;
+#endif
+	memcpy(addr, hp->h_addr_list[0], 4);
+	return 0;
+}
+
+int wiitls_resolve(const char *host, unsigned int *addr)
+{
+	int i, t, slot = 0, found = -1;
+	unsigned now, oldest = 0;
+
+	if(!host || !host[0] || !addr || strlen(host) >= sizeof(dns_cache[0].host))
+		return -1;
+
+	dns_lock();
+	now = now_ms();
+	for(i = 0; i < DNS_SLOTS; i++)
+	{
+		if(dns_cache[i].used && now - dns_cache[i].when > DNS_KEEP_MS)
+			dns_cache[i].used = 0;
+		if(dns_cache[i].used && strcasecmp(dns_cache[i].host, host) == 0)
+			found = i;
+	}
+	if(found >= 0)
+	{
+		*addr = dns_cache[found].addr;
+		dns_unlock();
+		return 0;
+	}
+
+	for(t = 0; t < DNS_TRIES; t++)
+	{
+		if(dns_query(host, addr) == 0)
+			break;
+		if(t + 1 < DNS_TRIES)
+			usleep(500000);
+	}
+	if(t == DNS_TRIES)
+	{
+		dns_unlock();
+		return -1;
+	}
+
+	now = now_ms();
+	for(i = 0; i < DNS_SLOTS; i++) // a free slot, or else the oldest answer
+	{
+		if(!dns_cache[i].used) { slot = i; break; }
+		if(now - dns_cache[i].when >= oldest) { oldest = now - dns_cache[i].when; slot = i; }
+	}
+	dns_cache[slot].used = 1;
+	strcpy(dns_cache[slot].host, host);
+	dns_cache[slot].addr = *addr;
+	dns_cache[slot].when = now;
+	dns_unlock();
+	return 0;
+}
+
+void wiitls_resolve_forget(const char *host)
+{
+	int i;
+	if(!host)
+		return;
+	dns_lock();
+	for(i = 0; i < DNS_SLOTS; i++)
+		if(dns_cache[i].used && strcasecmp(dns_cache[i].host, host) == 0)
+			dns_cache[i].used = 0;
+	dns_unlock();
+}
+
+/****************************************************************************
  * Socket callbacks for BearSSL. They wait on non-blocking sockets (WiiMC's own
  * downloader uses those) so BearSSL always sees blocking behaviour.
  ***************************************************************************/
@@ -292,7 +469,7 @@ static int sock_read(void *ctx, unsigned char *buf, size_t len)
 		int r = PLAT_RECV(s->fd, buf, (int)len);
 		if(r > 0)
 			return r;
-		if(PLAT_WOULDBLOCK(r) && now_ms() - start < (unsigned)s->timeout_ms)
+		if(PLAT_WOULDBLOCK(r) && !s->dead && now_ms() - start < (unsigned)s->timeout_ms)
 		{
 			usleep(5000);
 			continue;
@@ -310,7 +487,7 @@ static int sock_write(void *ctx, const unsigned char *buf, size_t len)
 		int r = PLAT_SEND(s->fd, buf, (int)len);
 		if(r > 0)
 			return r;
-		if((r == 0 || PLAT_WOULDBLOCK(r)) && now_ms() - start < (unsigned)s->timeout_ms)
+		if((r == 0 || PLAT_WOULDBLOCK(r)) && !s->dead && now_ms() - start < (unsigned)s->timeout_ms)
 		{
 			usleep(5000);
 			continue;
@@ -435,6 +612,10 @@ static int attach(int fd, const char *host, int timeout_ms, int verify)
 		return -1;
 	}
 
+	i = timed_get(fd, NULL); // a socket with a time limit keeps it for its data
+	if(i > 0)
+		s->timeout_ms = i;
+
 	lock();
 	for(i = 0; i < MAX_SESSIONS; i++)
 	{
@@ -484,6 +665,32 @@ int wiitls_send(int fd, const void *buf, int len, unsigned int flags)
 
 	if(!s)
 	{
+		unsigned gen = 0, g2 = 0;
+		int ms = timed_get(fd, &gen);
+		if(ms > 0) // non-blocking socket with a time limit: send everything, waiting as needed
+		{
+			const unsigned char *p = (const unsigned char *)buf;
+			int sent = 0, r;
+			unsigned start = now_ms();
+			while(sent < len)
+			{
+				r = PLAT_SEND(fd, p + sent, len - sent);
+				if(r > 0)
+				{
+					sent += r;
+					start = now_ms();
+					continue;
+				}
+				if((r == 0 || PLAT_WOULDBLOCK(r)) && now_ms() - start < (unsigned)ms
+					&& timed_get(fd, &g2) > 0 && g2 == gen)
+				{
+					usleep(5000);
+					continue;
+				}
+				return sent > 0 ? sent : -1;
+			}
+			return sent;
+		}
 #ifdef GEKKO
 		return net_send(fd, buf, len, flags);
 #else
@@ -518,6 +725,26 @@ int wiitls_recv(int fd, void *buf, int len, unsigned int flags)
 
 	if(!s)
 	{
+		unsigned gen = 0, g2 = 0;
+		int ms = timed_get(fd, &gen);
+		if(ms > 0) // non-blocking socket with a time limit: wait for data, but not for ever
+		{
+			unsigned start = now_ms();
+			for(;;)
+			{
+				r = PLAT_RECV(fd, buf, len);
+				if(!PLAT_WOULDBLOCK(r))
+					return r;
+				if(now_ms() - start >= (unsigned)ms)
+				{
+					set_error("The server stopped sending data", 0);
+					return -1;
+				}
+				if(timed_get(fd, &g2) <= 0 || g2 != gen)
+					return -1; // closed by another thread while waiting
+				usleep(10000);
+			}
+		}
 #ifdef GEKKO
 		return net_recv(fd, buf, len, flags);
 #else
@@ -556,7 +783,9 @@ int wiitls_close(int fd)
 {
 	// no close_notify exchange: it would wait on the server
 	tls_session *s = take(fd);
-	int r = PLAT_CLOSE(fd); // also wakes up a thread blocked in recv on this socket
+	int r;
+	timed_drop(fd);
+	r = PLAT_CLOSE(fd); // also wakes up a thread blocked in recv on this socket
 	free(s);
 	return r;
 }
@@ -568,6 +797,7 @@ int wiitls_socket(int domain, int type, int protocol)
 	{
 		tls_session *s = take(fd);
 		free(s);
+		timed_drop(fd); // a new socket: forget a time limit left by an old one with this number
 	}
 	return fd;
 }

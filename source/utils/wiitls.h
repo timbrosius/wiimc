@@ -40,6 +40,20 @@ int wiitls_close(int fd);
 /* Replacement for net_socket(): forgets any stale TLS state for the new fd. */
 int wiitls_socket(int domain, int type, int protocol);
 
+/* Gives a connected socket (plain or TLS) a time limit: it becomes non-blocking,
+ * and wiitls_send/wiitls_recv on it wait for the other side at most ms
+ * milliseconds, then fail with -1 instead of waiting for ever.
+ * Returns 0, or -1 if it could not be set up (the socket is then unchanged). */
+int wiitls_set_timeout(int fd, int ms);
+
+/* Looks up a host name (IPv4, network byte order). One lookup at a time, a few
+ * tries, answers remembered for five minutes. Returns 0, or -1 if not found.
+ * Use this instead of net_gethostbyname(), which is not safe to call from
+ * two threads at once. */
+int wiitls_resolve(const char *host, unsigned int *addr);
+/* Forgets the remembered answer for host (call when connecting to it failed). */
+void wiitls_resolve_forget(const char *host);
+
 /* Short description of the last TLS failure, "" if none. */
 const char *wiitls_last_error(void);
 void wiitls_clear_error(void);

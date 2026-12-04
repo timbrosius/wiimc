@@ -157,6 +157,16 @@ connect2Server_with_af(char *host, int port, int af,int verb) {
 	{
 		if(verb) mp_msg(MSGT_NETWORK,MSGL_STATUS,MSGTR_MPDEMUX_NW_ResolvingHostForAF, host, af2String(af));
 
+#if defined(GEKKO)
+		// Tim's build: net_gethostbyname() is not safe to call from two threads at once
+		// (player, cache thread, downloads); wiitls_resolve() takes turns and retries.
+		(void)hp;
+		if( wiitls_resolve( host, (unsigned int *)our_s_addr ) < 0 ) {
+			if(verb) mp_msg(MSGT_NETWORK,MSGL_ERR,MSGTR_MPDEMUX_NW_CantResolv, af2String(af), host);
+			return TCP_ERROR_FATAL;
+		}
+	}
+#else
 #ifdef HAVE_GETHOSTBYNAME2
 		hp=(struct hostent*)gethostbyname2( host, af );
 #else
@@ -169,6 +179,7 @@ connect2Server_with_af(char *host, int port, int af,int verb) {
 
 		memcpy( our_s_addr, (void*)hp->h_addr_list[0], hp->h_length );
 	}
+#endif
 #if HAVE_WINSOCK2_H
 	else {
 		unsigned long addr = inet_addr(host);
@@ -219,9 +230,14 @@ connect2Server_with_af(char *host, int port, int af,int verb) {
 	if(ret != -EISCONN)
 	{		
 		closesocket(socket_server_fd);
+		wiitls_resolve_forget(host); // the remembered address may be the problem
 		return TCP_ERROR_PORT;
 	}
-	net_fcntl(socket_server_fd, F_SETFL, net_fcntl(socket_server_fd, F_GETFL, 0) & ~IOS_O_NONBLOCK);		
+	// Tim's build: the socket used to go back to blocking here, and a blocking read waits
+	// for ever when a server goes quiet: the player hung, and "Loading..." with it. It now
+	// stays non-blocking and wiitls makes reads and writes wait, but for 30 seconds at most.
+	if(wiitls_set_timeout(socket_server_fd, 30000) < 0)
+		net_fcntl(socket_server_fd, F_SETFL, net_fcntl(socket_server_fd, F_GETFL, 0) & ~IOS_O_NONBLOCK);
 #elif !HAVE_WINSOCK2_H
 	fcntl( socket_server_fd, F_SETFL, fcntl(socket_server_fd, F_GETFL) | O_NONBLOCK );
 #else
