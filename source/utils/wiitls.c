@@ -30,6 +30,7 @@
 #include <network.h>
 #include <ogc/lwp_watchdog.h>
 #include <unistd.h>
+#include <fcntl.h>
 
 #define PLAT_SEND(fd, b, l)		net_send(fd, b, l, 0)
 #define PLAT_RECV(fd, b, l)		net_recv(fd, b, l, 0)
