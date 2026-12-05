@@ -10,4 +10,7 @@
 
 void StreamLogPoll(); // call often (the GUI thread does); it does its work once a second
 
+// One more line in the log, from any thread (e.g. how a cover download went). printf style.
+void StreamLogNote(const char *fmt, ...);
+
 #endif

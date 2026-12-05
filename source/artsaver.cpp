@@ -43,6 +43,8 @@ bool artSaverFullRes = false; // read by DecodeJPEG: keep covers at full resolut
 #define COVER_TRIES 3
 #define COVER_WAIT_US 25000000 // a song that never gets going still gets its text after this
 
+#include "streamlog.h"
+
 extern char streamtitle[128]; // ICY data from the radio station (http.c)
 extern char streamname[128];
 
@@ -583,11 +585,13 @@ void GuiArtSaver::Poll()
 				pool = false;
 				buf = (char *)malloc(maxCover);
 			}
+			u64 t0 = gettime();
 			u32 len = buf ? http_request(ps.coverArt, NULL, buf, maxCover, true) : 0;
+			float took = diff_msec(t0, gettime()) / 1000.0f;
 			const u8 *img = (const u8 *)buf;
+			int w = 0, h = 0;
 			if(len > 8 && img[0] == 0xFF && img[1] == 0xD8)
 			{
-				int w = 0, h = 0;
 				artSaverFullRes = true;
 				u8 *r = DecodeJPEG(img, len, &w, &h, dst);
 				artSaverFullRes = false;
@@ -598,6 +602,19 @@ void GuiArtSaver::Poll()
 					got = true;
 				}
 			}
+			// for the stream log: how did this go?
+			if(got)
+				StreamLogNote("cover ok: %u kB in %.1f s, %dx%d, try %d, song at %d s", len/1024, took, w, h,
+					coverTries+1, (int)wiiGetTimePos());
+			else if(!buf)
+				StreamLogNote("cover FAILED: no memory for the download");
+			else if(len == 0)
+				StreamLogNote("cover FAILED: download gave nothing after %.1f s (%s), try %d, song at %d s", took,
+					http_last_error(), coverTries+1, (int)wiiGetTimePos());
+			else
+				StreamLogNote("cover FAILED: %u kB in %.1f s but not usable (starts %02X %02X, decoded %dx%d), try %d",
+					len/1024, took, img[0], img[1], w, h, coverTries+1);
+
 			if(pool) mem2_free(buf, MEM2_PICTURE);
 			else free(buf);
 

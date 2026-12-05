@@ -4,6 +4,7 @@
 #include <gccore.h>
 #include <ogc/lwp_watchdog.h>
 #include <stdio.h>
+#include <stdarg.h>
 #include <string.h>
 #include <time.h>
 #include <malloc.h>
@@ -13,6 +14,7 @@
 #include "streamlog.h"
 #include "utils/mem2_manager.h"
 #include "utils/wiitls.h"
+#include "pandoraui.h"
 
 extern "C" {
 extern float cache_fill_status;     // player's buffer, percent full; -1 when the whole file is in
@@ -35,15 +37,43 @@ static bool active = false;   // a stream was playing at the last look
 // since the last line
 static double lastPos = -1;
 static int stallSeconds = 0;  // seconds in which the song did not move on although it was playing
+static double lostSeconds = 0; // playing time that went missing (drop-outs), all told
+static u64 lastPosTick = 0;
+static char lastSong[1024] = "";
 static int pausedSeconds = 0;
 static float minFill = 1000;
 static unsigned baseBytes = 0, baseOther = 0, baseWait = 0, baseTimeouts = 0;
 static int baseLow = 0;
 
+static mutex_t logLock = LWP_MUTEX_NULL;
+
+static void AppendLocked(const char *text);
+
 static void Append(const char *text)
 {
 	if(appPath[0] == 0)
 		return;
+	if(logLock == LWP_MUTEX_NULL)
+		LWP_MutexInit(&logLock, false);
+	LWP_MutexLock(logLock);
+	AppendLocked(text);
+	LWP_MutexUnlock(logLock);
+}
+
+void StreamLogNote(const char *fmt, ...)
+{
+	char line[400];
+	int n = snprintf(line, sizeof(line), "note min=%d ", firstTick ? (int)(diff_sec(firstTick, gettime())/60) : 0);
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(line + n, sizeof(line) - n - 2, fmt, ap);
+	va_end(ap);
+	strcat(line, "\n");
+	Append(line);
+}
+
+static void AppendLocked(const char *text)
+{
 
 	char path[1100];
 	snprintf(path, sizeof(path), "%s/streamlog.txt", appPath);
@@ -71,6 +101,7 @@ static void Append(const char *text)
 		fprintf(f, "\n=== WiiMC %s started, log opened %s ===\n"
 			"min = minutes since WiiMC started; in = audio data received (kB); other = other downloads (kB, covers and so on);\n"
 			"wait = seconds the player waited for data; refill = times it paused to refill; stall = seconds the song stood still;\n"
+			"lost = seconds of music missing in total (sound that should have played but did not);\n"
 			"socks = player connections open; buf = lowest buffer level (percent; 'all' = whole song downloaded); mem = free memory (kB): main, gui, other, list, pictures\n",
 			APPBUILD, when);
 	}
@@ -99,14 +130,14 @@ static void WriteLine(const char *tag)
 
 	char line[512];
 	snprintf(line, sizeof(line),
-		"%s min=%d pos=%d/%d in=%u other=%u wait=%.1f refill=%d stall=%d paused=%d timeouts=%u socks=%d buf=%s mem=%u,%u,%u,%u,%u \"%s\"\n",
+		"%s min=%d pos=%d/%d in=%u other=%u wait=%.1f refill=%d stall=%d lost=%.1f paused=%d timeouts=%u socks=%d buf=%s mem=%u,%u,%u,%u,%u \"%s\"\n",
 		tag,
 		(int)(diff_sec(firstTick, gettime())/60),
 		(int)wiiGetTimePos(), (int)wiiGetTimeLength(),
 		(bytes - baseBytes)/1024, (other - baseOther)/1024,
 		(waitMs - baseWait)/1000.0,
 		wii_low_cache_events - baseLow,
-		stallSeconds, pausedSeconds,
+		stallSeconds, lostSeconds, pausedSeconds,
 		timeouts - baseTimeouts,
 		wiitls_timed_count(),
 		buf,
@@ -118,6 +149,7 @@ static void WriteLine(const char *tag)
 	baseBytes = bytes; baseOther = other; baseWait = waitMs; baseTimeouts = timeouts;
 	baseLow = wii_low_cache_events;
 	stallSeconds = 0;
+	lostSeconds = 0;
 	pausedSeconds = 0;
 	minFill = 1000;
 }
@@ -154,18 +186,53 @@ void StreamLogPoll()
 		baseTimeouts = t;
 		baseLow = wii_low_cache_events;
 		stallSeconds = pausedSeconds = 0;
+		lostSeconds = 0;
 		minFill = 1000;
 		lastPos = -1;
 		lastLine = now;
+		lastSong[0] = 0;
 	}
 
-	// once a second: is the song moving?
+	// a new song (or station): say what it is
+	if(strcmp(loadedFile, lastSong) != 0)
+	{
+		snprintf(lastSong, sizeof(lastSong), "%s", loadedFile);
+		lastPos = -1;
+
+		char host[80] = "";
+		const char *h = strstr(loadedFile, "://");
+		if(h)
+		{
+			snprintf(host, sizeof(host), "%s", h+3);
+			char *slash = strchr(host, '/');
+			if(slash) *slash = 0;
+		}
+		static PandoraSong ps; // only the GUI thread comes here
+		if(PandoraSongInfo(loadedFile, &ps))
+			StreamLogNote("song \"%s\" %s %d kbps, %d s, %s from %s, cover address: %s", loadedFileDisplay,
+				ps.format, ps.bitrate, ps.length, wiitls_is_https_url(loadedFile) ? "https" : "http", host,
+				ps.coverArt[0] ? "yes" : "NONE");
+		else
+			StreamLogNote("stream \"%s\" %s from %s", loadedFileDisplay,
+				wiitls_is_https_url(loadedFile) ? "https" : "http", host);
+	}
+
+	// once a second: is the song moving? Whatever part of the second the song did not
+	// advance is music that went missing.
 	double pos = wiiGetTimePos();
 	if(wiiIsPaused())
 		pausedSeconds++;
-	else if(lastPos >= 0 && pos >= lastPos && pos - lastPos < 0.5)
-		stallSeconds++;
+	else if(lastPos >= 0 && pos >= lastPos)
+	{
+		double wall = diff_msec(lastPosTick, now) / 1000.0;
+		double moved = pos - lastPos;
+		if(moved < 0.5)
+			stallSeconds++;
+		if(wall > 0 && wall < 5 && moved < wall - 0.15)
+			lostSeconds += wall - moved;
+	}
 	lastPos = pos;
+	lastPosTick = now;
 
 	if(cache_fill_status < minFill)
 		minFill = cache_fill_status;
