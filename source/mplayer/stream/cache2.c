@@ -117,6 +117,19 @@ typedef struct {
 
 float cache_fill_status=0;
 
+#ifdef GEKKO
+// Tim's build: figures for streamlog.txt
+int wii_cache_giveups = 0;     // times the player stopped waiting for data and ended the stream
+int wii_cache_empty_reads = 0; // reads from the network that brought nothing
+int wii_cache_ahead_kb(void)   // data read ahead of the player, in kB; -1 when no buffer is in use
+{
+	cache_vars_t *s = (cache_vars_t*)cachearg;
+	if(!s || stop_cache_thread)
+		return -1;
+	return (int)((s->max_filepos - s->read_filepos) / 1024);
+}
+#endif
+
 static void cache_flush(cache_vars_t *s)
 {
   s->offset= // FIXME!?
@@ -142,6 +155,7 @@ static int cache_read(cache_vars_t *s, unsigned char *buf, int size)
 	if(getWeird > 80) { //assume no longer playing audio
 		getWeird = 0;
 		getMESS = 1; //forces 3 loops to exit, allowing mplayer to still work
+		wii_cache_giveups++;
 	}
 	++getWeird;
 	
@@ -289,6 +303,7 @@ static int cache_fill(cache_vars_t *s)
 #ifdef GEKKO
   if(len==0) 
   {
+  	wii_cache_empty_reads++;
   	if(s->stream->error>0)
 	{
 		s->stream->error++; //count read error
@@ -537,6 +552,10 @@ int stream_enable_cache(stream_t *stream,int size,int min,int seek_limit){
   cache_vars_t* s;
 #ifdef GEKKO
   cache_fill_status=-1;
+  // Tim's build: a new stream never inherits the "stop waiting" flag from the one before.
+  // Left set, every read of the new stream returned nothing and it ended at once.
+  getMESS = 0;
+  getWeird = 0;
 #endif
   if (stream->flags & STREAM_NON_CACHEABLE) {
     //mp_msg(MSGT_CACHE,MSGL_STATUS,"\rThis stream is non-cacheable\n");

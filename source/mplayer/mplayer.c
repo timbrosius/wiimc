@@ -173,6 +173,7 @@ void wiiPause();
 void SetBufferingStatus(int s);
 void PauseAndGotoGUI();
 bool FindNextFile(bool load);
+bool wiiPandoraSongLoaded(void); // Tim's build
 void SetMPlayerSettings();
 bool StartDVDMotor();
 void SetLastDVDMotorTime();
@@ -3602,7 +3603,8 @@ if(end_film_error!=0 || (end_film_retry>0 && !end_film_played))
 else
   end_film_retry=0;
 
-if((end_film_error==0 && end_film_retry==0) || (controlledbygui==1 && end_film_retry<=3))
+// (a Pandora song that ended in an error, or never opened, also goes on to the next song)
+if((end_film_error==0 && end_film_retry==0) || (controlledbygui==1 && end_film_retry<=3) || (end_film_retry<=3 && wiiPandoraSongLoaded()))
 {
   if(!FindNextFile(true))
   controlledbygui = 1; // send control back to GUI

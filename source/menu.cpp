@@ -1685,7 +1685,15 @@ static void *GuiThread (void *arg)
 			//	wiiLoadFile("http://shirayuki.org:9200/", NULL);
 			//else
 			getMESS = 0;
-			wiiLoadFile(loadedFile, NULL);
+			// Tim's build: this rule reconnects a radio station 72 s after its stream ran dry.
+			// A Pandora song is a file, not a station: loading it again would start it over.
+			if(PandoraIsSong(loadedFile))
+				StreamLogNote("radio reconnect rule came due during a Pandora song: left alone");
+			else
+			{
+				StreamLogNote("reconnecting the stream (72 s after the player stopped waiting for data)");
+				wiiLoadFile(loadedFile, NULL);
+			}
 		}
 
 		CheckSleepTimer();

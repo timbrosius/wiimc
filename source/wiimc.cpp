@@ -42,6 +42,7 @@ char MPLAYER_CSSDIR[512];
 #include "mplayer/input/input.h"
 #include "mplayer/osdep/gx_supp.h"
 #include "pandoraui.h"
+#include "streamlog.h"
 
 bool want3DS = false;
 bool isReload = false;
@@ -405,6 +406,12 @@ BROWSERENTRY *VideoPlaylistGetNextShuffle()
 /****************************************************************************
  * MPlayer interface
  ***************************************************************************/
+// Tim's build: for MPlayer's end-of-file code - is the loaded file the current Pandora song?
+extern "C" bool wiiPandoraSongLoaded()
+{
+	return PandoraIsSong(loadedFile);
+}
+
 extern "C" bool FindNextFile(bool load)
 {
 	nowPlayingSet = false;
@@ -433,10 +440,41 @@ extern "C" bool FindNextFile(bool load)
 		return false;
 
 	// Tim's build: a Pandora song ended - play the station's next song
-	if(controlledbygui != 0 && PandoraIsSong(loadedFile))
+	// controlledbygui is still 0 here when the song never started (its connection failed while
+	// it was being opened). That used to stop the music for good; now the next song is tried,
+	// up to 3 more songs in a row.
+	if(PandoraIsSong(loadedFile))
 	{
+		static int notStarted = 0;
+		if(controlledbygui == 0)
+		{
+			notStarted++;
+			StreamLogNote("song did not start: \"%s\" (%d in a row)", loadedFileDisplay, notStarted);
+			if(notStarted > 3)
+			{
+				notStarted = 0;
+				StreamLogNote("stopped: 4 songs in a row did not start");
+				return false;
+			}
+			usleep(2000000); // give the connection a moment
+			if(controlledbygui == 2)
+				return false;
+		}
+		else
+			notStarted = 0;
+
 		if(!PandoraAdvance())
-			return false;
+		{
+			StreamLogNote("could not get the next song (%s), trying once more", PandoraError());
+			usleep(3000000);
+			if(controlledbygui == 2)
+				return false;
+			if(!PandoraAdvance())
+			{
+				StreamLogNote("stopped: could not get the next song (%s)", PandoraError());
+				return false;
+			}
+		}
 		nowPlayingSet = false; // the now-playing bar may have caught the old song meanwhile
 		if(load)
 			wiiLoadFile(loadedFile, NULL);

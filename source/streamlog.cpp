@@ -19,6 +19,9 @@
 extern "C" {
 extern float cache_fill_status;     // player's buffer, percent full; -1 when the whole file is in
 extern int wii_low_cache_events;    // times the player paused to refill its buffer
+extern int wii_cache_giveups;       // times the player stopped waiting for data and ended the stream
+extern int wii_cache_empty_reads;   // reads from the network that brought nothing
+int wii_cache_ahead_kb(void);       // data read ahead of the player (kB); -1 = no buffer in use
 bool wiiAudioOnly();
 bool wiiIsPaused();
 bool wiiIsPlaying();
@@ -41,7 +44,9 @@ static double lostSeconds = 0; // playing time that went missing (drop-outs), al
 static u64 lastPosTick = 0;
 static char lastSong[1024] = "";
 static int pausedSeconds = 0;
-static float minFill = 1000;
+static int minAhead = -1, maxAhead = -1; // data read ahead of the player (kB), lowest and highest this minute
+static int baseGive = 0, baseEmpty = 0;
+static double lastLen = 0;
 static unsigned baseBytes = 0, baseOther = 0, baseWait = 0, baseTimeouts = 0;
 static int baseLow = 0;
 
@@ -102,7 +107,8 @@ static void AppendLocked(const char *text)
 			"min = minutes since WiiMC started; in = audio data received (kB); other = other downloads (kB, covers and so on);\n"
 			"wait = seconds the player waited for data; refill = times it paused to refill; stall = seconds the song stood still;\n"
 			"lost = seconds of music missing in total (sound that should have played but did not);\n"
-			"socks = player connections open; buf = lowest buffer level (percent; 'all' = whole song downloaded); mem = free memory (kB): main, gui, other, list, pictures\n",
+			"socks = player connections open; ahead = audio data read ahead of the player (kB), lowest-highest in the minute (16 kB is one second at 128 kbps);\n"
+			"gaveup = times the player stopped waiting for data; empty = network reads that brought nothing; mem = free memory (kB): main, gui, other, list, pictures\n",
 			APPBUILD, when);
 	}
 	fputs(text, f);
@@ -118,19 +124,17 @@ static void WriteLine(const char *tag)
 	unsigned mem1 = (unsigned)mi.fordblks + ((u32)SYS_GetArena1Hi() - (u32)SYS_GetArena1Lo());
 
 	char buf[32];
-	if(minFill > 999)
+	if(maxAhead < 0)
 		strcpy(buf, "-");
-	else if(minFill < 0)
-		strcpy(buf, "all");
 	else
-		snprintf(buf, sizeof(buf), "%d", (int)minFill);
+		snprintf(buf, sizeof(buf), "%d-%d", minAhead, maxAhead);
 
 	char name[80];
 	snprintf(name, sizeof(name), "%s", loadedFileDisplay);
 
 	char line[512];
 	snprintf(line, sizeof(line),
-		"%s min=%d pos=%d/%d in=%u other=%u wait=%.1f refill=%d stall=%d lost=%.1f paused=%d timeouts=%u socks=%d buf=%s mem=%u,%u,%u,%u,%u \"%s\"\n",
+		"%s min=%d pos=%d/%d in=%u other=%u wait=%.1f refill=%d stall=%d lost=%.1f paused=%d timeouts=%u socks=%d ahead=%s gaveup=%d empty=%d mem=%u,%u,%u,%u,%u \"%s\"\n",
 		tag,
 		(int)(diff_sec(firstTick, gettime())/60),
 		(int)wiiGetTimePos(), (int)wiiGetTimeLength(),
@@ -140,7 +144,7 @@ static void WriteLine(const char *tag)
 		stallSeconds, lostSeconds, pausedSeconds,
 		timeouts - baseTimeouts,
 		wiitls_timed_count(),
-		buf,
+		buf, wii_cache_giveups - baseGive, wii_cache_empty_reads - baseEmpty,
 		mem1/1024, (unsigned)mem2_size(MEM2_GUI)/1024, (unsigned)mem2_size(MEM2_OTHER)/1024,
 		(unsigned)mem2_size(MEM2_BROWSER)/1024, (unsigned)mem2_size(MEM2_PICTURE)/1024,
 		name);
@@ -151,7 +155,9 @@ static void WriteLine(const char *tag)
 	stallSeconds = 0;
 	lostSeconds = 0;
 	pausedSeconds = 0;
-	minFill = 1000;
+	minAhead = maxAhead = -1;
+	baseGive = wii_cache_giveups;
+	baseEmpty = wii_cache_empty_reads;
 }
 
 void StreamLogPoll()
@@ -173,6 +179,8 @@ void StreamLogPoll()
 		{
 			active = false;
 			WriteLine("end ");
+			if(lastPos >= 0)
+				StreamLogNote("nothing is playing now; the last song stopped at %d of %d s", (int)lastPos, (int)lastLen);
 		}
 		return;
 	}
@@ -187,7 +195,9 @@ void StreamLogPoll()
 		baseLow = wii_low_cache_events;
 		stallSeconds = pausedSeconds = 0;
 		lostSeconds = 0;
-		minFill = 1000;
+		minAhead = maxAhead = -1;
+		baseGive = wii_cache_giveups;
+		baseEmpty = wii_cache_empty_reads;
 		lastPos = -1;
 		lastLine = now;
 		lastSong[0] = 0;
@@ -196,6 +206,8 @@ void StreamLogPoll()
 	// a new song (or station): say what it is
 	if(strcmp(loadedFile, lastSong) != 0)
 	{
+		if(lastSong[0] && lastPos >= 0)
+			StreamLogNote("the song before stopped at %d of %d s", (int)lastPos, (int)lastLen);
 		snprintf(lastSong, sizeof(lastSong), "%s", loadedFile);
 		lastPos = -1;
 
@@ -233,9 +245,14 @@ void StreamLogPoll()
 	}
 	lastPos = pos;
 	lastPosTick = now;
+	lastLen = wiiGetTimeLength();
 
-	if(cache_fill_status < minFill)
-		minFill = cache_fill_status;
+	int ahead = wii_cache_ahead_kb();
+	if(ahead >= 0)
+	{
+		if(minAhead < 0 || ahead < minAhead) minAhead = ahead;
+		if(ahead > maxAhead) maxAhead = ahead;
+	}
 
 	if(diff_sec(lastLine, now) >= 60)
 	{
