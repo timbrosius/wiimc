@@ -3866,13 +3866,13 @@ static void MenuBrowse(int menu)
 		GuiButton *plusBtn = (menu == MENU_BROWSE_MUSIC) ? &playlistAddBtn : &pandoraUpBtn;
 		GuiButton *minusBtn = (menu == MENU_BROWSE_MUSIC) ? &playlistResetBtn : &pandoraDownBtn;
 		plusBtn->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
-		plusBtn->SetPosition(pillX - 112, UI_CTRL_Y-4);
+		plusBtn->SetPosition(pillX, UI_CTRL_Y-4);           // + on the right, - on the left:
 		plusBtn->SetImage(&plusImg);
 		plusBtn->SetImageOver(&plusImgOver);
 		plusBtn->SetLabel(&plusTxt);
 		plusBtn->SetTrigger(trigA);
 		minusBtn->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
-		minusBtn->SetPosition(pillX, UI_CTRL_Y-4);
+		minusBtn->SetPosition(pillX - 112, UI_CTRL_Y-4);    // the way they sit on the Wii Remote
 		minusBtn->SetImage(&minusImg);
 		minusBtn->SetImageOver(&minusImgOver);
 		minusBtn->SetLabel(&minusTxt);
