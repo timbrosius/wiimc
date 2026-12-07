@@ -17,6 +17,8 @@
 #include "utils/wiitls.h"
 #include "utils/http.h"
 #include "networkop.h"
+#include "streamlog.h"
+#include <ogc/lwp_watchdog.h>
 
 // netLock: one Pandora request at a time (GUI and MPlayer threads both make them).
 // infoLock: the current song; held only for a copy, so the screen never waits on the network.
@@ -104,12 +106,21 @@ int PandoraAddStations()
 		return -1;
 	}
 
+	// notes in streamlog.txt: how long each step of opening Pandora took (tim32)
+	bool netWasUp = NetworkIsReady();
+	u64 t0 = gettime();
 	if(!WaitForNetwork())
+	{
+		StreamLogNote("Pandora: the Wii's network did not start in %d s (cancelled or failed)", (int)diff_sec(t0, gettime()));
 		return -1;
+	}
+	if(!netWasUp)
+		StreamLogNote("Pandora: the Wii's network took %d s to start", (int)diff_sec(t0, gettime()));
 
 	ShowAction("Signing in to Pandora...");
 	PandoraStation *list = NULL;
 	int n = -1;
+	t0 = gettime();
 
 	LWP_MutexLock(netLock);
 	if(SignIn())
@@ -121,9 +132,12 @@ int PandoraAddStations()
 
 	if(n < 0)
 	{
+		StreamLogNote("Pandora: sign-in or station list failed after %d s: %s", (int)diff_sec(t0, gettime()), err);
 		ErrorPrompt(err);
 		return -1;
 	}
+	if(diff_sec(t0, gettime()) >= 10)
+		StreamLogNote("Pandora: sign-in and station list took %d s", (int)diff_sec(t0, gettime()));
 
 	// most recently played first, like the Pandora app
 	PandoraOrderStations(list, n, WiiSettings.pandoraRecent);

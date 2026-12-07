@@ -3061,7 +3061,7 @@ static void *ThumbThread (void *arg)
 						int read = 0;
 						yggNoUpdate = false;
 						
-						read = browser.selIndex->tunein != NULL ?
+						read = (browser.selIndex && browser.selIndex->tunein != NULL) ?
 							http_request(browser.selIndex->tunein, NULL, upArt, 1024*8, SILENT) : 0;
 							//http_request("https://yggdrasilradio.net/api/", NULL, upArt, 1024*8, SILENT) : 0;
 						char *pCh = NULL;
@@ -3250,7 +3250,7 @@ static void *ThumbThread (void *arg)
 						//printf("give me info: %s", finalArt);
 						//artFailed = false;
 						if(artFailed) {
-							if(browser.selIndex->image)
+							if(browser.selIndex && browser.selIndex->image)
 								sprintf(finalArt, "%s", browser.selIndex->image);
 							//else
 								//finalArt[0] = '\0';
@@ -3311,7 +3311,10 @@ static void *ThumbThread (void *arg)
 				BROWSERENTRY *loadIndex = thumbIndex;
 				int read = 0;
 				//if(!bannerSSactive && loadIndex->image && wiitls_is_http_url(loadIndex->image)) {
-				if(!bannerSSactive && loadIndex->image && wiitls_is_http_url(browser.selIndex->file)) {
+				// Tim's build: loadIndex is NULL when only the playing song's own cover is due
+				// (embedded_pic) and the selected row has no picture. Every branch that reads
+				// the row now checks for that; it crashed here in tim31 (DSI, DAR 0000001C).
+				if(!bannerSSactive && loadIndex && loadIndex->image && browser.selIndex && wiitls_is_http_url(browser.selIndex->file)) {
 					//read = http_request(loadIndex->image, NULL, thumbBuffer, 200*1024, SILENT);
 					//read = http_request("https://cdn-albums.tunein.com/gn/B3XTN3P0BRg.jpg", NULL, thumbBuffer, 200*1024, SILENT);
 
@@ -3350,9 +3353,9 @@ static void *ThumbThread (void *arg)
 					mem2_free(loadIndex->year, MEM2_DESC);
 					mem2_free(loadIndex->desc, MEM2_DESC);
 					secure_type = false;
-				} else if(!bannerSSactive && loadIndex->image && strncmp(loadIndex->image, "smb", 3) == 0) // SMB crashes
+				} else if(!bannerSSactive && loadIndex && loadIndex->image && strncmp(loadIndex->image, "smb", 3) == 0) // SMB crashes
 					read = 0;
-				else if(!bannerSSactive) {
+				else if(!bannerSSactive && loadIndex && loadIndex->image && loadIndex->xml) {
 					StripExt(loadIndex->image);
 					StripExt(loadIndex->xml);
 					snprintf(art_disp, sizeof(art_disp), "%s", loadIndex->image); // Copy regular path (Tim's build: a % in a file name was read as a format)
@@ -3826,7 +3829,10 @@ static void MenuBrowse(int menu)
 	fileBrowser = new GuiFileBrowser(listW, pagesize);
 
 	if(menu == MENU_BROWSE_ONLINEMEDIA || (WiiSettings.artwork && (menu == MENU_BROWSE_VIDEOS || menu == MENU_BROWSE_MUSIC)))
+	{
+		thumbIndex = NULL; // Tim's build: the rows it pointed to belong to the screen before
 		LWP_CreateThread (&thumbthread, ThumbThread, NULL, thumbstack, TSTACK, 60);
+	}
 
 	// Music: keep the ".." row (Select All with +) on screen while scrolling
 	fileBrowser->pinFirst = (menu == MENU_BROWSE_MUSIC);
@@ -7648,7 +7654,7 @@ static void AudioNowPlayingCallback(void *ptr)
 			isUpdateArt = true;
 			//artTimer = 0;
 		//} else if(browser.selIndex->icon == ICON_PLAY && browser.selIndex->image != NULL) {
-		} else if(strstr(browser.selIndex->file, loadedFile) != NULL && browser.selIndex->image != NULL) {
+		} else if(browser.selIndex && browser.selIndex->file && strstr(browser.selIndex->file, loadedFile) != NULL && browser.selIndex->image != NULL) {
 			//streamtitle_changed = 1;
 			//++thishow;
 			//printf("how many: %d", thishow);
@@ -7718,7 +7724,7 @@ static void AudioNowPlayingCallback(void *ptr)
 				{
 					artTimer = 0;
 					// Avoid showing art on other (not playing) entries.
-					if(strstr(browser.selIndex->file, loadedFile) != NULL && browser.selIndex->image != NULL) {
+					if(browser.selIndex && browser.selIndex->file && strstr(browser.selIndex->file, loadedFile) != NULL && browser.selIndex->image != NULL) {
 					
 					if(WiiSettings.artwork && streamname[0] == 0x59 && streamname[1] == 0x67) // Yg
 						isYggdrasil = true;
