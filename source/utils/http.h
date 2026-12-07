@@ -20,5 +20,9 @@ u32 http_post(const char *url, const char *body, char *buffer, u32 maxsize); // 
 extern "C"
 #endif
 const char *http_last_error(); // where the last request failed, "" if it didn't
+#ifdef __cplusplus
+extern "C"
+#endif
+int http_download_part(const char *url, FILE *f, u32 from, u32 *total, volatile int *abort); // Tim's build: resumable download to a file
 
 #endif

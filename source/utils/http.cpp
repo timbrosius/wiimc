@@ -667,3 +667,185 @@ extern "C" u32 http_post(const char *url, const char *body, char *buffer, u32 ma
 	buffer[n < maxsize ? n : maxsize - 1] = 0;
 	return n;
 }
+
+/****************************************************************************
+ * http_download_part (Tim's build, tim33)
+ * Fetches url into the open file f, starting at byte 'from' (the rest is asked
+ * for with a Range header when from > 0, so a broken download carries on where
+ * it stopped). *total is set to the whole file's size. Returns how many bytes
+ * of the file are now on the card (from + what this call wrote), or -1 when
+ * the server could not be reached or refused. Gives up after 15 s with no
+ * data, or as soon as *abort becomes non-zero. http_last_error() says why it
+ * stopped.
+ ***************************************************************************/
+extern "C" int http_download_part(const char *url, FILE *f, u32 from, u32 *total, volatile int *abort)
+{
+	char cur[1024];
+	snprintf(cur, sizeof(cur), "%s", url);
+	http_stage[0] = 0;
+	*total = 0;
+
+	if(!NetworkIsReady())
+	{
+		Stage("the Wii's network isn't ready%s", "");
+		return -1;
+	}
+
+	for(int redirects = 0; redirects < 5; redirects++)
+	{
+		URL_t *u = url_new(cur);
+		if(!u)
+			return -1;
+		char host[256], path[1024];
+		snprintf(host, sizeof(host), "%s", u->hostname ? u->hostname : "");
+		snprintf(path, sizeof(path), "%s", u->file ? u->file : "/");
+		u16 port = u->port;
+		bool https = u->protocol && strcasecmp(u->protocol, "https") == 0;
+		url_free(u);
+		if(port == 0)
+			port = https ? 443 : 80;
+
+		int s = tcp_connect(host, port);
+		if(s < 0)
+			return -1;
+		if(https && wiitls_attach(s, host, TCP_BLOCK_RECV_TIMEOUT) < 0)
+		{
+			Stage("%.90s", wiitls_last_error());
+			wiitls_close(s);
+			return -1;
+		}
+
+		char request[1400];
+		int n = snprintf(request, sizeof(request), "GET %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: %s/%s (IOS%d)\r\n",
+			path, host, APPNAME, APPVERSION, IOS_GetVersion());
+		if(from > 0)
+			n += snprintf(request + n, sizeof(request) - n, "Range: bytes=%u-\r\n", from);
+		snprintf(request + n, sizeof(request) - n, "Connection: close\r\n\r\n");
+		if(tcp_write(s, (u8 *)request, strlen(request)) == 0)
+		{
+			Stage("couldn't send the request%s", "");
+			wiitls_close(s);
+			return -1;
+		}
+
+		u32 status = 0, length = 0, rangeTotal = 0;
+		bool chunked = false;
+		char location[1024] = "";
+		char line[1100];
+		bool headersOk = false;
+		for(int i = 0; i < 40; i++)
+		{
+			if(tcp_readln(s, line, sizeof(line) - 1) != 0)
+				break;
+			if(!line[0]) { headersOk = true; break; }
+			if(i == 0)
+				sscanf(line, "HTTP/1.%*u %u", &status);
+			else if(strncasecmp(line, "Content-Length:", 15) == 0)
+				sscanf(line + 15, " %u", &length);
+			else if(strncasecmp(line, "Content-Range:", 14) == 0)
+			{
+				const char *slash = strrchr(line, '/');
+				if(slash) sscanf(slash + 1, "%u", &rangeTotal);
+			}
+			else if(strncasecmp(line, "Location:", 9) == 0)
+				sscanf(line + 9, " %1023s", location);
+			else if(strncasecmp(line, "Transfer-Encoding:", 18) == 0)
+			{
+				for(char *c = line + 18; *c; c++) *c = tolower(*c);
+				chunked = strstr(line + 18, "chunked") != NULL;
+			}
+		}
+		if(!headersOk)
+		{
+			Stage("the server didn't answer%s", "");
+			wiitls_close(s);
+			return -1;
+		}
+
+		if((status == 301 || status == 302 || status == 303 || status == 307) && location[0])
+		{
+			wiitls_close(s);
+			snprintf(cur, sizeof(cur), "%s", location);
+			continue;
+		}
+		if(status == 416 && from > 0) // asked for bytes past the end: the file is already whole
+		{
+			wiitls_close(s);
+			*total = rangeTotal ? rangeTotal : from;
+			return from;
+		}
+		if(status == 200)
+		{
+			if(from > 0) // the server sent the whole file again: start over
+			{
+				from = 0;
+				fseek(f, 0, SEEK_SET);
+			}
+			*total = length;
+		}
+		else if(status == 206)
+			*total = rangeTotal ? rangeTotal : from + length;
+		else
+		{
+			Stage("the server answered with HTTP error %s%d", "", (int)status);
+			wiitls_close(s);
+			return -1;
+		}
+		if(chunked || *total == 0)
+		{
+			Stage("the server didn't say how long the file is%s", "");
+			wiitls_close(s);
+			return -1;
+		}
+
+		fseek(f, from, SEEK_SET);
+		const u32 bufSize = 32 * 1024;
+		u8 *buf = (u8 *)http_malloc(bufSize);
+		if(!buf)
+		{
+			Stage("no memory for the download%s", "");
+			wiitls_close(s);
+			return -1;
+		}
+		u32 got = from;
+		u64 lastData = gettime();
+		while(got < *total)
+		{
+			if((abort && *abort) || ExitRequested)
+			{
+				Stage("stopped%s", "");
+				break;
+			}
+			u32 want = *total - got;
+			if(want > bufSize) want = bufSize;
+			s32 r = wiitls_recv(s, buf, want, 0);
+			if(r == -EAGAIN)
+			{
+				if(ticks_to_millisecs(diff_ticks(lastData, gettime())) > TCP_BLOCK_RECV_TIMEOUT)
+				{
+					Stage("no data for 15 s%s", "");
+					break;
+				}
+				usleep(20 * 1000);
+				continue;
+			}
+			if(r <= 0)
+			{
+				Stage("the connection closed (code %s%d)", "", (int)r);
+				break;
+			}
+			if(fwrite(buf, 1, r, f) != (size_t)r)
+			{
+				Stage("couldn't write to the card%s", "");
+				break;
+			}
+			got += r;
+			lastData = gettime();
+		}
+		http_free(buf);
+		wiitls_close(s);
+		return (int)got;
+	}
+	Stage("too many redirects%s", "");
+	return -1;
+}

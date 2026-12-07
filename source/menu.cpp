@@ -781,7 +781,8 @@ static void *ScreensaverThread(void *arg)
 		bool artSetting = WiiSettings.screensaverArt == ART_REFLECT || WiiSettings.screensaverArt == ART_PAN
 				|| WiiSettings.screensaverArt == ART_VIS;
 		bool radioPlaying = audiobarNowPlayingBtn->IsVisible() && wiiAudioOnly()
-				&& (strncmp(loadedFile, "http", 4) == 0 || strncmp(loadedFile, "mms", 3) == 0);
+				&& (strncmp(loadedFile, "http", 4) == 0 || strncmp(loadedFile, "mms", 3) == 0
+					|| PandoraIsSong(loadedFile)); // tim33: Pandora songs can play from the card
 		bool artMode = thumbImg != NULL && audiobarNowPlayingBtn->IsVisible() && wiiAudioOnly()
 			&& (radioPlaying || (artSetting && menuCurrent != MENU_BROWSE_VIDEOS));
 		int savedX = w.GetLeft(), savedY = w.GetTop();

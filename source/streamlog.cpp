@@ -171,7 +171,7 @@ void StreamLogPoll()
 		return;
 	lastSecond = now;
 
-	bool streaming = wiiAudioOnly() && wiitls_is_http_url(loadedFile);
+	bool streaming = wiiAudioOnly() && (wiitls_is_http_url(loadedFile) || PandoraIsSong(loadedFile)); // tim33: Pandora songs play from the card too
 
 	if(!streaming)
 	{
@@ -221,9 +221,10 @@ void StreamLogPoll()
 		}
 		static PandoraSong ps; // only the GUI thread comes here
 		if(PandoraSongInfo(loadedFile, &ps))
-			StreamLogNote("song \"%s\" %s %d kbps, %d s, %s from %s, cover address: %s", loadedFileDisplay,
-				ps.format, ps.bitrate, ps.length, wiitls_is_https_url(loadedFile) ? "https" : "http", host,
-				ps.coverArt[0] ? "yes" : "NONE");
+			StreamLogNote("song \"%s\" %s %d kbps, %d s, %s%s, cover address: %s", loadedFileDisplay,
+				ps.format, ps.bitrate, ps.length,
+				wiitls_is_http_url(loadedFile) ? (wiitls_is_https_url(loadedFile) ? "streaming over https from " : "streaming over http from ") : "from the card",
+				wiitls_is_http_url(loadedFile) ? host : "", ps.coverArt[0] ? "yes" : "NONE");
 		else
 			StreamLogNote("stream \"%s\" %s from %s", loadedFileDisplay,
 				wiitls_is_https_url(loadedFile) ? "https" : "http", host);

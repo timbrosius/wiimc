@@ -523,7 +523,7 @@ void GuiArtSaver::Poll()
 	pendingArt.data = NULL;
 	pendingTitle[0] = pendingArtist[0] = pendingAlbum[0] = pendingYear[0] = 0;
 
-	if(file[0] && strncmp(file, "http", 4) != 0)
+	if(file[0] && !pandora && strncmp(file, "http", 4) != 0) // (tim33: Pandora songs can be files on the card)
 	{
 		u8 *tag; const u8 *img; int imgLen;
 		ReadTags(file, pendingTitle, pendingArtist, pendingAlbum, pendingYear, &tag, &img, &imgLen);
@@ -577,12 +577,15 @@ void GuiArtSaver::Poll()
 		else if(wantCover)
 		{
 			// from the picture pool when it has room, so the main heap is left to the player
-			const u32 maxCover = 512*1024;
+			// tim33: up to 1 MB (one cover kept failing at once, most likely over the old 512 kB);
+			// from the main heap only 512 kB, which the player needs more
+			u32 maxCover = 1024*1024;
 			bool pool = true;
 			char *buf = (char *)mem2_malloc(maxCover, MEM2_PICTURE);
 			if(!buf)
 			{
 				pool = false;
+				maxCover = 512*1024;
 				buf = (char *)malloc(maxCover);
 			}
 			u64 t0 = gettime();
