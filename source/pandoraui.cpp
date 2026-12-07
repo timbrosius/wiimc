@@ -193,7 +193,7 @@ static bool FetchSongs()
 {
 	PandoraSong *songs = NULL;
 	int n = -1;
-	for(int attempt = 0; attempt < 2 && n < 0; attempt++)
+	for(int attempt = 0; attempt < 3 && n < 0; attempt++)
 		if(SignIn())
 			n = PandoraGetPlaylist(stationToken, &songs);
 	if(n <= 0)
@@ -303,7 +303,9 @@ static bool FetchSong(const PandoraSong *s, const char *path)
 	u32 have = 0, total = 0;
 	int tries = 0;
 	bool ok = false;
-	while(tries < 6 && !pfAbort && !ExitRequested)
+	// tim34: keep trying for up to 5 minutes (the connection can drop for minutes at a time),
+	// a few seconds apart at first, then every 15 s
+	while(!pfAbort && !ExitRequested && (tries == 0 || diff_sec(t0, gettime()) < 300))
 	{
 		tries++;
 		u32 t = 0;
@@ -318,8 +320,12 @@ static bool FetchSong(const PandoraSong *s, const char *path)
 		}
 		if(pfAbort || ExitRequested)
 			break;
-		StreamLogNote("download: try %d stopped at %u of %u kB (%s)", tries, have/1024, total/1024, http_last_error());
-		for(int i = 0; i < 30 && !pfAbort && !ExitRequested; i++) // 3 s before the next try
+		char reason[100], net[120];
+		snprintf(reason, sizeof(reason), "%s", http_last_error());
+		http_net_check(net, sizeof(net));
+		StreamLogNote("download: try %d stopped at %u of %u kB (%s); %s", tries, have/1024, total/1024, reason, net);
+		int pause = tries < 3 ? 30 : 150; // tenths of a second
+		for(int i = 0; i < pause && !pfAbort && !ExitRequested; i++)
 			usleep(100000);
 	}
 	fclose(f);
@@ -421,7 +427,8 @@ static void PrefetchedFile(const PandoraSong *s, char *out, size_t size)
 	out[0] = 0;
 	if(pfLock == LWP_MUTEX_NULL)
 		return;
-	for(int i = 0; i < 80; i++)
+	u64 t0 = gettime();
+	for(int i = 0; i < 1200; i++) // tim34: up to 5 minutes (was 20 s)
 	{
 		LWP_MutexLock(pfLock);
 		bool mine = strcmp(pfToken, s->trackToken) == 0;
@@ -437,7 +444,10 @@ static void PrefetchedFile(const PandoraSong *s, char *out, size_t size)
 		}
 		if(st == PF_DONE)
 		{
-			StreamLogNote("playing from the card (downloaded in %.1f s)", pfSeconds);
+			if(i > 0)
+				StreamLogNote("playing from the card (downloaded in %.1f s; waited %d s for it)", pfSeconds, (int)diff_sec(t0, gettime()));
+			else
+				StreamLogNote("playing from the card (downloaded in %.1f s)", pfSeconds);
 			return;
 		}
 		if(st != PF_BUSY)
@@ -454,7 +464,7 @@ static void PrefetchedFile(const PandoraSong *s, char *out, size_t size)
 	LWP_MutexLock(pfLock);
 	pfAbort = 1; // stop it: the song streams instead
 	LWP_MutexUnlock(pfLock);
-	StreamLogNote("streaming this song: its download was not done after 20 s");
+	StreamLogNote("streaming this song: its download was not done after 5 minutes");
 }
 
 bool PandoraStartStation(const char *token, const char *name)

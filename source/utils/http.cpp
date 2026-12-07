@@ -849,3 +849,28 @@ extern "C" int http_download_part(const char *url, FILE *f, u32 from, u32 *total
 	Stage("too many redirects%s", "");
 	return -1;
 }
+
+/****************************************************************************
+ * http_net_check (Tim's build, tim34)
+ * For the stream log when something fails: does the Wii still have its
+ * address on the home network, and can it open a connection to a fixed
+ * internet address (8.8.8.8, port 53) without a name lookup? Takes up to
+ * 13 s when the connection is down. Writes one line into out.
+ ***************************************************************************/
+extern "C" void http_net_check(char *out, int size)
+{
+	char saved[sizeof(http_stage)];
+	memcpy(saved, http_stage, sizeof(saved)); // keep the reason for the real failure
+	struct in_addr ip;
+	ip.s_addr = net_gethostip();
+	char addr[20];
+	snprintf(addr, sizeof(addr), "%s", ip.s_addr ? inet_ntoa(ip) : "none");
+	u64 t0 = gettime();
+	char host[] = "8.8.8.8";
+	s32 s = tcp_connect(host, 53);
+	float took = diff_msec(t0, gettime()) / 1000.0f;
+	if(s >= 0)
+		wiitls_close(s);
+	snprintf(out, size, "Wii address %s, direct internet connection %s in %.1f s", addr, s >= 0 ? "ok" : "FAILED", took);
+	memcpy(http_stage, saved, sizeof(saved));
+}

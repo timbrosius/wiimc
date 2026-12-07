@@ -43,6 +43,7 @@ char MPLAYER_CSSDIR[512];
 #include "mplayer/osdep/gx_supp.h"
 #include "pandoraui.h"
 #include "streamlog.h"
+#include "utils/http.h"
 
 bool want3DS = false;
 bool isReload = false;
@@ -445,36 +446,58 @@ extern "C" bool FindNextFile(bool load)
 	// up to 3 more songs in a row.
 	if(PandoraIsSong(loadedFile))
 	{
+		// tim34: the Wii's connection can drop for minutes at a time. Songs that don't start,
+		// and failures to get the next song from Pandora, are retried for up to 5 minutes
+		// (was: stop after 4 songs that didn't start, or 2 failures 3 s apart).
+		static u64 failingSince = 0;
 		static int notStarted = 0;
+		char net[120];
 		if(controlledbygui == 0)
 		{
+			if(notStarted == 0)
+				failingSince = gettime();
 			notStarted++;
-			StreamLogNote("song did not start: \"%s\" (%d in a row)", loadedFileDisplay, notStarted);
-			if(notStarted > 3)
+			http_net_check(net, sizeof(net));
+			StreamLogNote("song did not start: \"%s\" (%d in a row); %s", loadedFileDisplay, notStarted, net);
+			if(diff_sec(failingSince, gettime()) > 300)
 			{
 				notStarted = 0;
-				StreamLogNote("stopped: 4 songs in a row did not start");
+				StreamLogNote("stopped: no song would start for 5 minutes");
 				return false;
 			}
-			usleep(2000000); // give the connection a moment
-			if(controlledbygui == 2)
-				return false;
+			for(int i = 0; i < 40; i++) // 10 s before the next song
+			{
+				if(controlledbygui == 2 || ExitRequested)
+					return false;
+				usleep(250000);
+			}
 		}
 		else
 			notStarted = 0;
 
-		if(!PandoraAdvance())
+		u64 t0 = gettime();
+		int tries = 1;
+		while(!PandoraAdvance())
 		{
-			StreamLogNote("could not get the next song (%s), trying once more", PandoraError());
-			usleep(3000000);
-			if(controlledbygui == 2)
-				return false;
-			if(!PandoraAdvance())
+			char reason[160];
+			snprintf(reason, sizeof(reason), "%s", PandoraError());
+			http_net_check(net, sizeof(net));
+			if(diff_sec(t0, gettime()) > 300)
 			{
-				StreamLogNote("stopped: could not get the next song (%s)", PandoraError());
+				StreamLogNote("stopped: could not get the next song for 5 minutes (%s); %s", reason, net);
 				return false;
 			}
+			StreamLogNote("could not get the next song (%s); %s; trying again in 20 s", reason, net);
+			for(int i = 0; i < 80; i++)
+			{
+				if(controlledbygui == 2 || ExitRequested)
+					return false;
+				usleep(250000);
+			}
+			tries++;
 		}
+		if(tries > 1)
+			StreamLogNote("got the next song after %d tries, %d s", tries, (int)diff_sec(t0, gettime()));
 		nowPlayingSet = false; // the now-playing bar may have caught the old song meanwhile
 		if(load)
 			wiiLoadFile(loadedFile, NULL);

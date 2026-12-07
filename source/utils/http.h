@@ -24,5 +24,9 @@ const char *http_last_error(); // where the last request failed, "" if it didn't
 extern "C"
 #endif
 int http_download_part(const char *url, FILE *f, u32 from, u32 *total, volatile int *abort); // Tim's build: resumable download to a file
+#ifdef __cplusplus
+extern "C"
+#endif
+void http_net_check(char *out, int size); // Tim's build: one line on the state of the Wii's connection (for the log)
 
 #endif
