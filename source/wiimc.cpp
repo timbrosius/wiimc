@@ -451,7 +451,7 @@ extern "C" bool FindNextFile(bool load)
 		// (was: stop after 4 songs that didn't start, or 2 failures 3 s apart).
 		static u64 failingSince = 0;
 		static int notStarted = 0;
-		char net[120];
+		char net[160];
 		if(controlledbygui == 0)
 		{
 			if(notStarted == 0)

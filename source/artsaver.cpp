@@ -484,7 +484,7 @@ void GuiArtSaver::Poll()
 	{
 		if(wantCover && coverWanted)
 		{
-			if(wiiGetTimePos() < COVER_AFTER_S || diff_usec(coverTime, now) < COVER_GAP_US)
+			if(diff_usec(coverTime, now) < 1500000) // look for the cover on the card every 1.5 s
 				return;
 		}
 		else if(!(retries > 0 && diff_usec(retryTime, now) > 1000000))
@@ -567,62 +567,70 @@ void GuiArtSaver::Poll()
 		snprintf(pendingArtist, sizeof(pendingArtist), "%s", ps.artist);
 		snprintf(pendingAlbum, sizeof(pendingAlbum), "%s", ps.album);
 
+		// tim35: the cover is downloaded to the card by Pandora's download thread (pandoraui.cpp).
+		// This thread only reads it from there. It used to download the cover itself, and when
+		// the connection was down it sat in that download for up to 49 s at a time: the
+		// screensaver stopped following the music, could not be left properly (the pointer
+		// stayed hidden) and held up quitting.
 		bool got = false;
-		if(wantCover && wiiGetTimePos() < COVER_AFTER_S)
+		if(wantCover)
 		{
-			// the song is still starting: show its text now and fetch the cover once it plays
-			coverWanted = true;
-			coverTime = 0;
-		}
-		else if(wantCover)
-		{
-			// from the picture pool when it has room, so the main heap is left to the player
-			// tim33: up to 1 MB (one cover kept failing at once, most likely over the old 512 kB);
-			// from the main heap only 512 kB, which the player needs more
-			u32 maxCover = 1024*1024;
-			bool pool = true;
-			char *buf = (char *)mem2_malloc(maxCover, MEM2_PICTURE);
-			if(!buf)
+			static char cpath[1100];
+			int st = PandoraCoverFile(&ps, cpath, sizeof(cpath));
+			if(st == 1)
 			{
-				pool = false;
-				maxCover = 512*1024;
-				buf = (char *)malloc(maxCover);
-			}
-			u64 t0 = gettime();
-			u32 len = buf ? http_request(ps.coverArt, NULL, buf, maxCover, true) : 0;
-			float took = diff_msec(t0, gettime()) / 1000.0f;
-			const u8 *img = (const u8 *)buf;
-			int w = 0, h = 0;
-			if(len > 8 && img[0] == 0xFF && img[1] == 0xD8)
-			{
-				artSaverFullRes = true;
-				u8 *r = DecodeJPEG(img, len, &w, &h, dst);
-				artSaverFullRes = false;
-				if(r && w > 0 && h > 0 && w <= ARTSAVER_MAX_SIZE && h <= ARTSAVER_MAX_SIZE)
+				long len = 0;
+				int w = 0, h = 0;
+				u8 first[2] = { 0, 0 };
+				bool pool = true;
+				char *buf = NULL;
+				FILE *cf = fopen(cpath, "rb");
+				if(cf)
 				{
-					DCFlushRange(dst, SLOT_BYTES);
-					pendingArt.data = dst; pendingArt.w = w; pendingArt.h = h;
-					got = true;
+					fseek(cf, 0, SEEK_END);
+					len = ftell(cf);
+					fseek(cf, 0, SEEK_SET);
+					if(len > 8 && len <= 1024*1024)
+					{
+						// from the picture pool when it has room, so the main heap is left to the player
+						buf = (char *)mem2_malloc(len, MEM2_PICTURE);
+						if(!buf)
+						{
+							pool = false;
+							buf = (char *)malloc(len);
+						}
+						if(buf && fread(buf, 1, len, cf) != (size_t)len)
+							len = 0;
+					}
+					fclose(cf);
 				}
+				const u8 *img = (const u8 *)buf;
+				if(buf && len > 8)
+				{
+					first[0] = img[0]; first[1] = img[1];
+					if(img[0] == 0xFF && img[1] == 0xD8)
+					{
+						artSaverFullRes = true;
+						u8 *r = DecodeJPEG(img, len, &w, &h, dst);
+						artSaverFullRes = false;
+						if(r && w > 0 && h > 0 && w <= ARTSAVER_MAX_SIZE && h <= ARTSAVER_MAX_SIZE)
+						{
+							DCFlushRange(dst, SLOT_BYTES);
+							pendingArt.data = dst; pendingArt.w = w; pendingArt.h = h;
+							got = true;
+						}
+					}
+				}
+				if(buf)
+				{
+					if(pool) mem2_free(buf, MEM2_PICTURE);
+					else free(buf);
+				}
+				if(!got)
+					StreamLogNote("cover not usable: %ld kB (starts %02X %02X, decoded %dx%d)%s", len/1024,
+						first[0], first[1], w, h, !cf ? ", file would not open" : (!buf ? ", too big or no memory" : ""));
 			}
-			// for the stream log: how did this go?
-			if(got)
-				StreamLogNote("cover ok: %u kB in %.1f s, %dx%d, try %d, song at %d s", len/1024, took, w, h,
-					coverTries+1, (int)wiiGetTimePos());
-			else if(!buf)
-				StreamLogNote("cover FAILED: no memory for the download");
-			else if(len == 0)
-				StreamLogNote("cover FAILED: download gave nothing after %.1f s (%s), try %d, song at %d s", took,
-					http_last_error(), coverTries+1, (int)wiiGetTimePos());
-			else
-				StreamLogNote("cover FAILED: %u kB in %.1f s but not usable (starts %02X %02X, decoded %dx%d), try %d",
-					len/1024, took, img[0], img[1], w, h, coverTries+1);
-
-			if(pool) mem2_free(buf, MEM2_PICTURE);
-			else free(buf);
-
-			coverTries++;
-			coverWanted = !got && coverTries < COVER_TRIES; // a failed fetch is tried again later
+			coverWanted = (st == 0); // not on the card yet: look again shortly
 			coverTime = gettime();
 		}
 		if(again && !got)

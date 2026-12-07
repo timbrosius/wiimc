@@ -29,6 +29,7 @@ bool PandoraIsSong(const char *file);           // file is the current Pandora s
 bool PandoraSongInfo(const char *file, PandoraSong *out); // copy of the current song if file is it
 int PandoraRateCurrent(bool love);              // 0 ok, -1 failed (PandoraError())
 void PandoraSignOut();                          // after the email or password changes
+int PandoraCoverFile(const PandoraSong *s, char *out, int size); // the song's cover on the card: 1 ready, 0 not yet, -1 none
 
 #ifdef __cplusplus
 }

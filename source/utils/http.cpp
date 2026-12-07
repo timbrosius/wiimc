@@ -180,6 +180,7 @@ static s32 tcp_connect(char *host, const u16 port)
 	{
 		res = net_connect(s,(struct sockaddr*) &sa, sizeof (sa));
 		if(ticks_to_secs(gettime())-t1 > TCP_CONNECT_TIMEOUT) break; 
+		if(ExitRequested) break; // quitting: don't hold it up
 		usleep(500);
 	} while(res != -EISCONN);
 
@@ -851,26 +852,69 @@ extern "C" int http_download_part(const char *url, FILE *f, u32 from, u32 *total
 }
 
 /****************************************************************************
- * http_net_check (Tim's build, tim34)
- * For the stream log when something fails: does the Wii still have its
- * address on the home network, and can it open a connection to a fixed
- * internet address (8.8.8.8, port 53) without a name lookup? Takes up to
- * 13 s when the connection is down. Writes one line into out.
+ * http_net_check (Tim's build, tim34; the router since tim35)
+ * For the stream log when something fails: can the Wii open a connection to
+ * the home router (taken to be at .1 of the Wii's own network), and to a
+ * fixed internet address (8.8.8.8, Google's public DNS server), neither of
+ * which needs a name lookup? Writes one line into out. Takes up to 12 s when
+ * nothing answers.
+ * "connected" or "refused" both mean the other end answered, so the path to
+ * it works; "no answer" means nothing came back in the time allowed.
  ***************************************************************************/
+static void Probe(u32 addr, u16 port, int limitMs, char *out, int size)
+{
+	s32 s = tcp_socket();
+	if(s < 0)
+	{
+		snprintf(out, size, "no socket (code %d)", (int)s);
+		return;
+	}
+	struct sockaddr_in sa;
+	memset(&sa, 0, sizeof(sa));
+	sa.sin_family = PF_INET;
+	sa.sin_len = sizeof(sa);
+	sa.sin_port = htons(port);
+	sa.sin_addr.s_addr = addr;
+	u64 t0 = gettime();
+	s32 res;
+	while(1)
+	{
+		res = net_connect(s, (struct sockaddr *)&sa, sizeof(sa));
+		if(res == -EISCONN || res >= 0)
+		{
+			snprintf(out, size, "connected in %.1f s", diff_msec(t0, gettime()) / 1000.0f);
+			break;
+		}
+		if(res != -EINPROGRESS && res != -EALREADY && res != -EAGAIN)
+		{
+			if(res == -ECONNREFUSED)
+				snprintf(out, size, "refused in %.1f s (so it answered)", diff_msec(t0, gettime()) / 1000.0f);
+			else
+				snprintf(out, size, "error %d after %.1f s", (int)res, diff_msec(t0, gettime()) / 1000.0f);
+			break;
+		}
+		if((int)diff_msec(t0, gettime()) > limitMs || ExitRequested)
+		{
+			snprintf(out, size, "NO ANSWER in %.1f s", diff_msec(t0, gettime()) / 1000.0f);
+			break;
+		}
+		usleep(20 * 1000);
+	}
+	net_close(s);
+}
+
 extern "C" void http_net_check(char *out, int size)
 {
-	char saved[sizeof(http_stage)];
-	memcpy(saved, http_stage, sizeof(saved)); // keep the reason for the real failure
 	struct in_addr ip;
 	ip.s_addr = net_gethostip();
-	char addr[20];
-	snprintf(addr, sizeof(addr), "%s", ip.s_addr ? inet_ntoa(ip) : "none");
-	u64 t0 = gettime();
-	char host[] = "8.8.8.8";
-	s32 s = tcp_connect(host, 53);
-	float took = diff_msec(t0, gettime()) / 1000.0f;
-	if(s >= 0)
-		wiitls_close(s);
-	snprintf(out, size, "Wii address %s, direct internet connection %s in %.1f s", addr, s >= 0 ? "ok" : "FAILED", took);
-	memcpy(http_stage, saved, sizeof(saved));
+	if(!ip.s_addr)
+	{
+		snprintf(out, size, "the Wii has no network address");
+		return;
+	}
+	char router[48], internet[48];
+	u32 host = ntohl(ip.s_addr);
+	Probe(htonl((host & 0xFFFFFF00) | 1), 53, 4000, router, sizeof(router));
+	Probe(htonl(0x08080808), 53, 8000, internet, sizeof(internet));
+	snprintf(out, size, "router: %s; internet: %s", router, internet);
 }
