@@ -8845,6 +8845,7 @@ void WiiMenu()
 		menuUndo = menuPrevious;
 	}
 	
+	PandoraWarmUp(); // Tim's build (tim40): sign in to Pandora in the background, so its stations are ready
 	LayoutTabs(); // the settings are loaded now: is DVD switched off?
 	UpdateMenuImages(-1, menuCurrent);
 

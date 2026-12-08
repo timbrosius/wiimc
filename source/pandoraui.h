@@ -21,6 +21,7 @@ extern "C" {
 bool PandoraIsFolder(const char *dir);          // true for "Pandora/"
 void PandoraAddRootFolder();                    // adds the Pandora folder at the top level
 int PandoraAddStations();                       // signs in and lists stations; -1 on failure (shown)
+void PandoraWarmUp();                           // at launch: sign in and read the station list in the background
 
 // Playback
 bool PandoraStartStation(const char *token, const char *name); // sets loadedFile to the first song; false on failure (PandoraError())
