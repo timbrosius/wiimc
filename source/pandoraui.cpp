@@ -18,6 +18,7 @@
 #include "utils/http.h"
 #include "networkop.h"
 #include "streamlog.h"
+#include "netwatch.h"
 #include <ogc/lwp_watchdog.h>
 #include <dirent.h>
 #include <sys/stat.h>
@@ -734,6 +735,7 @@ bool PandoraStartStation(const char *token, const char *name)
 	Init();
 	ForgetPrefetch();
 	StartPrefetch();
+	NetWatchStart();
 	u64 t0 = gettime();
 	static PandoraSong first; // static: only the GUI thread comes here
 	LWP_MutexLock(netLock);

@@ -863,13 +863,15 @@ extern "C" int http_download_part(const char *url, FILE *f, u32 from, u32 *total
  ***************************************************************************/
 extern "C" void CheckMplayerNetwork(); // networkop.cpp: starts the network again when the Wii has no address
 
-static void Probe(u32 addr, u16 port, int limitMs, char *out, int size)
+// returns 1 when the other end answered (connected or refused), 0 when not
+static int Probe(u32 addr, u16 port, int limitMs, char *out, int size)
 {
+	int answered = 0;
 	s32 s = tcp_socket();
 	if(s < 0)
 	{
 		snprintf(out, size, "no socket (code %d)", (int)s);
-		return;
+		return 0;
 	}
 	struct sockaddr_in sa;
 	memset(&sa, 0, sizeof(sa));
@@ -885,12 +887,16 @@ static void Probe(u32 addr, u16 port, int limitMs, char *out, int size)
 		if(res == -EISCONN || res >= 0)
 		{
 			snprintf(out, size, "connected in %.1f s", diff_msec(t0, gettime()) / 1000.0f);
+			answered = 1;
 			break;
 		}
 		if(res != -EINPROGRESS && res != -EALREADY && res != -EAGAIN)
 		{
 			if(res == -ECONNREFUSED)
+			{
 				snprintf(out, size, "refused in %.1f s (so it answered)", diff_msec(t0, gettime()) / 1000.0f);
+				answered = 1;
+			}
 			else
 				snprintf(out, size, "error %d after %.1f s", (int)res, diff_msec(t0, gettime()) / 1000.0f);
 			break;
@@ -903,10 +909,40 @@ static void Probe(u32 addr, u16 port, int limitMs, char *out, int size)
 		usleep(20 * 1000);
 	}
 	net_close(s);
+	return answered;
+}
+
+// Tim's build (tim39), for the link watch: one connection to the router (taken to be at .1 of
+// the Wii's network, port 53), 3 s at most. Returns 1 when the router answered; *secs = how long
+// it took; out = what happened, in words.
+extern "C" int http_probe_router(char *out, int size, float *secs)
+{
+	*secs = 0;
+	if(!NetworkIsReady())
+	{
+		snprintf(out, size, "the Wii's network is restarting");
+		return 0;
+	}
+	struct in_addr ip;
+	ip.s_addr = net_gethostip();
+	if(!ip.s_addr)
+	{
+		snprintf(out, size, "the Wii has no network address");
+		return 0;
+	}
+	u64 t0 = gettime();
+	int answered = Probe(htonl((ntohl(ip.s_addr) & 0xFFFFFF00) | 1), 53, 3000, out, size);
+	*secs = diff_msec(t0, gettime()) / 1000.0f;
+	return answered;
 }
 
 extern "C" void http_net_check(char *out, int size)
 {
+	if(!NetworkIsReady()) // never touch sockets while the Wii's network is being started
+	{
+		snprintf(out, size, "the Wii's network is restarting");
+		return;
+	}
 	struct in_addr ip;
 	ip.s_addr = net_gethostip();
 	if(!ip.s_addr)

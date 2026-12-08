@@ -28,5 +28,9 @@ int http_download_part(const char *url, FILE *f, u32 from, u32 *total, volatile 
 extern "C"
 #endif
 void http_net_check(char *out, int size); // Tim's build: one line on the state of the Wii's connection (for the log)
+#ifdef __cplusplus
+extern "C"
+#endif
+int http_probe_router(char *out, int size, float *secs); // Tim's build: 1 when the home router answered a connection
 
 #endif

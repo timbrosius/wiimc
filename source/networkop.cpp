@@ -166,6 +166,15 @@ void CheckMplayerNetwork() //to use in cache2.c in mplayer
 }
 }
 
+// Tim's build (tim39): shuts the Wii's network down and starts it again, whatever state it is
+// in (CheckMplayerNetwork only does so when the Wii has no address). NetworkIsReady() is false
+// until it is back; the network thread notes that in streamlog.txt.
+void NetworkRestart()
+{
+	networkInit = false;
+	StartNetworkThread();
+}
+
 // Tim's build: true once the Wii has an address. Code that isn't started through
 // InitializeNetwork() must check this before using sockets: socket calls made while
 // the Wii is still starting its network can leave the network stuck.
