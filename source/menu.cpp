@@ -733,6 +733,43 @@ bool artSettingsChanged = false; // fixes delay when changing settings in real t
 int thumbHeight = 188;
 static GuiArtSaver *artSaver = NULL; // Tim's build: Cover + Reflection / Full Screen Pan screensavers
 
+// tim41: the cover thread (ThumbThread) and the screensaver thread both rearrange the cover
+// picture (thumbImg) and suspend and resume the screen to do it. tim40 started a Pandora
+// station at once, with its cover already on the card, so the cover thread was loading that
+// cover into the panel in the first seconds of the song; pressing 1 then (Tim, 5 s in) had both
+// threads at it together: the cover came up full size inside the station list, the screen
+// stopped on half a picture and WiiMC froze while the music played on. panelLock lets only one
+// of them at a time touch the picture.
+static mutex_t panelLock = LWP_MUTEX_NULL;
+static volatile bool ssArtUp = false;   // a cover screensaver (Reflection / Pan / visualizer) is up
+static volatile u64 guiTick = 0;        // the screen's last pass (GuiThread)
+static const char * volatile ssStage = "idle";
+static const char * volatile thumbStage = "idle";
+static void PanelLock() { if(panelLock != LWP_MUTEX_NULL) LWP_MutexLock(panelLock); }
+static void PanelUnlock() { if(panelLock != LWP_MUTEX_NULL) LWP_MutexUnlock(panelLock); }
+
+// Called every few seconds by the link watch while Pandora plays: when the screen has stopped
+// updating, say once where the threads that change it are (streamlog.txt).
+void ScreenWatchCheck()
+{
+	static u64 reported = 0;
+	u64 t = guiTick;
+	if(!t || ExitRequested)
+		return;
+	u32 secs = diff_sec(t, gettime());
+	if(secs < 15)
+	{
+		reported = 0;
+		return;
+	}
+	if(reported == t)
+		return;
+	reported = t;
+	StreamLogNote("SCREEN STOPPED %u s ago: screen thread %s; screensaver: %s; cover thread: %s",
+		secs, guithread != LWP_THREAD_NULL && LWP_ThreadIsSuspended(guithread) ? "suspended" : "running (or busy)",
+		ssStage, thumbStage);
+}
+
 static void *ScreensaverThread(void *arg)
 {
 	GuiWindow *oldWindow;
@@ -760,6 +797,9 @@ static void *ScreensaverThread(void *arg)
 		if(screensaverThreadHalt == 2)
 			break;
 
+		ssStage = "starting (waiting for the cover thread)";
+		PanelLock();
+		ssStage = "starting";
 		oldWindow = mainWindow;
 
 		SuspendGui();
@@ -798,6 +838,7 @@ static void *ScreensaverThread(void *arg)
 			w.Remove(thumbImg);
 			artSaver->Start(artSetting ? WiiSettings.screensaverArt : ART_VIS);
 			artSaver->Poll();
+			ssArtUp = true;
 			w.Append(artSaver);
 			w.SetPosition(0, 0);
 			dontdim = true;
@@ -964,6 +1005,9 @@ static void *ScreensaverThread(void *arg)
 		
 		mainWindow = &w;
 		ResumeGui();
+		ssStage = "showing";
+		PanelUnlock();
+		StreamLogNote("screensaver on%s", artMode ? " (cover screensaver)" : "");
 
 		while(1)
 		{
@@ -1005,7 +1049,11 @@ static void *ScreensaverThread(void *arg)
 				usleep(THREAD_SLEEP);
 				threadsleep -= THREAD_SLEEP;
 				if(artMode)
+				{
+					PanelLock();
 					artSaver->Poll(); // picks up the next song's cover and tags
+					PanelUnlock();
+				}
 				
 				// For video showcase
 			/*	if(userInput[0].pad.btns_d & PAD_TRIGGER_Z) {
@@ -1139,6 +1187,9 @@ static void *ScreensaverThread(void *arg)
 			}
 		}
 done:
+		ssStage = "ending (waiting for the cover thread)";
+		PanelLock();
+		ssStage = "ending";
 		SuspendGui();
 		w.Remove(audiobarNowPlayingBtn);
 
@@ -1206,7 +1257,11 @@ done:
 		for(int i=1; i < 4; i++)
 			audiobarNowPlaying[i]->SetColor(i == 1 ? UI_TEXT : UI_TEXT_SOFT);
 		mainWindow = oldWindow;
+		ssArtUp = false;
 		ResumeGui();
+		ssStage = "idle";
+		PanelUnlock();
+		StreamLogNote("screensaver off");
 		if(screensaverThreadHalt == 2)
 			break;
 	}
@@ -1334,6 +1389,7 @@ static void *GuiThread (void *arg)
 
 		if(guiHalt == 2)
 			break;
+		guiTick = gettime();
 
 		//Tiled rendering might be out of the question pero que tal para el screensaver??
 		//if(!screensaverThreadHalt) {
@@ -3318,6 +3374,9 @@ static void *ThumbThread (void *arg)
 			}
 			pandoraShown[0] = 0;
 
+			thumbStage = "waiting for the screensaver";
+			PanelLock();
+			thumbStage = "taking the old picture down";
 			SuspendGui();
 			//Only enable this if fades are off
 			if(!cover_fade || !screensaverThreadHalt) {
@@ -3331,17 +3390,23 @@ static void *ThumbThread (void *arg)
 				if(cover_fade != 0 && screensaverThreadHalt) {
 					thumbImg->SetEffect(EFFECT_FADE, -cover_fade);
 					// If the images load fast enough, the fade is useless
+					u64 fadeStart = gettime(); // tim41: at most 2 s (the picture may not be drawn at all)
 					do {
 						usleep(50);
 						//for some reason EFFECT_FADE is not reset when exiting ssaver
 						if(!thumbImg->IsVisible())
 							break;
-					} while (thumbImg->GetEffect() == EFFECT_FADE);
+					} while (thumbImg->GetEffect() == EFFECT_FADE && diff_msec(fadeStart, gettime()) < 2000);
 				}
-				
+
+				SuspendGui(); // tim41: not while the screen may still be drawing it
+				thumbImg->SetImage(NULL);
+				ResumeGui();
 				delete thumb;
 				thumb = NULL;
 			}
+			thumbStage = "loading";
+			PanelUnlock();
 
 			bool pandoraPic = !thumbIndex && !embedded_pic && !banner_pic && pandoraCover[0];
 			if(thumbIndex || embedded_pic || banner_pic || pandoraPic)
@@ -3577,7 +3642,15 @@ static void *ThumbThread (void *arg)
 					}
 					banner_pic = 0;
 					
+					bool panelOk = false;
 					if(thumb->GetImage())
+					{
+						thumbStage = "waiting for the screensaver";
+						PanelLock();
+						thumbStage = "putting the picture up";
+						panelOk = true;
+					}
+					if(panelOk)
 					{
 						//Store current height for screensaver
 						thumbHeight = thumb->GetHeight();
@@ -3589,8 +3662,9 @@ static void *ThumbThread (void *arg)
 						if(cover_fade != 0 && screensaverThreadHalt)
 							thumbImg->SetEffect(EFFECT_FADE, cover_fade);
 						
-						//For ss set to full
-						if((!screensaverThreadHalt && WiiSettings.screensaverArt >= ART_FULL) ||
+						//For ss set to full (tim41: not the cover screensavers, which draw their own picture;
+						// this made the Pandora cover come up full size inside the station list)
+						if((!screensaverThreadHalt && !ssArtUp && WiiSettings.screensaverArt >= ART_FULL) ||
 							(!screensaverThreadHalt && menuCurrent == MENU_BROWSE_VIDEOS && WiiSettings.bannerLimit != 0)) {
 							thumbImg->SetAlignment(ALIGN_CENTRE, ALIGN_MIDDLE);
 							thumbImg->SetPosition(((thumbImg->GetWidth()*thumbImg->GetScaleX())-screenwidth)/2, (448-screenheight)/2);
@@ -3667,11 +3741,14 @@ static void *ThumbThread (void *arg)
 							fileYear->SetText(WiiSettings.yearNum);
 						
 						ResumeGui();
+						thumbStage = "idle";
+						PanelUnlock();
 					}
 					else
 					{
 						delete thumb;
 						thumb = NULL;
+						thumbStage = "idle";
 					}
 				}
 			}
@@ -8562,6 +8639,8 @@ static void StartGuiThreads()
 	screensaverThreadHalt = 1;
 	creditsThreadHalt = 1;
 
+	if(panelLock == LWP_MUTEX_NULL)
+		LWP_MutexInit(&panelLock, false);
 	LWP_CreateThread (&guithread, GuiThread, NULL, guistack, GSTACK, 60);
 	LWP_CreateThread (&progressthread, ProgressThread, NULL, progressstack, GUITH_STACK, 60);
 	LWP_CreateThread (&screensaverthread, ScreensaverThread, NULL, screensaverstack, SSTACK, 60);

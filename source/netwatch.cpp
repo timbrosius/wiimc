@@ -65,6 +65,8 @@ static void Nap(int tenths)
 		usleep(100000);
 }
 
+void ScreenWatchCheck(); // menu.cpp (tim41)
+
 static void *WatchThread(void *arg)
 {
 	u64 firstFail = 0, downSince = 0, lastRestart = 0, notReadySince = 0, periodStart = 0;
@@ -88,6 +90,7 @@ static void *WatchThread(void *arg)
 			notReadySince = 0;
 			continue;
 		}
+		ScreenWatchCheck(); // tim41: say so in the log if the screen has stopped updating
 
 		if(!NetworkIsReady())
 		{
