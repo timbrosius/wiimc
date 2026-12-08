@@ -389,6 +389,7 @@ bool menuMode = 0; // 0 - normal GUI, 1 - GUI for MPlayer
 static int slideshow = 0; // slideshow mode
 static u64 ssTimer = 0;
 static bool ssStartNow = false; // Wiimote 1 in the music menu: start the screensaver right away
+static u64 ssManualAt = 0;      // tim42: when the 1 button (or the on-screen button) started it
 static bool ssManual = false;   // screensaver was started with the 1 button
 static u64 ssTimer_2 = 0; // banner ss
 u16 cnt_tes = 0;
@@ -1451,7 +1452,7 @@ static void *GuiThread (void *arg)
 					&& audiobarNowPlayingBtn->IsVisible() && wiiAudioOnly()))
 				&& (userInput[0].wpad->btns_d & WPAD_BUTTON_1) && screensaverThreadHalt != 0)
 			{
-				// Screensaver button: starts as soon as the remote is idle (button released)
+				// Screensaver button: starts at once (tim42; it used to wait for the release)
 				ssStartNow = true;
 			}
 			else if(userInput[0].wpad->btns_d & (WPAD_BUTTON_1 | WPAD_CLASSIC_BUTTON_X) ||
@@ -1533,7 +1534,7 @@ static void *GuiThread (void *arg)
 					&& audiobarNowPlayingBtn->IsVisible() && wiiAudioOnly()))
 				&& (userInput[0].wpad->btns_d & WPAD_BUTTON_1) && screensaverThreadHalt != 0)
 			{
-				// Screensaver button: starts as soon as the remote is idle (button released)
+				// Screensaver button: starts at once (tim42; it used to wait for the release)
 				ssStartNow = true;
 			}
 			else if(userInput[0].wpad->btns_d & (WPAD_BUTTON_1 | WPAD_CLASSIC_BUTTON_X) ||
@@ -1663,22 +1664,36 @@ static void *GuiThread (void *arg)
 		if(ssManual && !ssIsActive)
 			ssManual = false;
 
-		if(ssStartNow && !(userInput[0].wpad->btns_h & WPAD_BUTTON_1))
+		if(ssStartNow)
 		{
-			// 1 button released: start now. A Wii Remote that is awake reports motion all
-			// the time, so this can't wait for the remote to go idle like the timer does.
-			ssStartNow = false;
-			if(!slideshow)
+			// tim42 (Tim: "pressing 1 while it is still being held turns on the screensaver and
+			// moving the Wiimote wouldn't interrupt that for several seconds"): it starts at once,
+			// with 1 still held (it used to wait for the release). If a song is still loading it
+			// starts as soon as the song is in, for up to 10 s (the press used to be lost then).
+			static u64 askedAt = 0;
+			if(!askedAt)
+				askedAt = gettime();
+			if(slideshow || screensaverThreadHalt == 0 || diff_sec(askedAt, gettime()) >= 10)
 			{
+				ssStartNow = false; // (already up, or it could not start)
+				askedAt = 0;
+			}
+			else if(!isLoadingFile)
+			{
+				ssStartNow = false;
+				askedAt = 0;
 				ssManual = true;
+				ssManualAt = gettime();
 				ResumeScreensaverThread();
 			}
 		}
 		else if(ssManual)
 		{
-			// started with the 1 button: only a button press ends it, not moving the remote
-			if(userInput[0].wpad->btns_d || (userInput[0].pad.btns_d > 0 && userInput[0].pad.btns_d != 0x1000) ||
-				userInput[0].cpad.data.down > 0)
+			// started with the 1 button: only a button press ends it, not moving the remote; and
+			// for its first 5 s nothing does, while the remote is being put down (tim42)
+			if(diff_msec(ssManualAt, gettime()) >= 5000 &&
+				(userInput[0].wpad->btns_d || (userInput[0].pad.btns_d > 0 && userInput[0].pad.btns_d != 0x1000) ||
+				userInput[0].cpad.data.down > 0))
 			{
 				ssManual = false;
 				screensaverThreadHalt = 1;
