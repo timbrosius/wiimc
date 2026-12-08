@@ -206,8 +206,8 @@ static bool FetchSongs()
 }
 
 /****************************************************************************
- * Songs fetched ahead (tim33; several songs, and their covers, since tim35)
- * The first song of a station streams, so it starts at once. While Pandora
+ * Songs fetched ahead (tim33; several songs, and their covers, since tim35;
+ * the first song too since tim36). While Pandora
  * plays, a download thread keeps the next PF_AHEAD songs and their covers
  * ready in <app folder>/pandora_cache, and each is then played from the card,
  * so gaps in the connection are not heard. The thread also fetches the cover
@@ -238,6 +238,7 @@ static mutex_t pfLock = LWP_MUTEX_NULL;   // guards pfSlots and pfGen
 static PfSlot pfSlots[PF_SLOTS];
 static int pfGen = 0;                     // goes up when a station starts: work begun before that is dropped
 static volatile int pfAbort = 0;
+static volatile int pfStarting = 0;      // a station is starting: its first song is wanted on the card
 static int pfCounter = 0;
 
 static bool CacheDir(char *dir, size_t size)
@@ -440,8 +441,16 @@ static void *PrefetchThread(void *arg)
 		snprintf(playing, sizeof(playing), "%s", curPath);
 		bool settled = diff_sec(curStart, gettime()) >= 4; // the song has had a moment to get going
 		LWP_MutexUnlock(infoLock);
-		if(have && strcmp(loadedFile, playing) == 0) // only while a Pandora song is loaded
+		bool starting = pfStarting != 0; // (tim36) the first song of a station is waited for
+		bool pandoraPlaying = have && strcmp(loadedFile, playing) == 0;
+		if(!pandoraPlaying)
 		{
+			memset(&plan[0], 0, sizeof(PandoraSong)); // nothing of Pandora's is playing
+			settled = false;
+		}
+		if(pandoraPlaying || starting) // only while a Pandora song is loaded or wanted
+		{
+			have = true;
 			int ahead = (settled && asked) ? PF_AHEAD : 0;
 			for(int k = 0; k <= ahead; k++)
 			{
@@ -472,7 +481,12 @@ static void *PrefetchThread(void *arg)
 			LWP_MutexUnlock(pfLock);
 			continue;
 		}
-		for(int i = 0; i < PF_SLOTS; i++) // forget the songs no longer wanted (CleanCache removes their files)
+		// Forget the songs no longer wanted (CleanCache removes their files) - but only when the
+		// whole list of wanted songs is known. tim35 did this with the short list it has in the
+		// first 4 s of a song, which threw the songs ahead away at every song change: each was
+		// downloaded twice, and for a while after each change there was no reserve.
+		bool complete = n == PF_AHEAD + 2;
+		for(int i = 0; i < PF_SLOTS && complete; i++)
 		{
 			bool wanted = false;
 			for(int j = 0; j < n && !wanted; j++)
@@ -488,6 +502,8 @@ static void *PrefetchThread(void *arg)
 			bool cover = pass == 0 ? false : pass == 1 ? true : (pass % 2) == 1;
 			if(i >= n || !plan[i].trackToken[0])
 				continue;
+			if(pass == 1 && !pandoraPlaying)
+				continue;
 			bool isPlaying = strcmp(plan[i].trackToken, plan[0].trackToken) == 0;
 			if(!cover && isPlaying)
 				continue; // the song that is playing needs no download
@@ -497,6 +513,14 @@ static void *PrefetchThread(void *arg)
 				for(int j = 0; j < PF_SLOTS && !s; j++)
 					if(!pfSlots[j].token[0])
 						s = &pfSlots[j];
+				for(int j = 0; j < PF_SLOTS && !s; j++) // all in use: take one that is not on the list
+				{
+					bool wanted = false;
+					for(int k = 0; k < n && !wanted; k++)
+						wanted = strcmp(pfSlots[j].token, plan[k].trackToken) == 0;
+					if(!wanted)
+						s = &pfSlots[j];
+				}
 				if(!s)
 					continue;
 				memset(s, 0, sizeof(PfSlot));
@@ -596,9 +620,10 @@ static void ForgetPrefetch()
 	LWP_MutexUnlock(pfLock);
 }
 
-// the file to play for s: its download, waited for up to 5 minutes (in an outage streaming
+// the file to play for s: its download, waited for up to limit seconds (in an outage streaming
 // would not work either). "" = stream it (its download failed for good, or never came).
-static void PrefetchedFile(const PandoraSong *s, char *out, size_t size)
+// first: called for a station's first song, from the GUI thread.
+static void PrefetchedFile(const PandoraSong *s, char *out, size_t size, int limit, bool first)
 {
 	out[0] = 0;
 	if(pfLock == LWP_MUTEX_NULL)
@@ -631,17 +656,20 @@ static void PrefetchedFile(const PandoraSong *s, char *out, size_t size)
 			StreamLogNote("streaming this song: its download failed");
 			return;
 		}
-		if(controlledbygui == 2 || ExitRequested)
+		if((!first && controlledbygui == 2) || ExitRequested)
 			return;
-		if(diff_sec(t0, gettime()) >= 300)
+		if((int)diff_sec(t0, gettime()) >= limit)
 		{
-			StreamLogNote("streaming this song: it was not downloaded after 5 minutes");
+			StreamLogNote("streaming this song: it was not downloaded after %d s", limit);
+			if(first)
+				pfAbort = 1; // it will stream: don't let its download compete with it
 			return;
 		}
 		if(!said)
 		{
 			said = true;
-			StreamLogNote("waiting for this song's download");
+			if(!first)
+				StreamLogNote("waiting for this song's download");
 		}
 		usleep(250000);
 	}
@@ -667,20 +695,45 @@ bool PandoraStartStation(const char *token, const char *name)
 	Init();
 	ForgetPrefetch();
 	StartPrefetch();
+	u64 t0 = gettime();
+	static PandoraSong first; // static: only the GUI thread comes here
 	LWP_MutexLock(netLock);
 	snprintf(stationToken, sizeof(stationToken), "%s", token);
 	snprintf(stationName, sizeof(stationName), "%s", name ? name : "");
 	bool ok = FetchSongs();
 	if(ok)
-		SetCurrent(&queue[0], NULL); // the first song streams, so it starts at once
+	{
+		first = queue[0];
+		// a song of the station before may still be playing: it is no longer "the Pandora
+		// song", so that its end does not pull the next song of the new station
+		LWP_MutexLock(infoLock);
+		haveCurrent = false;
+		LWP_MutexUnlock(infoLock);
+	}
+	LWP_MutexUnlock(netLock);
+	if(!ok)
+		return false;
+
+	// tim36: the first song is downloaded before it plays, like every other song. It used to
+	// stream so that it started at once, but streamed songs are the ones that stall, and a song
+	// downloads in about 6 s. If it is not on the card after 40 s it is streamed after all.
+	int listSecs = (int)diff_sec(t0, gettime());
+	static char file[1100];
+	u64 t1 = gettime();
+	pfStarting = 1;
+	PrefetchedFile(&first, file, sizeof(file), 40, true);
+	pfStarting = 0;
+	StreamLogNote("station \"%s\": songs from Pandora in %d s, first song %s after %d s more", stationName, listSecs,
+		file[0] ? "on the card" : "NOT on the card (streaming it)", (int)diff_sec(t1, gettime()));
+
+	LWP_MutexLock(netLock); // (the download thread reads the queue and the current song together)
+	SetCurrent(&first, file[0] ? file : NULL);
 	LWP_MutexUnlock(netLock);
 
-	if(ok) // remember it for the "most recently played" order (saved now, in case of a power-off)
-	{
-		PandoraRememberStation(WiiSettings.pandoraRecent, sizeof(WiiSettings.pandoraRecent), token);
-		SaveSettings(SILENT);
-	}
-	return ok;
+	// remember it for the "most recently played" order (saved now, in case of a power-off)
+	PandoraRememberStation(WiiSettings.pandoraRecent, sizeof(WiiSettings.pandoraRecent), token);
+	SaveSettings(SILENT);
+	return true;
 }
 
 bool PandoraAdvance()
@@ -705,7 +758,7 @@ bool PandoraAdvance()
 	}
 	// tim33: play it from the card when it was downloaded ahead
 	static char file[1100];
-	PrefetchedFile(&s, file, sizeof(file));
+	PrefetchedFile(&s, file, sizeof(file), 300, false);
 	SetCurrent(&s, file[0] ? file : NULL);
 	return true;
 }

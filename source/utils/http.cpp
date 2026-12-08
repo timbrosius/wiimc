@@ -861,6 +861,8 @@ extern "C" int http_download_part(const char *url, FILE *f, u32 from, u32 *total
  * "connected" or "refused" both mean the other end answered, so the path to
  * it works; "no answer" means nothing came back in the time allowed.
  ***************************************************************************/
+extern "C" void CheckMplayerNetwork(); // networkop.cpp: starts the network again when the Wii has no address
+
 static void Probe(u32 addr, u16 port, int limitMs, char *out, int size)
 {
 	s32 s = tcp_socket();
@@ -909,7 +911,10 @@ extern "C" void http_net_check(char *out, int size)
 	ip.s_addr = net_gethostip();
 	if(!ip.s_addr)
 	{
-		snprintf(out, size, "the Wii has no network address");
+		// tim36: the Wii has dropped off the home network (seen after 2 h 11 min of Pandora; it
+		// never came back by itself). Start its network again, as WiiMC does for radio streams.
+		snprintf(out, size, "the Wii has no network address: restarting its network");
+		CheckMplayerNetwork();
 		return;
 	}
 	char router[48], internet[48];

@@ -16,6 +16,7 @@
 #include "fileop.h"
 #include "filebrowser.h"
 #include "menu.h"
+#include "streamlog.h"
 #include "networkop.h"
 #include "settings.h"
 #include "utils/ftp_devoptab.h"
@@ -97,6 +98,11 @@ static void * netcb (void *arg)
 					strcpy(wiiIP, inet_ntoa(hostip));
 					networkInit = true;
 					prevInit = true;
+					{
+						static int starts = 0; // Tim's build: note every restart in streamlog.txt
+						if(++starts > 1)
+							StreamLogNote("the Wii's network is back (start %d), address %s", starts, wiiIP);
+					}
 					break;
 				}
 			}
