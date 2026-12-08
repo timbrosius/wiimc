@@ -8,7 +8,7 @@
  * While a Pandora song is loaded this thread opens a connection to the router
  * every 10 s. That is a steady trickle of traffic on the link, and it shows
  * within seconds when the link has gone. When the router has not answered for
- * 30 s, the Wii's network is shut down and started again (as WiiMC already did
+ * 20 s (30 s in tim39), the Wii's network is shut down and started again (as WiiMC already did
  * for radio streams when the Wii lost its address), and again every 2 minutes
  * while it stays down. Everything is noted in streamlog.txt, with what the
  * Wii's own system software reports about the link (raw, for comparing
@@ -80,7 +80,7 @@ static void *WatchThread(void *arg)
 		if(ExitRequested)
 			break;
 
-		if(!PandoraIsSong(loadedFile)) // only while Pandora is in use
+		if(!PandoraIsSong(loadedFile) && !PandoraNetWanted()) // only while Pandora is in use
 		{
 			wasActive = false;
 			fails = 0;
@@ -146,7 +146,9 @@ static void *WatchThread(void *arg)
 				LinkStatus(link, sizeof(link));
 				StreamLogNote("link watch: the router has stopped answering (%s); Wii link status %s", why, link);
 			}
-			if(downSince && diff_sec(downSince, now) >= 30 && (lastRestart == 0 || diff_sec(lastRestart, now) >= 120))
+			// tim40: after 20 s (was 30). In tim39's log a restart brought the link back within
+			// about 5 s all 60 times, while waiting had taken 2.5 to 14 minutes before.
+			if(downSince && diff_sec(downSince, now) >= 20 && (lastRestart == 0 || diff_sec(lastRestart, now) >= 120))
 			{
 				restarts++;
 				lastRestart = now;

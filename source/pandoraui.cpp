@@ -110,6 +110,7 @@ void PandoraAddRootFolder()
  * later visit to the Pandora folder reads it again, as before.
  ***************************************************************************/
 static lwp_t warmThread = LWP_THREAD_NULL;
+static volatile int netWanted = 0; // (tim40) Pandora needs the network now: signing in at launch, or starting a station
 static u8 warmStack[32*1024] ATTRIBUTE_ALIGN(32);
 static PandoraStation *warmList = NULL;   // guarded by netLock
 static int warmCount = -1;
@@ -137,6 +138,8 @@ static void *WarmUpThread(void *arg)
 	}
 	int netSecs = (int)diff_sec(t0, gettime());
 	u64 t1 = gettime();
+	netWanted++; // the link watch looks after the connection meanwhile
+	NetWatchStart();
 	PandoraStation *list = NULL;
 	int n = -1;
 	LWP_MutexLock(netLock);
@@ -154,6 +157,7 @@ static void *WarmUpThread(void *arg)
 	char err[256];
 	snprintf(err, sizeof(err), "%s", PandoraError());
 	LWP_MutexUnlock(netLock);
+	netWanted--;
 	if(n > 0)
 		StreamLogNote("Pandora warm-up: network up %d s after launch; signed in and got %d stations in %d s more",
 			netSecs, n, (int)diff_sec(t1, gettime()));
@@ -161,6 +165,12 @@ static void *WarmUpThread(void *arg)
 		StreamLogNote("Pandora warm-up: network up %d s after launch; sign-in or station list failed after %d s (%s)",
 			netSecs, (int)diff_sec(t1, gettime()), err);
 	return NULL;
+}
+
+// for the link watch (netwatch.cpp): Pandora needs the network although no song is loaded
+bool PandoraNetWanted()
+{
+	return netWanted > 0;
 }
 
 void PandoraWarmUp()
@@ -999,6 +1009,7 @@ bool PandoraStartStation(const char *token, const char *name)
 
 	StartPrefetch(); // (removes the files of songs not kept)
 	NetWatchStart();
+	netWanted++; // the link watch looks after the connection while the station starts
 	u64 t0 = gettime();
 	static PandoraSong first; // static: only the GUI thread comes here
 	bool ok = false;
@@ -1034,7 +1045,10 @@ bool PandoraStartStation(const char *token, const char *name)
 	}
 	LWP_MutexUnlock(netLock);
 	if(!ok)
+	{
+		netWanted--;
 		return false;
+	}
 
 	static char file[1100];
 	if(nKept > 0)
@@ -1050,11 +1064,13 @@ bool PandoraStartStation(const char *token, const char *name)
 	else
 	{
 		// tim36: the first song is downloaded before it plays, like every other song. If it is
-		// not on the card after 40 s it is streamed after all.
+		// not on the card after 90 s (was 40) it is streamed after all. tim39's log: the
+		// connection was down at the start, the song streamed after 40 s and died at once; when
+		// the link drops, the link watch now has it back within about 30 s.
 		int listSecs = (int)diff_sec(t0, gettime());
 		u64 t1 = gettime();
 		pfStarting = 1;
-		PrefetchedFile(&first, file, sizeof(file), 40, true);
+		PrefetchedFile(&first, file, sizeof(file), 90, true);
 		pfStarting = 0;
 		StreamLogNote("station \"%s\": songs from Pandora in %d s, first song %s after %d s more", stationName, listSecs,
 			file[0] ? "on the card" : "NOT on the card (streaming it)", (int)diff_sec(t1, gettime()));
@@ -1063,6 +1079,7 @@ bool PandoraStartStation(const char *token, const char *name)
 	LWP_MutexLock(netLock); // (the download thread reads the queue and the current song together)
 	SetCurrent(&first, file[0] ? file : NULL);
 	LWP_MutexUnlock(netLock);
+	netWanted--;
 	saveWanted = 1; // the song now playing is no longer among the kept ones
 
 	// remember it for the "most recently played" order (saved now, in case of a power-off)
