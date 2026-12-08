@@ -72,6 +72,7 @@ int PandoraRate(const PandoraSong *song, int love);
 
 //! Readable reason for the last failure.
 const char *PandoraError(void);
+int PandoraErrorCode(void); // Pandora's own code for the last error (1039 = too many song requests); -1 = no reply
 
 //! Transport: POST body to url (https), reply NUL-terminated into buf.
 //! Returns the reply length, 0 on failure. The Wii build uses http_post();

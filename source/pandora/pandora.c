@@ -70,6 +70,11 @@ const char *PandoraError(void)
 	return errorText;
 }
 
+int PandoraErrorCode(void) // Tim's build: Pandora's own error code; -1 = no reply from Pandora
+{
+	return lastCode;
+}
+
 static void SetError(const char *fmt, const char *detail)
 {
 	snprintf(errorText, sizeof(errorText), fmt, detail ? detail : "");
