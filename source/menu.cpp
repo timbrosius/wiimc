@@ -3031,9 +3031,18 @@ bool artFailed = false; // Used to reduce number of http requests when we know t
 
 extern u8 *pos_pic;
 
+// Tim's build (tim37): the cover of the Pandora song that is playing is shown in the panel beside
+// the station list. Covers are files on the card since tim35 (pandoraui.cpp), so this is a read
+// from the card, never a download.
+static char pandoraCover[1100]; // the cover to show now; "" = none, or the panel is wanted for something else
+static char pandoraShown[1100]; // the cover that was last loaded into the panel
+
 static void *ThumbThread (void *arg)
 {
 	GuiImageData *thumb = NULL;
+	pandoraCover[0] = 0;
+	pandoraShown[0] = 0;
+	u64 pandoraChecked = 0;
 	char *thumbBuffer = (char *)mem2_malloc(880*1024, MEM2_OTHER);
 	thumbLoad = false;
 	thumbThreadHalt = 0;
@@ -3278,9 +3287,36 @@ static void *ThumbThread (void *arg)
 						// Report: #2620 runs, no problem so far (~4 hours)
 					}
 					
+		// Twice a second (not while the screensaver is up, which uses the picture itself): which
+		// Pandora cover belongs in the panel? A different one than is there -> load it.
+		if(screensaverThreadHalt && (thumbLoad || diff_msec(pandoraChecked, gettime()) > 500))
+		{
+			static PandoraSong ps;
+			pandoraChecked = gettime();
+			pandoraCover[0] = 0;
+			if(menuCurrent == MENU_BROWSE_ONLINEMEDIA && !thumbIndex && !embedded_pic && !banner_pic
+				&& PandoraSongInfo(loadedFile, &ps))
+			{
+				if(PandoraCoverFile(&ps, pandoraCover, sizeof(pandoraCover)) != 1)
+					pandoraCover[0] = 0; // not on the card (yet), or the song has none
+			}
+			if(strcmp(pandoraCover, pandoraShown) != 0)
+				thumbLoad = true;
+		}
+
 		if(thumbBuffer && thumbLoad)
 		{
 			thumbLoad = false;
+
+			// the Pandora cover in the panel is still the right picture (the list was scrolled,
+			// say): leave it there instead of taking it down and loading it again
+			if(pandoraCover[0] && thumb && strcmp(pandoraCover, pandoraShown) == 0
+				&& !thumbIndex && !embedded_pic && !banner_pic)
+			{
+				usleep(THREAD_SLEEP);
+				continue;
+			}
+			pandoraShown[0] = 0;
 
 			SuspendGui();
 			//Only enable this if fades are off
@@ -3307,10 +3343,17 @@ static void *ThumbThread (void *arg)
 				thumb = NULL;
 			}
 
-			if(thumbIndex || embedded_pic || banner_pic)
+			bool pandoraPic = !thumbIndex && !embedded_pic && !banner_pic && pandoraCover[0];
+			if(thumbIndex || embedded_pic || banner_pic || pandoraPic)
 			{
 				BROWSERENTRY *loadIndex = thumbIndex;
 				int read = 0;
+				if(pandoraPic)
+				{
+					// (none of the branches below applies: they need a row, or a banner)
+					read = LoadFile(thumbBuffer, 880*1024, pandoraCover, SILENT);
+					strcpy(pandoraShown, pandoraCover); // also when it would not load: no retry twice a second
+				}
 				//if(!bannerSSactive && loadIndex->image && wiitls_is_http_url(loadIndex->image)) {
 				// Tim's build: loadIndex is NULL when only the playing song's own cover is due
 				// (embedded_pic) and the selected row has no picture. Every branch that reads
