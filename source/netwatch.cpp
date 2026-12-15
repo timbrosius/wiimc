@@ -101,8 +101,13 @@ static void *WatchThread(void *arg)
 				notReadySince = now;
 			else if(diff_sec(notReadySince, now) >= 40)
 			{
-				StreamLogNote("link watch: the Wii's network has not come up in 40 s; starting it again");
-				NetworkRestart();
+				// tim43: only nudges the network thread if it has stopped trying (it tries for
+				// several minutes on its own); its own notes say why each try failed
+				if(NetworkThreadIdle())
+				{
+					StreamLogNote("link watch: the Wii's network has not come up; starting it again");
+					NetworkRestart();
+				}
 				notReadySince = now;
 			}
 			continue;
@@ -149,9 +154,10 @@ static void *WatchThread(void *arg)
 				LinkStatus(link, sizeof(link));
 				StreamLogNote("link watch: the router has stopped answering (%s); Wii link status %s", why, link);
 			}
-			// tim40: after 20 s (was 30). In tim39's log a restart brought the link back within
-			// about 5 s all 60 times, while waiting had taken 2.5 to 14 minutes before.
-			if(downSince && diff_sec(downSince, now) >= 20 && (lastRestart == 0 || diff_sec(lastRestart, now) >= 120))
+			// tim43: after 30 s again (tim40 had 20). Dec 14: 122 restarts in 10 hours, then the
+			// network stopped coming back at all; some drops end by themselves within 11 to 32 s,
+			// and every restart avoided may help. The 12-song reserve covers the wait.
+			if(downSince && diff_sec(downSince, now) >= 30 && (lastRestart == 0 || diff_sec(lastRestart, now) >= 120))
 			{
 				restarts++;
 				lastRestart = now;

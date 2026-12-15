@@ -7,6 +7,7 @@
  ****************************************************************************/
 
 #include <network.h>
+#include <errno.h>
 #include <unistd.h>
 #include <ogc/lwp_watchdog.h>
 #include <smb.h>
@@ -43,12 +44,45 @@ char wiiIP[16] = { 0 };
 static lwp_t networkthread = LWP_THREAD_NULL;
 static u8 netstack[32768] ATTRIBUTE_ALIGN (32);
 
+// tim43: why a start of the Wii's network failed, in words, for streamlog.txt
+static const char *NetFailWhy(s32 res)
+{
+	switch(res)
+	{
+		case -EBUSY: return "still starting when the wait ran out";
+		case -ETIMEDOUT: return "the router gave the Wii no address";
+		case -ENETDOWN: return "stopped";
+		case -ENOENT: return "a part of the Wii's system software was missing";
+		case -EINVAL: return "refused by the Wii's system software";
+		default: return "error";
+	}
+}
+
+// tim43: Dec 14 log: after 122 restarts in 10 hours the Wii's network never came back
+// (35 minutes of tries), and Tim found the same after only restarting WiiMC: only a full
+// Wii restart cleared it. One possible cause is connections left open inside the Wii's
+// system software at every restart, piling up. Before each restart, close every socket
+// number the Wii could have handed out, and say how many were still open.
+static int CloseLeftoverSockets()
+{
+	int closed = 0;
+	for(s32 sd = 0; sd < 32; sd++)
+	{
+		if(net_close(sd) >= 0)
+			closed++;
+	}
+	return closed;
+}
+
+static volatile bool closeLeftovers = false;
+
 static void * netcb (void *arg)
 {
 	s32 res=-1;
 	int retry;
 	int wait;
 	static bool prevInit = false;
+	static int failedTries = 0; // tim43: tries in a row that did not bring the network up
 
 	while(netHalt != 2)
 	{
@@ -56,26 +90,37 @@ static void * netcb (void *arg)
 		
 		while (retry > 0 && netHalt != 2)
 		{
+			if(closeLeftovers)
+			{
+				closeLeftovers = false;
+				int n = CloseLeftoverSockets();
+				StreamLogNote("network restart: %d connection%s still open in the Wii's system software, closed", n, n == 1 ? " was" : "s were");
+			}
+
 			net_deinit();
 			
 			if(prevInit)
 			{
-				prevInit=false; // only call net_wc24cleanup once
+				// tim43: every time, not only once. Each start also starts WiiConnect24 (Nintendo's
+				// background service, whose servers are gone) again; it is stopped before each start.
 				net_wc24cleanup(); // kill wc24
 				usleep(10000);
 			}
 
+			u64 tryStart = gettime();
 			res = net_init_async(NULL, NULL);
 
 			if(res != 0)
 			{
+				failedTries++;
+				StreamLogNote("network start FAILED (try %d in a row): could not begin (%d)", failedTries, (int)res);
 				sleep(1);
 				retry--;
 				continue;
 			}
 
 			res = net_get_status();
-			wait = 500; // only wait 10 sec
+			wait = 500; // up to 100 s (500 x 0.2 s)
 
 			while (res == -EBUSY && wait > 0 && netHalt != 2)
 			{
@@ -101,10 +146,21 @@ static void * netcb (void *arg)
 					{
 						static int starts = 0; // Tim's build: note every restart in streamlog.txt
 						if(++starts > 1)
-							StreamLogNote("the Wii's network is back (start %d), address %s", starts, wiiIP);
+							StreamLogNote("the Wii's network is back (start %d), address %s%s", starts, wiiIP,
+								failedTries ? " (after failed tries)" : "");
 					}
+					failedTries = 0;
 					break;
 				}
+				failedTries++;
+				StreamLogNote("network start FAILED (try %d in a row): started but the Wii has no address, after %d s",
+					failedTries, (int)diff_sec(tryStart, gettime()));
+			}
+			else if(netHalt != 2)
+			{
+				failedTries++;
+				StreamLogNote("network start FAILED (try %d in a row): %s (%d) after %d s", failedTries,
+					NetFailWhy(res), (int)res, (int)diff_sec(tryStart, gettime()));
 			}
 
 			retry--;
@@ -172,7 +228,13 @@ void CheckMplayerNetwork() //to use in cache2.c in mplayer
 void NetworkRestart()
 {
 	networkInit = false;
+	closeLeftovers = true; // tim43: done by the network thread just before it shuts the network down
 	StartNetworkThread();
+}
+
+bool NetworkThreadIdle()
+{
+	return networkthread == LWP_THREAD_NULL || LWP_ThreadIsSuspended(networkthread);
 }
 
 // Tim's build: true once the Wii has an address. Code that isn't started through

@@ -31,6 +31,7 @@ void UpdateCheck();
 bool DownloadUpdate();
 void StartNetworkThread();
 void NetworkRestart(); // Tim's build: shut the network down and start it again
+bool NetworkThreadIdle(); // tim43: the network thread has stopped trying (suspended)
 bool InitializeNetwork(bool silent);
 bool NetworkIsReady(); // Tim's build
 bool ConnectShare (int num, bool silent);
