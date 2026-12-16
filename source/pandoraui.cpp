@@ -407,6 +407,7 @@ static volatile int stationGen = -1; // (tim44) pfGen when the playing station w
 static mutex_t saveLock = LWP_MUTEX_NULL; // (tim40) the station files
 static void StationFile(const char *dir, const char *token, char *out, size_t size);
 static void MigrateLegacy(const char *dir);
+static bool PrepareStation(int gen, const char *dir); // (tim44, below)
 #define KEEP_STATIONS 10 // (tim44) songs are kept for this many of the stations played most recently
 static volatile int saveWanted = 0; // other threads: ask the download thread to rewrite saved.txt
 
