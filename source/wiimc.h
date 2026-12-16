@@ -13,7 +13,7 @@
 
 #define APPNAME			"WiiMC"
 #define APPVERSION		"3.0.0"
-#define APPBUILD		"tim43-design" // Tim's build label, shown on the Credits screen and in hbc/meta.xml
+#define APPBUILD		"tim44-design" // Tim's build label, shown on the Credits screen and in hbc/meta.xml
 #define APPFOLDER		"wiimc"
 
 enum {

@@ -25,6 +25,7 @@ extern "C" void CheckMplayerNetwork(); // networkop.cpp: starts the network agai
 #include <dirent.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <ctype.h>
 
 // netLock: one Pandora request at a time (GUI and MPlayer threads both make them).
 // infoLock: the current song; held only for a copy, so the screen never waits on the network.
@@ -181,6 +182,29 @@ void PandoraWarmUp()
 	LWP_CreateThread(&warmThread, WarmUpThread, NULL, warmStack, sizeof(warmStack), 40);
 }
 
+// tim44: station names by token, from the last station list read (for streamlog.txt only)
+static char nameTok[120][64];
+static char nameStr[120][64];
+static int nameCount = 0;
+
+static void RememberNames(const PandoraStation *list, int n)
+{
+	nameCount = 0;
+	for(int i = 0; i < n && nameCount < 120; i++, nameCount++)
+	{
+		snprintf(nameTok[nameCount], 64, "%s", list[i].token);
+		snprintf(nameStr[nameCount], 64, "%s", list[i].name);
+	}
+}
+
+static const char *NameOf(const char *token)
+{
+	for(int i = 0; i < nameCount; i++)
+		if(strcmp(nameTok[i], token) == 0)
+			return nameStr[i];
+	return token;
+}
+
 int PandoraAddStations()
 {
 	Init();
@@ -239,6 +263,7 @@ int PandoraAddStations()
 
 	// most recently played first, like the Pandora app
 	PandoraOrderStations(list, n, WiiSettings.pandoraRecent);
+	RememberNames(list, n);
 
 	for(int i = 0; i < n; i++)
 	{
@@ -290,7 +315,7 @@ static void SetCurrent(const PandoraSong *s, const char *file)
 // 1039 ("too many requests for a new playlist") at some rate it does not publish.
 static u64 listTimes[64];
 static int listCount = 0;
-static int GetSongList(PandoraSong **songs)
+static int GetSongListFor(const char *token, PandoraSong **songs, const char *forName)
 {
 	*songs = NULL;
 	u64 now = gettime();
@@ -304,15 +329,23 @@ static int GetSongList(PandoraSong **songs)
 		StreamLogNote("Pandora song list: not signed in (%s)", PandoraError());
 		return -1;
 	}
-	int n = PandoraGetPlaylist(stationToken, songs);
+	int n = PandoraGetPlaylist(token, songs);
+	char forWhom[100] = "";
+	if(forName)
+		snprintf(forWhom, sizeof(forWhom), " for \"%.60s\" (getting it ready)", forName);
 	if(n > 0)
-		StreamLogNote("Pandora song list: %d songs (request %d in the last hour)", n, lastHour);
+		StreamLogNote("Pandora song list%s: %d songs (request %d in the last hour)", forWhom, n, lastHour);
 	else if(PandoraErrorCode() >= 0)
-		StreamLogNote("Pandora song list REFUSED: code %d, \"%s\" (request %d in the last hour)",
-			PandoraErrorCode(), PandoraError(), lastHour);
+		StreamLogNote("Pandora song list%s REFUSED: code %d, \"%s\" (request %d in the last hour)",
+			forWhom, PandoraErrorCode(), PandoraError(), lastHour);
 	else
-		StreamLogNote("Pandora song list: no answer (%s) (request %d in the last hour)", PandoraError(), lastHour);
+		StreamLogNote("Pandora song list%s: no answer (%s) (request %d in the last hour)", forWhom, PandoraError(), lastHour);
 	return n;
+}
+
+static int GetSongList(PandoraSong **songs)
+{
+	return GetSongListFor(stationToken, songs, NULL);
 }
 
 static bool FetchSongs()
@@ -370,6 +403,11 @@ static volatile int pfAbort = 0;
 static volatile int pfStarting = 0;      // a station is starting: its first song is wanted on the card
 static int pfCounter = 0;
 static void SaveKept(); // (tim40, below; download thread only)
+static volatile int stationGen = -1; // (tim44) pfGen when the playing station was set; SaveKept waits for it
+static mutex_t saveLock = LWP_MUTEX_NULL; // (tim40) the station files
+static void StationFile(const char *dir, const char *token, char *out, size_t size);
+static void MigrateLegacy(const char *dir);
+#define KEEP_STATIONS 10 // (tim44) songs are kept for this many of the stations played most recently
 static volatile int saveWanted = 0; // other threads: ask the download thread to rewrite saved.txt
 
 static bool CacheDir(char *dir, size_t size)
@@ -391,29 +429,116 @@ static PfSlot *FindSlot(const char *token) // call with pfLock held
 	return NULL;
 }
 
-// removes the files in our folder that no slot refers to (only p<number>.mp3/.aac/.jpg)
+// the number n of a file p<n>.<ext> of ours, or -1
+static int FileNum(const char *path)
+{
+	const char *b = strrchr(path, '/');
+	b = b ? b + 1 : path;
+	int num; char tail[8];
+	if(sscanf(b, "p%d.%7s", &num, tail) != 2)
+		return -1;
+	return num;
+}
+
+// Removes the files in our folder that nothing refers to any more (only p<number>.mp3/.aac/.jpg).
+// tim44: kept are the files of the slots (the station playing) and the files listed for each
+// station kept (st_<station>.txt: the station playing and the KEEP_STATIONS played most
+// recently); the lists of other stations are removed, and with them their songs.
 static void CleanCache()
 {
-	static char keep[PF_SLOTS*2][1100]; // static: only the download thread comes here
-	int nKeep = 0;
+	char dir[1100];
+	if(!CacheDir(dir, sizeof(dir)))
+		return;
+	MigrateLegacy(dir);
+	int cap = 8192, nKeep = 0;
+	int *keep = (int *)malloc(sizeof(int) * cap);
+	if(!keep)
+		return; // never remove anything when unsure what is kept
+
 	LWP_MutexLock(pfLock);
 	for(int i = 0; i < PF_SLOTS; i++)
 	{
 		if(!pfSlots[i].token[0])
 			continue;
-		if(pfSlots[i].song[0]) strcpy(keep[nKeep++], pfSlots[i].song);
-		if(pfSlots[i].cover[0]) strcpy(keep[nKeep++], pfSlots[i].cover);
+		keep[nKeep++] = FileNum(pfSlots[i].song);
+		keep[nKeep++] = FileNum(pfSlots[i].cover);
 	}
 	LWP_MutexUnlock(pfLock);
 
-	char dir[1100];
-	if(!CacheDir(dir, sizeof(dir)))
-		return;
+	// the stations whose lists are kept
+	static char keepFiles[KEEP_STATIONS + 1][1200];
+	static char recent[1024], cur[64];
+	int nFiles = 0;
+	LWP_MutexLock(netLock);
+	snprintf(cur, sizeof(cur), "%s", stationToken);
+	LWP_MutexUnlock(netLock);
+	if(cur[0])
+		StationFile(dir, cur, keepFiles[nFiles++], sizeof(keepFiles[0]));
+	snprintf(recent, sizeof(recent), "%s", WiiSettings.pandoraRecent);
+	char *save = NULL;
+	for(char *tok = strtok_r(recent, ",", &save); tok && nFiles < KEEP_STATIONS + 1; tok = strtok_r(NULL, ",", &save))
+		if(strcmp(tok, cur) != 0)
+			StationFile(dir, tok, keepFiles[nFiles++], sizeof(keepFiles[0]));
+
+	static char full[1400], line[3200];
 	DIR *d = opendir(dir);
 	if(!d)
+	{
+		free(keep);
 		return;
+	}
 	struct dirent *e;
-	static char full[1400];
+	LWP_MutexLock(saveLock);
+	while((e = readdir(d)) != NULL)
+	{
+		if(strncmp(e->d_name, "st_", 3) != 0)
+			continue;
+		snprintf(full, sizeof(full), "%s/%s", dir, e->d_name);
+		bool wanted = false;
+		for(int i = 0; i < nFiles && !wanted; i++)
+			wanted = strcmp(full, keepFiles[i]) == 0;
+		if(!wanted)
+		{
+			remove(full);
+			continue;
+		}
+		FILE *f = fopen(full, "rb");
+		if(!f)
+			continue;
+		while(fgets(line, sizeof(line), f))
+		{
+			if(strncmp(line, "song\t", 5) != 0)
+				continue;
+			char *song = line + 5;
+			char *tab = strchr(song, '\t');
+			if(!tab)
+				continue;
+			*tab = 0;
+			char *cover = tab + 1;
+			char *tab2 = strchr(cover, '\t');
+			if(tab2)
+				*tab2 = 0;
+			if(nKeep + 2 > cap)
+			{
+				int *k2 = (int *)realloc(keep, sizeof(int) * cap * 2);
+				if(!k2)
+				{
+					fclose(f);
+					LWP_MutexUnlock(saveLock);
+					closedir(d);
+					free(keep);
+					return;
+				}
+				keep = k2;
+				cap *= 2;
+			}
+			keep[nKeep++] = FileNum(song);
+			keep[nKeep++] = FileNum(cover);
+		}
+		fclose(f);
+	}
+	LWP_MutexUnlock(saveLock);
+	rewinddir(d);
 	while((e = readdir(d)) != NULL)
 	{
 		int num; char tail[8];
@@ -422,14 +547,17 @@ static void CleanCache()
 			continue;
 		if(num > pfCounter)
 			pfCounter = num; // (tim40) new files never take the name of one kept from before
-		snprintf(full, sizeof(full), "%s/%s", dir, e->d_name);
 		bool wanted = false;
 		for(int i = 0; i < nKeep && !wanted; i++)
-			wanted = strcmp(full, keep[i]) == 0;
+			wanted = keep[i] == num;
 		if(!wanted)
+		{
+			snprintf(full, sizeof(full), "%s/%s", dir, e->d_name);
 			remove(full);
+		}
 	}
 	closedir(d);
+	free(keep);
 }
 
 // the song k places after the one due (k = 0: queue[queuePos]); asks Pandora for more songs
@@ -704,7 +832,11 @@ static void *PrefetchThread(void *arg)
 			{
 				snprintf(cleanedFor, sizeof(cleanedFor), "%s", plan[0].trackToken);
 				CleanCache();
+				continue;
 			}
+			// tim44: this station's songs ahead are all on the card: get another station ready
+			if(complete && settled && pandoraPlaying)
+				PrepareStation(gen, dir);
 			continue;
 		}
 
@@ -745,7 +877,7 @@ static void *PrefetchThread(void *arg)
 }
 
 /****************************************************************************
- * Songs kept between sessions (tim40)
+ * Songs kept between sessions (tim40; one list per station since tim44)
  * The songs downloaded ahead that have not been played yet are listed in
  * <app folder>/pandora_cache/saved.txt, with what is needed to play them
  * (file, cover, artist, title...). When the same station is started again,
@@ -754,7 +886,44 @@ static void *PrefetchThread(void *arg)
  * station are dropped when a station starts. Like/Dislike may not register
  * for a song kept from an earlier day (Pandora's song references expire).
  ***************************************************************************/
-static mutex_t saveLock = LWP_MUTEX_NULL;
+// <cache>/st_<station>.txt (tim44; tim40 to tim43 kept one station, in saved.txt)
+static void StationFile(const char *dir, const char *token, char *out, size_t size)
+{
+	char safe[64];
+	int j = 0;
+	for(int i = 0; token[i] && j < 60; i++)
+	{
+		char c = token[i];
+		safe[j++] = (isalnum((unsigned char)c) || c == '-' || c == '_') ? c : '_';
+	}
+	safe[j] = 0;
+	snprintf(out, size, "%s/st_%s.txt", dir, safe);
+}
+
+// tim40 to tim43's saved.txt (one station) becomes that station's list
+static void MigrateLegacy(const char *dir)
+{
+	char path[1200], target[1200], line[200];
+	snprintf(path, sizeof(path), "%s/saved.txt", dir);
+	FILE *f = fopen(path, "rb");
+	if(!f)
+		return;
+	char token[64] = "";
+	if(fgets(line, sizeof(line), f) && strncmp(line, "station\t", 8) == 0)
+	{
+		snprintf(token, sizeof(token), "%s", line + 8);
+		token[strcspn(token, "\r\n")] = 0;
+	}
+	fclose(f);
+	struct stat sb;
+	if(token[0])
+	{
+		StationFile(dir, token, target, sizeof(target));
+		if(stat(target, &sb) != 0 && rename(path, target) == 0)
+			return;
+	}
+	remove(path);
+}
 
 static void Clean(char *dst, const char *src, int size) // no tabs or line breaks in a field
 {
@@ -777,11 +946,20 @@ static void SaveKept()
 	int n = 0;
 	LWP_MutexLock(netLock);
 	snprintf(station, sizeof(station), "%s", stationToken);
+	int sg = stationGen;
 	for(int k = 1; queue && queuePos + k < queueCount && n < PF_AHEAD + 2; k++)
 		ahead[n++] = queue[queuePos + k];
 	LWP_MutexUnlock(netLock);
+	LWP_MutexLock(pfLock);
+	bool changing = sg != pfGen; // (tim44) a station is starting: the slots no longer match this list
+	LWP_MutexUnlock(pfLock);
+	if(changing || !station[0])
+	{
+		LWP_MutexUnlock(saveLock);
+		return;
+	}
 
-	snprintf(path, sizeof(path), "%s/saved.txt", dir);
+	StationFile(dir, station, path, sizeof(path));
 	FILE *f = fopen(path, "wb");
 	if(f)
 	{
@@ -840,10 +1018,17 @@ static int LoadKept(const char *token, PandoraSong *kept, int max)
 	static char line[3200];
 	if(!CacheDir(dir, sizeof(dir)))
 		return 0;
-	snprintf(path, sizeof(path), "%s/saved.txt", dir);
+	if(saveLock == LWP_MUTEX_NULL)
+		LWP_MutexInit(&saveLock, false);
+	LWP_MutexLock(saveLock);
+	MigrateLegacy(dir);
+	StationFile(dir, token, path, sizeof(path));
 	FILE *f = fopen(path, "rb");
 	if(!f)
+	{
+		LWP_MutexUnlock(saveLock);
 		return 0;
+	}
 	int n = 0;
 	bool rightStation = false;
 	while(fgets(line, sizeof(line), f))
@@ -898,7 +1083,167 @@ static int LoadKept(const char *token, PandoraSong *kept, int max)
 			n++;
 	}
 	fclose(f);
+	LWP_MutexUnlock(saveLock);
 	return n;
+}
+
+/****************************************************************************
+ * Stations got ready in the background (tim44)
+ * Tim: "take advantage of storage space to keep things downloaded and queued
+ * locally when possible to save on as much load time as we can across
+ * multiple stations". While a station plays and its own songs ahead are all
+ * on the card, the download thread gets the stations played most recently on
+ * the Wii ready too: for one that has fewer than 2 songs on the card, it asks
+ * Pandora for a list and downloads up to 4 songs and their covers into that
+ * station's list. Starting such a station then plays at once. Each station is
+ * asked at most once in 3 hours, one station at a time, a minute or more
+ * apart. A new station started meanwhile stops it at once.
+ ***************************************************************************/
+#define PREP_STATIONS 6 // the stations played most recently (besides the one playing)
+#define PREP_SONGS 4
+
+static void KeptLine(char *line, int size, const PandoraSong *s, const char *song, const char *cover)
+{
+	char a[128], al[128], t[128], cu[512];
+	Clean(a, s->artist, sizeof(a));
+	Clean(al, s->album, sizeof(al));
+	Clean(t, s->title, sizeof(t));
+	Clean(cu, s->coverArt, sizeof(cu));
+	snprintf(line, size, "song\t%s\t%s\t%s\t%s\t%d\t%d\t%s\t%s\t%s\t%s\t%s\n",
+		song, cover[0] ? cover : "-", s->trackToken, s->format, s->bitrate,
+		s->length, cu[0] ? cu : "-", a, al, t, s->stationToken);
+}
+
+// songs on the card for station token (download thread)
+static int CountKept(const char *dir, const char *token)
+{
+	char path[1200];
+	static char line[3200];
+	StationFile(dir, token, path, sizeof(path));
+	LWP_MutexLock(saveLock);
+	FILE *f = fopen(path, "rb");
+	int n = 0;
+	if(f)
+	{
+		while(fgets(line, sizeof(line), f))
+		{
+			if(strncmp(line, "song\t", 5) != 0)
+				continue;
+			char *song = line + 5;
+			char *tab = strchr(song, '\t');
+			if(tab)
+				*tab = 0;
+			struct stat sb;
+			if(stat(song, &sb) == 0 && sb.st_size >= 16*1024)
+				n++;
+		}
+		fclose(f);
+	}
+	LWP_MutexUnlock(saveLock);
+	return n;
+}
+
+static void AppendKept(const char *dir, const char *token, const PandoraSong *s, const char *song, const char *cover)
+{
+	char path[1200];
+	static char line[3200];
+	StationFile(dir, token, path, sizeof(path));
+	LWP_MutexLock(saveLock);
+	struct stat sb;
+	bool isNew = stat(path, &sb) != 0;
+	FILE *f = fopen(path, "ab");
+	if(f)
+	{
+		if(isNew)
+			fprintf(f, "station\t%s\n", token);
+		KeptLine(line, sizeof(line), s, song, cover);
+		fputs(line, f);
+		fclose(f);
+	}
+	LWP_MutexUnlock(saveLock);
+}
+
+static void PrepareOne(int gen, const char *dir, const char *token)
+{
+	static char name[80];
+	snprintf(name, sizeof(name), "%s", NameOf(token));
+	PandoraSong *songs = NULL;
+	LWP_MutexLock(netLock);
+	int n = GetSongListFor(token, &songs, name);
+	LWP_MutexUnlock(netLock);
+	if(n <= 0)
+	{
+		free(songs);
+		return;
+	}
+	static char song[1100], cover[1100];
+	int got = 0;
+	for(int i = 0; i < n && i < PREP_SONGS; i++)
+	{
+		if(gen != pfGen || pfAbort || ExitRequested)
+			break;
+		PandoraSong *s = &songs[i];
+		if(!s->stationToken[0])
+			snprintf(s->stationToken, sizeof(s->stationToken), "%s", token);
+		float secs = 0;
+		snprintf(song, sizeof(song), "%s/p%d.%s", dir, ++pfCounter, strcmp(s->format, "mp3") == 0 ? "mp3" : "aac");
+		if(!FetchSong(s, song, &secs))
+			continue; // (FetchSong removes a failed download)
+		cover[0] = 0;
+		if(s->coverArt[0])
+		{
+			snprintf(cover, sizeof(cover), "%s/p%d.jpg", dir, ++pfCounter);
+			if(!FetchCover(s, cover))
+				cover[0] = 0;
+		}
+		if(gen != pfGen)
+		{
+			remove(song); // a station started meanwhile (perhaps this one): this list is no longer ours to add to
+			if(cover[0]) remove(cover);
+			break;
+		}
+		AppendKept(dir, token, s, song, cover);
+		got++;
+	}
+	free(songs);
+	StreamLogNote("getting \"%s\" ready: %d song%s on the card for it now", name, got, got == 1 ? "" : "s");
+}
+
+// one station at a time; true when it did something
+static bool PrepareStation(int gen, const char *dir)
+{
+	static u64 lastLook = 0;
+	static char triedTok[16][64];
+	static u64 triedAt[16];
+	static int triedNext = 0;
+	static char recent[1024], cur[64];
+	u64 now = gettime();
+	if(lastLook && diff_sec(lastLook, now) < 60)
+		return false;
+	lastLook = now;
+	LWP_MutexLock(netLock);
+	snprintf(cur, sizeof(cur), "%s", stationToken);
+	LWP_MutexUnlock(netLock);
+	snprintf(recent, sizeof(recent), "%s", WiiSettings.pandoraRecent);
+	int seen = 0;
+	char *save = NULL;
+	for(char *tok = strtok_r(recent, ",", &save); tok && seen < PREP_STATIONS; tok = strtok_r(NULL, ",", &save))
+	{
+		if(!tok[0] || strcmp(tok, cur) == 0)
+			continue;
+		seen++;
+		bool tried = false;
+		for(int i = 0; i < 16 && !tried; i++)
+			tried = triedAt[i] && strcmp(triedTok[i], tok) == 0 && diff_sec(triedAt[i], now) < 3*3600;
+		if(tried || CountKept(dir, tok) >= 2)
+			continue;
+		snprintf(triedTok[triedNext], 64, "%s", tok);
+		triedAt[triedNext] = now;
+		triedNext = (triedNext + 1) % 16;
+		PrepareOne(gen, dir, tok);
+		return true;
+	}
+	return false;
 }
 
 static void StartPrefetch()
@@ -1001,6 +1346,8 @@ bool PandoraStartStation(const char *token, const char *name)
 	Init();
 	if(pfLock == LWP_MUTEX_NULL)
 		LWP_MutexInit(&pfLock, false);
+	if(saveLock == LWP_MUTEX_NULL)
+		LWP_MutexInit(&saveLock, false);
 	ForgetPrefetch();
 
 	// tim40: songs kept from the last session of this station play first, at once
@@ -1016,6 +1363,7 @@ bool PandoraStartStation(const char *token, const char *name)
 	LWP_MutexLock(netLock);
 	snprintf(stationToken, sizeof(stationToken), "%s", token);
 	snprintf(stationName, sizeof(stationName), "%s", name ? name : "");
+	stationGen = pfGen; // (tim44) SaveKept may write this station's list from now on
 	if(nKept > 0)
 	{
 		PandoraSong *q = (PandoraSong *)malloc(sizeof(PandoraSong) * nKept);
@@ -1058,7 +1406,7 @@ bool PandoraStartStation(const char *token, const char *name)
 		PfSlot *slot = FindSlot(first.trackToken);
 		snprintf(file, sizeof(file), "%s", slot ? slot->song : "");
 		LWP_MutexUnlock(pfLock);
-		StreamLogNote("station \"%s\": %d song%s kept from last time; playing the first at once",
+		StreamLogNote("station \"%s\": %d song%s on the card for it (kept or got ready earlier); playing the first at once",
 			stationName, nKept, nKept == 1 ? "" : "s");
 	}
 	else
