@@ -797,8 +797,19 @@ void LoadMPlayerFile()
 	sync_interlace = 0; // reset interlace-handling flag
 
 	// wait for previous file to end
+	u64 waitStart = gettime(); // tim45: say so in streamlog.txt when this takes long
+	bool said = false;
 	while(controlledbygui == 2)
+	{
 		usleep(100);
+		if(!said && diff_sec(waitStart, gettime()) >= 5)
+		{
+			said = true;
+			StreamLogNote("still waiting for the song before to stop (5 s)");
+		}
+	}
+	if(said)
+		StreamLogNote("the song before stopped after %d s", (int)diff_sec(waitStart, gettime()));
 
 	char *partitionlabel;
 	char ext[7];

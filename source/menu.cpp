@@ -4387,6 +4387,22 @@ static void MenuBrowse(int menu)
 						mainWindow->Append(disabled);
 					mainWindow->SetState(STATE_DISABLED);
 					ShowAction("Starting Pandora station...");
+					// tim45: Dec 16, switching straight from Classical Christmas Radio to Eivør Radio
+					// (songs on the card for it) left the old song playing to its end and the
+					// screen not answering. The song that is playing is now stopped before the new
+					// station is set up, and each step is noted in streamlog.txt.
+					if(wiiAudioOnly())
+					{
+						u64 t0 = gettime();
+						StreamLogNote("station change: stopping the song that is playing");
+						StopMPlayerFile();
+						while(controlledbygui == 2 && diff_sec(t0, gettime()) < 10)
+							usleep(THREAD_SLEEP);
+						if(controlledbygui == 2)
+							StreamLogNote("station change: the song did NOT stop in 10 s");
+						else
+							StreamLogNote("station change: the song stopped in %d ms", (int)diff_msec(t0, gettime()));
+					}
 					bool ok = PandoraStartStation(browser.selIndex->file + strlen(PANDORA_PREFIX), name);
 					CancelAction();
 					mainWindow->Remove(disabled);
@@ -4512,7 +4528,13 @@ static void MenuBrowse(int menu)
 				mainWindow->SetState(STATE_DISABLED);
 
 				ShowAction("Loading...");
+				u64 loadStart = gettime();
+				if(pandoraStation)
+					StreamLogNote("station change: loading the first song");
 				int res = LoadNewFile();
+				if(pandoraStation)
+					StreamLogNote("station change: first song %s after %d ms", res == 2 ? "playing" : "NOT playing",
+						(int)diff_msec(loadStart, gettime()));
 				CancelAction();
 
 				if(res == 1) // loaded a video file
