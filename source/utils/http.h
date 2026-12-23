@@ -19,6 +19,10 @@ u32 http_post(const char *url, const char *body, char *buffer, u32 maxsize); // 
 #ifdef __cplusplus
 extern "C"
 #endif
+u32 http_post_headers(const char *url, const char *headers, const char *body, char *buffer, u32 maxsize); // tim46: http_post with request headers ("Name: value\r\n"...) in place of the Content-Type
+#ifdef __cplusplus
+extern "C"
+#endif
 const char *http_last_error(); // where the last request failed, "" if it didn't
 #ifdef __cplusplus
 extern "C"

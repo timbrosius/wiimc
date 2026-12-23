@@ -30,6 +30,8 @@ class GuiArtSaver : public GuiElement
 	public:
 		GuiArtSaver(GuiImage *fallbackArt);
 		~GuiArtSaver();
+		//! The picture to use for a song without a cover (tim46: each page has its own)
+		void SetFallback(GuiImage *fallbackArt) { fallback = fallbackArt; }
 		//! Call when the screensaver starts (mode = ART_REFLECT, ART_PAN or ART_VIS)
 		void Start(int mode);
 		//! Call when the screensaver ends; frees the art

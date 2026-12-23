@@ -577,3 +577,102 @@ u8 * DecodeJPEG(const u8 *src, u32 len, int *width, int *height, u8 *dstPtr)
 	else jpg_free(tmpData);
 	return dst;
 }
+
+/****************************************************************************
+ * DecodeJPEGSquare (Tim's build, tim46): thumbnails for the Pandora pages
+ ***************************************************************************/
+struct square_out
+{
+	u8 *dst;
+	int size, left, top; // the part of the scaled picture that is kept
+	int row;
+};
+
+static void square_row(void *data, unsigned char *row, int len)
+{
+	struct square_out *o = (struct square_out *)data;
+	int y = o->row++ - o->top;
+	if(y < 0 || y >= o->size)
+		return;
+	const u8 *px = row + o->left * 3;
+	for(int x = 0; x < o->size; x++, px += 3)
+	{
+		u32 at = (((y >> 2) << 4) * o->size) + ((x >> 2) << 6) + ((((y & 3) << 2) + (x & 3)) << 1);
+		o->dst[at] = 255;
+		o->dst[at+1] = px[0];
+		o->dst[at+32] = px[1];
+		o->dst[at+33] = px[2];
+	}
+}
+
+bool DecodeJPEGSquare(const u8 *src, u32 len, int size, u8 *dst)
+{
+	struct jpeg_decompress_struct cinfo;
+	struct jpeg_error_jump jerr;
+	void * volatile scaler = NULL;
+	JSAMPROW volatile rowData = NULL;
+	JSAMPROW row_pointer[1];
+	struct square_out out;
+
+	if(!src || !dst || len < 8 || size < 4 || size % 4)
+		return false;
+
+	cinfo.err = jpeg_std_error(&jerr.pub);
+	jerr.pub.error_exit = jpeg_error_return;
+	jerr.pub.output_message = jpeg_no_message;
+	if(setjmp(jerr.jump))
+	{
+		jpeg_destroy_decompress(&cinfo);
+		if(rowData) jpg_free(rowData);
+		if(scaler) scaler_free(scaler);
+		return false;
+	}
+
+	jpeg_create_decompress(&cinfo);
+	cinfo.progress = NULL;
+	jpeg_memory_src(&cinfo, src, len);
+	jpeg_read_header(&cinfo, TRUE);
+	if(cinfo.jpeg_color_space == JCS_CMYK || cinfo.jpeg_color_space == JCS_YCCK)
+		ERREXIT(&cinfo, JERR_CONVERSION_NOTIMPL);
+	cinfo.out_color_space = JCS_RGB;
+
+	// let the JPEG library do most of the shrinking (1/2, 1/4 or 1/8): much faster
+	int shorter = cinfo.image_width < cinfo.image_height ? cinfo.image_width : cinfo.image_height;
+	cinfo.scale_num = 1;
+	cinfo.scale_denom = 1;
+	while(cinfo.scale_denom < 8 && shorter / (int)(cinfo.scale_denom * 2) >= size)
+		cinfo.scale_denom *= 2;
+
+	jpeg_start_decompress(&cinfo);
+	int w = cinfo.output_width, h = cinfo.output_height;
+	int sw = size, sh = size; // the whole picture scaled so that its shorter side fits
+	if(w > h) sw = (w * size + h/2) / h;
+	else if(h > w) sh = (h * size + w/2) / w;
+	if(sw < size) sw = size;
+	if(sh < size) sh = size;
+	if(cinfo.output_components != 3 || sw > size * 4 || sh > size * 4)
+		ERREXIT(&cinfo, JERR_CONVERSION_NOTIMPL);
+
+	out.dst = dst;
+	out.size = size;
+	out.left = (sw - size) / 2;
+	out.top = (sh - size) / 2;
+	out.row = 0;
+	memset(dst, 255, size * size * 4);
+	rowData = (JSAMPROW)jpg_malloc(w * 3);
+	scaler = scaler_alloc(sw, sh, w, h, 3, square_row, &out);
+	if(!rowData || !scaler)
+		ERREXIT(&cinfo, JERR_OUT_OF_MEMORY);
+	row_pointer[0] = rowData;
+	while(cinfo.output_scanline < cinfo.output_height)
+	{
+		jpeg_read_scanlines(&cinfo, row_pointer, 1);
+		scaler_feed(scaler, row_pointer[0]);
+	}
+	jpeg_finish_decompress(&cinfo);
+	jpeg_destroy_decompress(&cinfo);
+	scaler_free(scaler);
+	jpg_free(rowData);
+	DCFlushRange(dst, size * size * 4);
+	return true;
+}

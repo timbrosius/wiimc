@@ -718,9 +718,10 @@ void GuiArtSaver::ClearText()
  * Text layout: bottom-left corner, styled like the 480x360 cards
  ***************************************************************************/
 
-#define TITLE_SIZE 30
-#define ARTIST_SIZE 21
-#define INFO_SIZE 18
+// tim46: smaller (was 30, 21 and 18), after Tim: "we can get away with it being significantly smaller"
+#define TITLE_SIZE 20
+#define ARTIST_SIZE 15
+#define INFO_SIZE 13
 
 static int LineHeight(int size) { return size + size/4; }
 

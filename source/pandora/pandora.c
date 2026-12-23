@@ -10,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -193,6 +194,12 @@ static const char *Explain(int code, const char *message, const char *method)
  * partner login. On success returns the parsed reply's "result" owner (the
  * whole reply; the caller deletes it) and sets *result.
  ***************************************************************************/
+static int maxTries = 3;
+void PandoraSetTries(int n)
+{
+	maxTries = n < 1 ? 1 : n;
+}
+
 static cJSON *Call(const char *query, cJSON *body, int encrypt, cJSON **result)
 {
 	char url[1024];
@@ -237,12 +244,12 @@ static cJSON *Call(const char *query, cJSON *body, int encrypt, cJSON **result)
 	// and the next one works. Up to 3 tries, none started later than 45 s after the first.
 	unsigned n = 0;
 	time_t began = time(NULL);
-	for(int attempt = 0; attempt < 3; attempt++)
+	for(int attempt = 0; attempt < maxTries; attempt++)
 	{
 		n = transport(url, post, reply, REPLY_MAX);
 		if(n != 0 || time(NULL) - began >= 45)
 			break;
-		if(attempt < 2)
+		if(attempt < maxTries - 1)
 			usleep(1500000);
 	}
 	free(post);
@@ -581,7 +588,16 @@ int PandoraGetStations(PandoraStation **list)
 
 	cJSON *body = cJSON_CreateObject();
 	cJSON_AddBoolToObject(body, "returnAllStations", 1);
+	cJSON_AddBoolToObject(body, "includeStationArtUrl", 1); // tim46
+	cJSON_AddStringToObject(body, "stationArtSize", "W130H130");
 	cJSON *root = UserCall("user.getStationList", body, &res);
+	if(!root && lastCode >= 0 && lastCode != P_INVALID_LOGIN)
+	{
+		// Pandora answered, but not with a list: ask again without the pictures
+		body = cJSON_CreateObject();
+		cJSON_AddBoolToObject(body, "returnAllStations", 1);
+		root = UserCall("user.getStationList", body, &res);
+	}
 	if(!root)
 		return -1;
 
@@ -609,6 +625,8 @@ int PandoraGetStations(PandoraStation **list)
 		for(int k = 0; names[k] && st->lastPlayed <= 0; k++)
 			st->lastPlayed = TimeField(s, names[k]);
 		st->created = TimeField(s, "dateCreated");
+		CopyStr(s, "artUrl", st->art, sizeof(st->art));
+		CopyStr(s, "stationId", st->id, sizeof(st->id));
 		if(st->token[0])
 			count++;
 	}
@@ -641,6 +659,55 @@ int PandoraGetStations(PandoraStation **list)
 
 	*list = out;
 	return count;
+}
+
+/****************************************************************************
+ * tim46: an album cover for a station, from what the station was made from.
+ * station.getStation with includeExtendedAttributes lists the seeds
+ * (music.songs, music.artists) and the liked songs (feedback.thumbsUp).
+ ***************************************************************************/
+int PandoraGetSeedArt(const char *stationToken, char *cover, int coverMax, char *artist, int artistMax)
+{
+	cJSON *res;
+	cover[0] = 0;
+	artist[0] = 0;
+	cJSON *body = cJSON_CreateObject();
+	cJSON_AddStringToObject(body, "stationToken", stationToken);
+	cJSON_AddBoolToObject(body, "includeExtendedAttributes", 1);
+	cJSON *root = UserCall("station.getStation", body, &res);
+	if(!root)
+		return -1;
+
+	cJSON *music = cJSON_GetObjectItemCaseSensitive(res, "music");
+	cJSON *it;
+	cJSON_ArrayForEach(it, cJSON_GetObjectItemCaseSensitive(music, "artists"))
+		if(!artist[0])
+			CopyStr(it, "artistName", artist, artistMax);
+	cJSON_ArrayForEach(it, cJSON_GetObjectItemCaseSensitive(music, "songs"))
+	{
+		if(!artist[0])
+			CopyStr(it, "artistName", artist, artistMax);
+		if(!cover[0])
+			CopyStr(it, "artUrl", cover, coverMax);
+	}
+	if(!cover[0] && artist[0])
+	{
+		char name[128];
+		cJSON *feedback = cJSON_GetObjectItemCaseSensitive(res, "feedback");
+		cJSON_ArrayForEach(it, cJSON_GetObjectItemCaseSensitive(feedback, "thumbsUp"))
+		{
+			CopyStr(it, "artistName", name, sizeof(name));
+			if(!cover[0] && strcasecmp(name, artist) == 0)
+				CopyStr(it, "albumArtUrl", cover, coverMax);
+		}
+	}
+	cJSON_Delete(root);
+	return 0;
+}
+
+long PandoraClockOffset(void)
+{
+	return timeOffset;
 }
 
 /****************************************************************************

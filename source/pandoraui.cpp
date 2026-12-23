@@ -26,6 +26,8 @@ extern "C" void CheckMplayerNetwork(); // networkop.cpp: starts the network agai
 #include <sys/stat.h>
 #include <unistd.h>
 #include <ctype.h>
+#include <math.h>
+#include <time.h>
 
 // netLock: one Pandora request at a time (GUI and MPlayer threads both make them).
 // infoLock: the current song; held only for a copy, so the screen never waits on the network.
@@ -39,6 +41,22 @@ static char stationName[128];
 
 static PandoraSong current;
 static bool haveCurrent = false;
+static PandoraSong previous;          // tim46: the song before it (guarded by infoLock, as the next three)
+static char curCover[1100];           // the current song's cover on the card, once it is there
+static char prevCover[1100];
+static char playingToken[64];         // the station of the current song
+
+static void PutStations(const PandoraStation *list, int n); // (tim46, below)
+static void NotePlayed(const char *token);
+static void NoteSongCovers(const char *token, const PandoraSong *songs, int n);
+static void ReadWebDates();
+static void StartArt();
+
+static PandoraStation *warmList = NULL;   // guarded by netLock
+static int warmCount = -1;
+static u64 warmTime = 0;
+static volatile int listState = PANDORA_LIST_NONE; // tim46
+static char listError[256];
 
 static void Init()
 {
@@ -74,7 +92,13 @@ void PandoraSignOut()
 	Init();
 	LWP_MutexLock(netLock);
 	PandoraLogout();
+	PandoraWebForget();
+	free(warmList);
+	warmList = NULL;
+	warmCount = -1;
 	LWP_MutexUnlock(netLock);
+	if(listState != PANDORA_LIST_WORKING)
+		listState = PANDORA_LIST_NONE;
 }
 
 /****************************************************************************
@@ -112,10 +136,10 @@ void PandoraAddRootFolder()
  ***************************************************************************/
 static lwp_t warmThread = LWP_THREAD_NULL;
 static volatile int netWanted = 0; // (tim40) Pandora needs the network now: signing in at launch, or starting a station
-static u8 warmStack[32*1024] ATTRIBUTE_ALIGN(32);
-static PandoraStation *warmList = NULL;   // guarded by netLock
-static int warmCount = -1;
-static u64 warmTime = 0;
+static u8 warmStack[48*1024] ATTRIBUTE_ALIGN(32);
+static volatile bool warmBusy = false;
+static volatile bool haveStations = false; // tim46: PutStations has a list
+static void RememberNames(const PandoraStation *list, int n);
 
 static void *WarmUpThread(void *arg)
 {
@@ -130,11 +154,13 @@ static void *WarmUpThread(void *arg)
 		}
 		usleep(250000);
 	}
-	if(ExitRequested)
-		return NULL;
-	if(!NetworkIsReady())
+	if(ExitRequested || !NetworkIsReady())
 	{
-		StreamLogNote("Pandora warm-up: the Wii's network did not start in 2 minutes after launch");
+		if(!ExitRequested)
+			StreamLogNote("Pandora warm-up: the Wii's network did not start in 2 minutes");
+		snprintf(listError, sizeof(listError), "The Wii's network did not start.");
+		listState = PANDORA_LIST_FAILED;
+		warmBusy = false;
 		return NULL;
 	}
 	int netSecs = (int)diff_sec(t0, gettime());
@@ -152,19 +178,35 @@ static void *WarmUpThread(void *arg)
 		warmList = list;
 		warmCount = n;
 		warmTime = gettime();
+		PutStations(list, n);
+		RememberNames(list, n);
 	}
 	else
 		free(list);
 	char err[256];
-	snprintf(err, sizeof(err), "%s", PandoraError());
+	snprintf(err, sizeof(err), "%s", n == 0 ? "This Pandora account has no stations." : PandoraError());
 	LWP_MutexUnlock(netLock);
 	netWanted--;
 	if(n > 0)
-		StreamLogNote("Pandora warm-up: network up %d s after launch; signed in and got %d stations in %d s more",
+		StreamLogNote("Pandora: network ready after %d s; signed in and got %d stations in %d s more",
 			netSecs, n, (int)diff_sec(t1, gettime()));
 	else
-		StreamLogNote("Pandora warm-up: network up %d s after launch; sign-in or station list failed after %d s (%s)",
+		StreamLogNote("Pandora: network ready after %d s; sign-in or station list failed after %d s (%s)",
 			netSecs, (int)diff_sec(t1, gettime()), err);
+	if(n > 0)
+	{
+		listState = PANDORA_LIST_READY;
+		StartArt();
+		ReadWebDates(); // when each station was last played on any device
+	}
+	else if(!haveStations) // (a list from before stays in use)
+	{
+		snprintf(listError, sizeof(listError), "%s", err);
+		listState = PANDORA_LIST_FAILED;
+	}
+	else
+		listState = PANDORA_LIST_READY;
+	warmBusy = false;
 	return NULL;
 }
 
@@ -176,10 +218,41 @@ bool PandoraNetWanted()
 
 void PandoraWarmUp()
 {
+	if(warmThread == LWP_THREAD_NULL)
+		PandoraListStart(false);
+}
+
+// tim46: the same thread serves the Pandora page: sign in and read the stations in the
+// background. again: also when there is a list already (it stays in use meanwhile).
+void PandoraListStart(bool again)
+{
 	Init();
-	if(!WiiSettings.pandoraEmail[0] || !WiiSettings.pandoraPassword[0] || warmThread != LWP_THREAD_NULL)
+	if(!WiiSettings.pandoraEmail[0] || !WiiSettings.pandoraPassword[0] || warmBusy || ExitRequested)
 		return;
-	LWP_CreateThread(&warmThread, WarmUpThread, NULL, warmStack, sizeof(warmStack), 40);
+	if(listState == PANDORA_LIST_READY && !again)
+		return;
+	if(warmThread != LWP_THREAD_NULL)
+		LWP_JoinThread(warmThread, NULL); // it has finished (warmBusy is off)
+	warmBusy = true;
+	if(listState != PANDORA_LIST_READY)
+		listState = PANDORA_LIST_WORKING;
+	if(LWP_CreateThread(&warmThread, WarmUpThread, NULL, warmStack, sizeof(warmStack), 40) < 0)
+	{
+		warmThread = LWP_THREAD_NULL;
+		warmBusy = false;
+		if(listState == PANDORA_LIST_WORKING)
+		{
+			snprintf(listError, sizeof(listError), "Out of memory");
+			listState = PANDORA_LIST_FAILED;
+		}
+	}
+}
+
+int PandoraListState(char *err, int size)
+{
+	if(err)
+		snprintf(err, size, "%s", listError);
+	return listState;
 }
 
 // tim44: station names by token, from the last station list read (for streamlog.txt only)
@@ -296,9 +369,19 @@ static char curPath[1100];                // loadedFile for the current song: it
 static u64 curStart = 0;                  // when the current song was set
 
 // sets loadedFile too: to file (the song downloaded to the card) or, when file is NULL, the song's address
+static void KeepCover(); // (below)
+
 static void SetCurrent(const PandoraSong *s, const char *file)
 {
+	KeepCover();
 	LWP_MutexLock(infoLock);
+	if(current.trackToken[0] && strcmp(current.trackToken, s->trackToken) != 0)
+	{
+		previous = current; // tim46: "Just played" on the Pandora page
+		snprintf(prevCover, sizeof(prevCover), "%s", curCover);
+		curCover[0] = 0;
+	}
+	snprintf(playingToken, sizeof(playingToken), "%s", stationToken);
 	current = *s;
 	haveCurrent = true;
 	snprintf(curPath, sizeof(curPath), "%s", file ? file : s->audioUrl);
@@ -306,6 +389,7 @@ static void SetCurrent(const PandoraSong *s, const char *file)
 	snprintf(loadedFile, 1024, "%s", curPath);
 	snprintf(loadedFileDisplay, 128, "%.60s - %.60s", s->artist, s->title);
 	LWP_MutexUnlock(infoLock);
+	NotePlayed(stationToken);
 }
 
 // next block of songs for the station; call with netLock held
@@ -333,6 +417,8 @@ static int GetSongListFor(const char *token, PandoraSong **songs, const char *fo
 	char forWhom[100] = "";
 	if(forName)
 		snprintf(forWhom, sizeof(forWhom), " for \"%.60s\" (getting it ready)", forName);
+	if(n > 0)
+		NoteSongCovers(token, *songs, n);
 	if(n > 0)
 		StreamLogNote("Pandora song list%s: %d songs (request %d in the last hour)", forWhom, n, lastHour);
 	else if(PandoraErrorCode() >= 0)
@@ -465,6 +551,10 @@ static void CleanCache()
 		keep[nKeep++] = FileNum(pfSlots[i].cover);
 	}
 	LWP_MutexUnlock(pfLock);
+	LWP_MutexLock(infoLock);
+	keep[nKeep++] = FileNum(curCover);  // tim46: shown on the Pandora page
+	keep[nKeep++] = FileNum(prevCover);
+	LWP_MutexUnlock(infoLock);
 
 	// the stations whose lists are kept
 	static char keepFiles[KEEP_STATIONS + 1][1200];
@@ -1342,9 +1432,51 @@ int PandoraCoverFile(const PandoraSong *s, char *out, int size)
 	return st == PF_DONE ? 1 : st == PF_FAILED ? -1 : 0;
 }
 
+// tim46: remembers where the current song's cover is, before its slot is given up
+static void KeepCover()
+{
+	static PandoraSong was; // one caller at a time: SetCurrent has netLock, PandoraStartStation comes first
+	char path[1100];
+	LWP_MutexLock(infoLock);
+	was = current;
+	LWP_MutexUnlock(infoLock);
+	if(!was.trackToken[0] || PandoraCoverFile(&was, path, sizeof(path)) != 1)
+		return;
+	LWP_MutexLock(infoLock);
+	if(strcmp(current.trackToken, was.trackToken) == 0)
+		snprintf(curCover, sizeof(curCover), "%s", path);
+	LWP_MutexUnlock(infoLock);
+}
+
+bool PandoraPlaying(char *token, int size)
+{
+	token[0] = 0;
+	if(infoLock == LWP_MUTEX_NULL)
+		return false;
+	LWP_MutexLock(infoLock);
+	bool is = haveCurrent && strcmp(loadedFile, curPath) == 0;
+	if(is)
+		snprintf(token, size, "%s", playingToken);
+	LWP_MutexUnlock(infoLock);
+	return is;
+}
+
+bool PandoraPrevious(PandoraSong *out, char *cover, int size)
+{
+	if(infoLock == LWP_MUTEX_NULL)
+		return false;
+	LWP_MutexLock(infoLock);
+	bool is = previous.trackToken[0] != 0;
+	*out = previous;
+	snprintf(cover, size, "%s", prevCover);
+	LWP_MutexUnlock(infoLock);
+	return is;
+}
+
 bool PandoraStartStation(const char *token, const char *name)
 {
 	Init();
+	KeepCover();
 	if(pfLock == LWP_MUTEX_NULL)
 		LWP_MutexInit(&pfLock, false);
 	if(saveLock == LWP_MUTEX_NULL)
@@ -1600,4 +1732,603 @@ int PandoraRateCurrent(bool love)
 		LWP_MutexUnlock(infoLock);
 	}
 	return r;
+}
+
+/****************************************************************************
+ * The stations of the Pandora page (tim46): their names, when each was last
+ * played, and a picture for each on the card.
+ *
+ * Pictures (Tim: "let's use album covers from the seed stations for the
+ * station cover art"). For each station, the best of:
+ *   3  the album cover of a song the station was made from, or of a song by
+ *      its seed artist that was liked on it (station.getStation)
+ *   2  the album cover of a song by its seed artist that Pandora has sent
+ *      for the station since
+ *   1  Pandora's own picture for the station (genre stations have no seeds
+ *      with a cover; artist stations until one of the above turns up)
+ * They are kept in <app folder>/pandora_art, one JPEG a station, with what is
+ * known about each station in stations.txt, so each is fetched only once. A
+ * thread of its own fetches them, those on screen first, one at a time.
+ ***************************************************************************/
+typedef struct
+{
+	char token[64];
+	char id[64];
+	char name[96];
+	char seed[96];    // the artist it was made from
+	char url[300];    // the best picture known
+	int kind;         // of url: 3, 2, 1 as above; 0 = none
+	int seedDone;     // Pandora has been asked for its seeds
+	u32 have;         // hash of the address of the picture on the card; 0 = none
+	int version;      // goes up when the picture on the card changes; 0 = none
+	double last;      // last played, seconds since 1970 UTC; 0 = not known
+	int shuffle;
+	int place;        // in Pandora's own order
+	u64 waitFrom;     // a fetch failed then: leave it alone for waitFor seconds
+	int waitFor;
+} StInfo;
+
+static StInfo *stInfo = NULL;              // guarded by stLock
+static int stCount = 0;
+static short stOrder[PANDORA_MAX_STATIONS]; // most recently played first
+static volatile int stVersion = 0;
+static mutex_t stLock = LWP_MUTEX_NULL;
+static volatile bool stDirty = false;      // stations.txt is to be written
+static volatile int artFirst = 0;
+static volatile bool artOpen = false;
+static lwp_t artThread = LWP_THREAD_NULL;
+static u8 artStack[48*1024] ATTRIBUTE_ALIGN(32);
+
+static u32 Hash(const char *s)
+{
+	u32 h = 2166136261u;
+	for(; *s; s++)
+		h = (h ^ (u8)*s) * 16777619u;
+	return h ? h : 1;
+}
+
+static bool ArtDir(char *dir, size_t size)
+{
+	if(!appPath[0])
+		return false;
+	snprintf(dir, size, "%s/pandora_art", appPath);
+	mkdir(dir, 0777);
+	return true;
+}
+
+static void ArtPath(char *out, size_t size, const char *dir, const char *token, u32 hash)
+{
+	char safe[64];
+	int j = 0;
+	for(int i = 0; token[i] && j < 60; i++)
+		safe[j++] = isalnum((unsigned char)token[i]) ? token[i] : '_';
+	safe[j] = 0;
+	snprintf(out, size, "%s/%s_%08x.jpg", dir, safe, (unsigned)hash);
+}
+
+static double UtcNow() // by Pandora's clock (the Wii's own runs on local time)
+{
+	return (double)time(NULL) - (double)PandoraClockOffset();
+}
+
+static StInfo *FindStation(const char *token) // call with stLock held
+{
+	for(int i = 0; i < stCount && token[0]; i++)
+		if(strcmp(stInfo[i].token, token) == 0)
+			return &stInfo[i];
+	return NULL;
+}
+
+// most recently played first; then those played on this Wii without a date; then Pandora's order
+static int RecentPlace(const char *token)
+{
+	const char *p = WiiSettings.pandoraRecent;
+	int len = strlen(token);
+	for(int n = 0; *p; n++)
+	{
+		const char *end = strchr(p, ',');
+		int l = end ? (int)(end - p) : (int)strlen(p);
+		if(l == len && strncmp(p, token, l) == 0)
+			return n;
+		p += l;
+		if(*p == ',') p++;
+	}
+	return 9999;
+}
+
+static void OrderStations() // call with stLock held
+{
+	static int recent[PANDORA_MAX_STATIONS];
+	for(int i = 0; i < stCount; i++)
+	{
+		stOrder[i] = i;
+		recent[i] = RecentPlace(stInfo[i].token);
+	}
+	for(int i = 1; i < stCount; i++)
+	{
+		short k = stOrder[i];
+		int j = i - 1;
+		for(; j >= 0; j--)
+		{
+			const StInfo *a = &stInfo[k], *b = &stInfo[stOrder[j]];
+			bool before;
+			if(a->last != b->last && (a->last > 0 || b->last > 0))
+				before = a->last > b->last;
+			else if(recent[k] != recent[stOrder[j]])
+				before = recent[k] < recent[stOrder[j]];
+			else
+				before = a->place < b->place;
+			if(!before)
+				break;
+			stOrder[j+1] = stOrder[j];
+		}
+		stOrder[j+1] = k;
+	}
+	stVersion++;
+}
+
+static char *StField(char **p)
+{
+	return Field(p);
+}
+
+// what is known from before (stations.txt), into stations of the list
+static void LoadStationInfo() // call with stLock held
+{
+	char dir[1100], path[1200];
+	static char line[900];
+	if(!ArtDir(dir, sizeof(dir)))
+		return;
+	snprintf(path, sizeof(path), "%s/stations.txt", dir);
+	FILE *f = fopen(path, "rb");
+	if(!f)
+		return;
+	while(fgets(line, sizeof(line), f))
+	{
+		char *p = line;
+		char *token = StField(&p);
+		StInfo *st = FindStation(token);
+		if(!st || st->version)
+			continue;
+		int kind = atoi(StField(&p)), seedDone = atoi(StField(&p));
+		u32 have = strtoul(StField(&p), NULL, 16);
+		double last = atof(StField(&p));
+		char *seed = StField(&p), *url = StField(&p);
+		struct stat sb;
+		ArtPath(path, sizeof(path), dir, token, have);
+		if(have && stat(path, &sb) == 0 && sb.st_size > 500)
+		{
+			st->have = have;
+			st->version = 1;
+		}
+		if(last > st->last)
+			st->last = last;
+		st->seedDone = seedDone;
+		if(strcmp(seed, "-") != 0)
+			snprintf(st->seed, sizeof(st->seed), "%s", seed);
+		if(kind > st->kind && strcmp(url, "-") != 0)
+		{
+			st->kind = kind;
+			snprintf(st->url, sizeof(st->url), "%s", url);
+		}
+	}
+	fclose(f);
+}
+
+static void SaveStationInfo()
+{
+	char dir[1100], path[1200], seed[96];
+	if(!ArtDir(dir, sizeof(dir)))
+		return;
+	snprintf(path, sizeof(path), "%s/stations.txt", dir);
+	LWP_MutexLock(stLock);
+	stDirty = false;
+	FILE *f = fopen(path, "wb");
+	if(f)
+	{
+		for(int i = 0; i < stCount; i++)
+		{
+			StInfo *st = &stInfo[i];
+			Clean(seed, st->seed, sizeof(seed));
+			fprintf(f, "%s\t%d\t%d\t%08x\t%.0f\t%s\t%s\n", st->token, st->kind, st->seedDone, (unsigned)st->have,
+				st->last, seed[0] ? seed : "-", st->url[0] ? st->url : "-");
+		}
+		fclose(f);
+	}
+	LWP_MutexUnlock(stLock);
+}
+
+// a list has come from Pandora (warm-up thread, netLock held)
+static void PutStations(const PandoraStation *list, int n)
+{
+	if(stLock == LWP_MUTEX_NULL)
+		LWP_MutexInit(&stLock, false);
+	if(n > PANDORA_MAX_STATIONS)
+		n = PANDORA_MAX_STATIONS;
+	StInfo *now = (StInfo *)mem2_calloc(n, sizeof(StInfo), MEM2_OTHER);
+	if(!now)
+		return;
+	LWP_MutexLock(stLock);
+	bool first = stInfo == NULL;
+	for(int i = 0; i < n; i++)
+	{
+		StInfo *was = FindStation(list[i].token);
+		if(was)
+			now[i] = *was;
+		StInfo *st = &now[i];
+		snprintf(st->token, sizeof(st->token), "%s", list[i].token);
+		snprintf(st->id, sizeof(st->id), "%s", list[i].id);
+		Clean(st->name, list[i].name, sizeof(st->name));
+		st->shuffle = list[i].isQuickMix;
+		st->place = i;
+		if(list[i].lastPlayed / 1000.0 > st->last)
+			st->last = list[i].lastPlayed / 1000.0;
+		if(list[i].art[0] && st->kind <= 1)
+		{
+			st->kind = 1;
+			snprintf(st->url, sizeof(st->url), "%s", list[i].art);
+		}
+	}
+	if(stInfo)
+		mem2_free(stInfo, MEM2_OTHER);
+	stInfo = now;
+	stCount = n;
+	if(first)
+		LoadStationInfo();
+	OrderStations();
+	stDirty = true;
+	LWP_MutexUnlock(stLock);
+	haveStations = true;
+}
+
+static int webDated, webMatched;
+static void GotWebStation(const char *id, double last, const char *art, void *ctx)
+{
+	LWP_MutexLock(stLock);
+	for(int i = 0; i < stCount; i++)
+	{
+		StInfo *st = &stInfo[i];
+		if(strcmp(st->token, id) != 0 && strcmp(st->id, id) != 0)
+			continue;
+		webMatched++;
+		if(last > 0)
+			webDated++;
+		if(last > st->last)
+			st->last = last;
+		if(art[0] && st->kind == 0)
+		{
+			st->kind = 1;
+			snprintf(st->url, sizeof(st->url), "%s", art);
+		}
+		break;
+	}
+	LWP_MutexUnlock(stLock);
+}
+
+static void ReadWebDates() // warm-up thread, no lock held
+{
+	u64 t0 = gettime();
+	webDated = webMatched = 0;
+	int n = PandoraWebStations(WiiSettings.pandoraEmail, WiiSettings.pandoraPassword, GotWebStation, NULL);
+	if(n < 0)
+	{
+		StreamLogNote("Pandora website: no last-played dates (%s) after %d s; using the ones from this Wii",
+			PandoraWebError(), (int)diff_sec(t0, gettime()));
+		return;
+	}
+	StreamLogNote("Pandora website: %d stations in %d s, %d of them in the list, %d with a last-played date%s%s", n,
+		(int)diff_sec(t0, gettime()), webMatched, webDated, PandoraWebError()[0] ? "; stopped early: " : "", PandoraWebError());
+	LWP_MutexLock(stLock);
+	OrderStations();
+	stDirty = true;
+	LWP_MutexUnlock(stLock);
+}
+
+static void NotePlayed(const char *token) // a song of this station is starting
+{
+	if(stLock == LWP_MUTEX_NULL)
+		return;
+	LWP_MutexLock(stLock);
+	StInfo *st = FindStation(token);
+	if(st)
+	{
+		double now = UtcNow();
+		bool fresh = now - st->last > 20*60;
+		if(now > st->last)
+			st->last = now;
+		if(fresh)
+		{
+			OrderStations();
+			stDirty = true;
+		}
+	}
+	LWP_MutexUnlock(stLock);
+}
+
+// the artist a station was made from: known from its seeds, else from its name
+static void SeedName(const StInfo *st, char *out, int size)
+{
+	snprintf(out, size, "%s", st->seed[0] ? st->seed : st->name);
+	if(st->seed[0])
+		return;
+	static const char *tails[] = { " Radio", " + more", NULL };
+	for(int i = 0; tails[i]; i++)
+	{
+		int len = strlen(out), l = strlen(tails[i]);
+		if(len > l && strcmp(out + len - l, tails[i]) == 0)
+			out[len - l] = 0;
+	}
+}
+
+static void NoteSongCovers(const char *token, const PandoraSong *songs, int n)
+{
+	if(stLock == LWP_MUTEX_NULL)
+		return;
+	LWP_MutexLock(stLock);
+	StInfo *st = FindStation(token);
+	if(st && st->kind < 2 && !st->shuffle)
+	{
+		char seed[96];
+		SeedName(st, seed, sizeof(seed));
+		for(int i = 0; i < n; i++)
+			if(songs[i].coverArt[0] && strlen(songs[i].coverArt) < sizeof(st->url) && strcasecmp(songs[i].artist, seed) == 0)
+			{
+				snprintf(st->url, sizeof(st->url), "%s", songs[i].coverArt);
+				st->kind = 2;
+				st->waitFor = 0;
+				stDirty = true;
+				break;
+			}
+	}
+	LWP_MutexUnlock(stLock);
+}
+
+// Fetches url to path; true when a JPEG is there. Pandora's pictures come in several sizes, with
+// the size in the name: the 500 px one is asked for first (it is also shown large).
+static bool FetchPicture(const char *url, const char *path)
+{
+	static volatile int abort = 0;
+	char big[340], tmp[1220];
+	snprintf(big, sizeof(big), "%s", url);
+	static const char *small[] = { "_90W_90H", "_130W_130H", NULL };
+	for(int i = 0; small[i]; i++)
+	{
+		const char *at = strstr(url, small[i]);
+		if(at)
+			snprintf(big, sizeof(big), "%.*s_500W_500H%s", (int)(at - url), url, at + strlen(small[i]));
+	}
+	snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+	for(int pass = 0; pass < 2 && !ExitRequested; pass++)
+	{
+		if(pass == 1 && strcmp(big, url) == 0)
+			break;
+		FILE *f = fopen(tmp, "wb");
+		if(!f)
+			return false;
+		u32 total = 0;
+		int r = http_download_part(pass == 0 ? big : url, f, 0, &total, &abort);
+		fclose(f);
+		u8 first[2] = { 0, 0 };
+		f = fopen(tmp, "rb");
+		if(f)
+		{
+			if(fread(first, 1, 2, f) != 2)
+				first[0] = 0;
+			fclose(f);
+		}
+		if(r > 500 && (total == 0 || r >= (int)total) && first[0] == 0xFF && first[1] == 0xD8)
+		{
+			remove(path);
+			if(rename(tmp, path) == 0)
+				return true;
+		}
+		remove(tmp);
+	}
+	return false;
+}
+
+static void *ArtThread(void *arg)
+{
+	static char dir[1100], path[1200], old[1200], url[300], token[64], name[96], cover[300], artist[96];
+	u64 lastAsked = 0, lastSaved = 0;
+	int fetched = 0, asked = 0, albums = 0;
+	bool told = false;
+
+	while(!ExitRequested)
+	{
+		usleep(200000);
+		if(!artOpen && !told) // in the background: no hurry, and out of the way of the songs
+			usleep(2000000);
+		if(stDirty && diff_sec(lastSaved, gettime()) >= 10)
+		{
+			lastSaved = gettime();
+			SaveStationInfo();
+		}
+		// (a station that is starting, or a sign-in, has the network to itself)
+		if(!haveStations || netWanted > 0 || pfStarting || !NetworkIsReady() || !ArtDir(dir, sizeof(dir)))
+			continue;
+
+		// What to do next: for the stations on screen, their picture, then their seeds; then the
+		// same for all others, seeds first (so that most are fetched only once)
+		int job = 0; // 1 = fetch the picture, 2 = ask for the seeds
+		bool canAsk = lastAsked == 0 || diff_msec(lastAsked, gettime()) >= 3000;
+		u32 want = 0, have = 0;
+		LWP_MutexLock(stLock);
+		for(int pass = 0; pass < 4 && !job; pass++)
+		{
+			bool near = pass < 2;
+			int kind = (pass == 0 || pass == 3) ? 1 : 2;
+			for(int o = 0; o < stCount && !job; o++)
+			{
+				if(near && !(artOpen && o >= artFirst && o < artFirst + 15))
+					continue;
+				StInfo *st = &stInfo[stOrder[o]];
+				if(st->shuffle || (st->waitFor && diff_sec(st->waitFrom, gettime()) < (u32)st->waitFor))
+					continue; // (Shuffle has a picture of WiiMC's own)
+				if(kind == 1 && st->kind && Hash(st->url) != st->have)
+					job = 1;
+				else if(kind == 2 && !st->seedDone && st->kind < 3)
+					job = 2;
+				if(job)
+				{
+					snprintf(token, sizeof(token), "%s", st->token);
+					snprintf(name, sizeof(name), "%s", st->name);
+					snprintf(url, sizeof(url), "%s", st->url);
+					have = st->have;
+					want = Hash(url);
+				}
+			}
+			if(job == 2 && !canAsk)
+			{
+				job = 0;
+				break; // its turn comes in a moment
+			}
+		}
+		LWP_MutexUnlock(stLock);
+
+		if(job == 1)
+		{
+			ArtPath(path, sizeof(path), dir, token, want);
+			u64 t0 = gettime();
+			bool ok = FetchPicture(url, path);
+			LWP_MutexLock(stLock);
+			StInfo *st = FindStation(token);
+			if(st && ok)
+			{
+				st->have = want;
+				st->version++;
+				st->waitFor = 0;
+				stDirty = true;
+				fetched++;
+			}
+			else if(st)
+			{
+				st->waitFrom = gettime();
+				st->waitFor = st->waitFor ? st->waitFor * 4 : 60; // 1, 4, 16 minutes...
+				if(st->waitFor > 3600) st->waitFor = 3600;
+			}
+			LWP_MutexUnlock(stLock);
+			if(ok && have && have != want)
+			{
+				ArtPath(old, sizeof(old), dir, token, have);
+				remove(old);
+			}
+			if(!ok)
+				StreamLogNote("station picture failed after %d s (%s): \"%s\"", (int)diff_sec(t0, gettime()), http_last_error(), name);
+		}
+		else if(job == 2)
+		{
+			LWP_MutexLock(netLock);
+			PandoraSetTries(1); // a station may be waiting to start: don't hold netLock through retries
+			int r = SignIn() ? PandoraGetSeedArt(token, cover, sizeof(cover), artist, sizeof(artist)) : -1;
+			int code = PandoraErrorCode();
+			PandoraSetTries(3);
+			LWP_MutexUnlock(netLock);
+			lastAsked = gettime();
+			LWP_MutexLock(stLock);
+			StInfo *st = FindStation(token);
+			if(st && r == 0)
+			{
+				st->seedDone = 1;
+				asked++;
+				Clean(st->seed, artist, sizeof(st->seed));
+				if(cover[0])
+				{
+					st->kind = 3;
+					snprintf(st->url, sizeof(st->url), "%s", cover);
+					st->waitFor = 0;
+					albums++;
+				}
+				stDirty = true;
+			}
+			else if(st)
+			{
+				st->waitFrom = gettime();
+				st->waitFor = code >= 0 ? 3600 : 120;
+			}
+			LWP_MutexUnlock(stLock);
+			if(r != 0)
+				StreamLogNote("station seeds: no answer for \"%s\" (code %d)", name, code);
+		}
+		else if(canAsk && !told && (fetched || asked))
+		{
+			told = true;
+			StreamLogNote("station pictures: all done for now (%d fetched, %d stations asked about, %d with an album cover)",
+				fetched, asked, albums);
+		}
+	}
+	return NULL;
+}
+
+static void StartArt()
+{
+	if(artThread == LWP_THREAD_NULL)
+		LWP_CreateThread(&artThread, ArtThread, NULL, artStack, sizeof(artStack), 35);
+}
+
+int PandoraListVersion()
+{
+	return stVersion;
+}
+
+int PandoraTiles(PandoraTile *out, int max)
+{
+	if(stLock == LWP_MUTEX_NULL)
+		return 0;
+	LWP_MutexLock(stLock);
+	int n = stCount < max ? stCount : max;
+	for(int i = 0; i < n; i++)
+	{
+		const StInfo *st = &stInfo[stOrder[i]];
+		memset(&out[i], 0, sizeof(out[i]));
+		snprintf(out[i].token, sizeof(out[i].token), "%s", st->token);
+		snprintf(out[i].name, sizeof(out[i].name), "%s", st->name);
+		out[i].last = st->last;
+		out[i].shuffle = st->shuffle != 0;
+	}
+	LWP_MutexUnlock(stLock);
+	return n;
+}
+
+int PandoraArtFile(const char *token, char *out, int size)
+{
+	char dir[1100];
+	out[0] = 0;
+	if(stLock == LWP_MUTEX_NULL || !ArtDir(dir, sizeof(dir)))
+		return 0;
+	LWP_MutexLock(stLock);
+	StInfo *st = FindStation(token);
+	int v = st && st->have ? st->version : 0;
+	if(v)
+		ArtPath(out, size, dir, token, st->have);
+	LWP_MutexUnlock(stLock);
+	return v;
+}
+
+void PandoraArtShow(int first, bool open)
+{
+	artFirst = first;
+	artOpen = open;
+}
+
+// the calendar days between then and now, by the Wii's own (local) clock
+void PandoraWhen(double last, char *out, int size)
+{
+	out[0] = 0;
+	if(last <= 0)
+		return;
+	double offset = (double)PandoraClockOffset();
+	int days = (int)(floor((double)time(NULL) / 86400.0) - floor((last + offset) / 86400.0));
+	if(days <= 0)
+		snprintf(out, size, "Today");
+	else if(days == 1)
+		snprintf(out, size, "Yesterday");
+	else if(days < 60)
+		snprintf(out, size, "%d days ago", days);
+	else if(days < 365)
+		snprintf(out, size, "%d months ago", days / 30);
+	else if(days < 730)
+		snprintf(out, size, "1 year ago");
+	else
+		snprintf(out, size, "%d years ago", days / 365);
 }

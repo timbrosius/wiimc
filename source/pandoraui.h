@@ -33,6 +33,27 @@ int PandoraRateCurrent(bool love);              // 0 ok, -1 failed (PandoraError
 void PandoraSignOut();                          // after the email or password changes
 int PandoraCoverFile(const PandoraSong *s, char *out, int size); // the song's cover on the card: 1 ready, 0 not yet, -1 none
 
+// tim46: the blue Pandora pages (pandoraview.cpp, MenuPandora in menu.cpp). None of these waits
+// for the network.
+#define PANDORA_MAX_STATIONS 160
+typedef struct
+{
+	char token[64];
+	char name[96];
+	double last;    // last played on any device, seconds since 1970 UTC; 0 = not known
+	bool shuffle;
+} PandoraTile;
+enum { PANDORA_LIST_NONE, PANDORA_LIST_WORKING, PANDORA_LIST_READY, PANDORA_LIST_FAILED };
+void PandoraListStart(bool again);              // sign in and read the stations in the background; again: also when there is a list
+int PandoraListState(char *err, int size);      // one of the above; the reason in err when it failed
+int PandoraListVersion();                       // changes when the list, its order or its dates change
+int PandoraTiles(PandoraTile *out, int max);    // the stations, most recently played first
+void PandoraWhen(double last, char *out, int size); // "Today", "3 days ago"...
+int PandoraArtFile(const char *token, char *out, int size); // a station's picture on the card: its version, 0 = none yet
+void PandoraArtShow(int first, bool open);      // the page shows stations from first on: get their pictures first
+bool PandoraPlaying(char *token, int size);     // the station whose song is loaded
+bool PandoraPrevious(PandoraSong *out, char *cover, int size); // the song before the current one, and its cover on the card
+
 #ifdef __cplusplus
 }
 #endif

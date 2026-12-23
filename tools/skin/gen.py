@@ -195,6 +195,65 @@ add('round_over', 52, 52, box(44, 44, 22, 'on'))
 for name, w in (('progress_track_wide', 680), ('progress_track_std', 500)):
     add(name, w, 16, '<rect x="1" y="3" width="%d" height="10" rx="5" fill="#fff" stroke="%s" stroke-width="2"/>' % (w-2, OLB))
 
+# =====================================================================================
+# The Pandora pages (tim46): the same pieces in white on blue. All names start with pv_.
+# =====================================================================================
+PB = '#152FB4'     # blue on white
+PGL, PGB = 'fill="#fff" fill-opacity="0.14"', 'stroke="#fff" stroke-opacity="0.45"'
+def pbox(w, h, r, state):
+    """A w x h piece in a (w+8) x (h+8) image, for a blue background. state: '', 'over', 'on' (white)."""
+    if state == 'on':
+        return '<rect x="4" y="4" width="%s" height="%s" rx="%s" fill="#fff"/>' % (w, h, r)
+    if state == 'over':
+        return ('<rect width="%s" height="%s" rx="%s" fill="#fff" fill-opacity="0.25"/>' % (w+8, h+8, r+4) +
+            '<rect x="5.5" y="5.5" width="%s" height="%s" rx="%s" fill="#4A66E6" stroke="#fff" stroke-width="3"/>' % (w-3, h-3, r-1.5))
+    return '<rect x="5" y="5" width="%s" height="%s" rx="%s" %s %s stroke-width="2"/>' % (w-2, h-2, r-1, PGL, PGB)
+for st in ('', 'over', 'on'):
+    suf = '_' + st if st else ''
+    add('pv_tab'+suf, 52, 52, pbox(44, 44, 12, st))
+    add('pv_round'+suf, 52, 52, pbox(44, 44, 22, st))
+for k, g in G24.items():
+    add('pv_t_'+k, 24, 24, glyph(g, '#fff', 24, 0, 0, 1.8))
+add('pv_t_pandora_on', 24, 24, glyph(G24['pandora'], PB, 24, 0, 0, 2))
+add('pv_antenna', 84, 84, glyph(G24['pandora'], '#fff', 84, 0, 0, 1.7))
+def pbadge(txt): return '<circle cx="25" cy="26" r="11.5" fill="#fff"/>' + {
+    'b': '<text x="25" y="31.2" font-size="15" text-anchor="middle" font-family="NunitoLogo" fill="%s">B</text>' % PB,
+    '1': '<text x="25" y="31.2" font-size="15" text-anchor="middle" font-family="NunitoLogo" fill="%s">1</text>' % PB,
+    '+': '<path d="M20 26h10M25 21v10" stroke="%s" stroke-width="2.6" stroke-linecap="round"/>' % PB,
+    '-': '<path d="M20 26h10" stroke="%s" stroke-width="2.6" stroke-linecap="round"/>' % PB}[txt]
+THUMB = '<rect x="2" y="10" width="4.5" height="11" rx="1.5"/><path d="M8.5 10.5L13 3c2 0 3 1.3 2.7 3.2L15 9.5h5c1.3 0 2.2 1.2 1.9 2.4l-1.7 7c-.3 1.2-1.2 2.1-2.5 2.1H8.5z"/>'
+TUP = '<g transform="translate(42,15.500) scale(0.8333)" fill="#fff">%s</g>' % THUMB
+TDOWN = '<g transform="translate(42,36.500) scale(0.8333,-0.8333)" fill="#fff">%s</g>' % THUMB
+for name, w, b, extra in (('pv_pill_b', 92, 'b', ''), ('pv_pill_one', 140, '1', ''), ('pv_minus_l', 128, '-', TDOWN),
+        ('pv_plus_l', 112, '+', TUP), ('pv_minus_i', 76, '-', TDOWN), ('pv_plus_i', 76, '+', TUP)):
+    for st in ('', 'over'):
+        add(name + ('_over' if st else ''), w+8, 52, pbox(w, 44, 22, st) + pbadge(b) + extra)
+PF = 'fill="%s" stroke="%s" stroke-width="1.6" stroke-linejoin="round"'
+add('pv_pause', 32, 32, '<rect x="9" y="8.5" width="5" height="15" rx="1.6" fill="%s"/><rect x="18" y="8.5" width="5" height="15" rx="1.6" fill="%s"/>' % (PB, PB))
+add('pv_play', 32, 32, '<path d="M11.5 8.5l12.5 7.5-12.5 7.5z" %s/>' % (PF % (PB, PB)))
+add('pv_next', 32, 32, '<path d="M22.5 9v14" fill="none" stroke="#fff" stroke-linecap="round" stroke-width="3"/><path d="M8 9v14l11-7z" %s/>' % (PF % ('#fff', '#fff')))
+add('pv_volume', 32, 32, '<path d="M6.5 13h4l6-5v16l-6-5h-4z" %s/><path d="M20.5 12.2a5.5 5.5 0 0 1 0 7.6M23.5 9.5a9.5 9.5 0 0 1 0 13" fill="none" stroke="#fff" stroke-linecap="round" stroke-width="2.2"/>' % (PF % ('#fff', '#fff')))
+add('pv_prog_track', 680, 16, '<rect x="0" y="4" width="680" height="8" rx="4" fill="#fff" fill-opacity="0.28"/>')
+add('pv_prog_left', 8, 16, '<path d="M8 4v8H4a4 4 0 0 1 0-8z" fill="#fff"/>')
+add('pv_prog_mid', 4, 16, '<rect y="4" width="4" height="8" fill="#fff"/>')
+add('pv_prog_right', 8, 16, '<path d="M0 4v8h4a4 4 0 0 0 0-8z" fill="#fff"/>')
+add('pv_prog_line', 4, 16, '<path d="M0 4v8a4 4 0 0 0 4-4 4 4 0 0 0-4-4z" fill="#fff"/>')
+add('pv_ring', 116, 116, '<rect x="2" y="2" width="112" height="112" rx="10" fill="none" stroke="#fff" stroke-width="4"/>')
+add('pv_plate', 108, 108, '<rect width="108" height="108" rx="8" fill="#3D5CE6"/><rect x="1" y="1" width="106" height="106" rx="7" fill="none" stroke="#fff" stroke-opacity="0.25" stroke-width="2"/>')
+add('pv_shuffle', 108, 108, '<rect width="108" height="108" rx="8" fill="#fff"/><g transform="translate(5,3) scale(0.98)" fill="none" stroke="%s" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 34h13l36 34h13"/><path d="M18 68h13l9-9M56 43l11-9h13"/><path d="M72 23l11 11-11 11M72 57l11 11-11 11"/></g>' % PB)
+add('pv_badge', 32, 32, '<circle cx="16" cy="16" r="15" fill="#fff"/><g transform="translate(8,8)" fill="%s"><rect x="1" y="7" width="3.5" height="8" rx="1"/><rect x="6.25" y="2" width="3.5" height="13" rx="1"/><rect x="11.5" y="5" width="3.5" height="10" rx="1"/></g>' % PB)
+add('pv_track', 32, 232, '<rect width="32" height="232" rx="10" fill="#061446" fill-opacity="0.45"/>')
+add('pv_thumb', 24, 36, '<rect width="24" height="36" rx="6" fill="#fff"/>')
+for d in ('up', 'down'):
+    add('pv_'+d, 32, 32, '<rect x="1" y="1" width="30" height="30" rx="9" %s %s stroke-width="2"/>' % (PGL, PGB) + chev(d, '#fff'))
+    add('pv_'+d+'_over', 32, 32, '<rect x="1.5" y="1.5" width="29" height="29" rx="8.5" fill="#4A66E6" stroke="#fff" stroke-width="3"/>' + chev(d, '#fff'))
+add('pv_corner_l', 28, 28, '<path d="M0 28A28 28 0 0 1 28 0v28z" fill="#0A1768"/>')
+add('pv_corner_r', 28, 28, '<path d="M28 28A28 28 0 0 0 0 0v28z" fill="#0A1768"/>')
+
+# with a second argument: only the images whose names start with it
+if len(sys.argv) > 2:
+    A = {k: v for k, v in A.items() if k.startswith(sys.argv[2])}
+
 os.makedirs(OUT, exist_ok=True)
 for name, (w, h, body, alpha) in A.items():
     svg = '<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">%s%s</svg>' % (w, h, w, h, DEFS, body)

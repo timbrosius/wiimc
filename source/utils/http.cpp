@@ -207,6 +207,14 @@ static int tcp_readln(const s32 s, char *buf, const u16 max_length)
 		if (ticks_to_millisecs(diff_ticks(start_time, gettime())) > HTTP_TIMEOUT)
 			break;
 
+		// tim46: a line longer than the buffer (websites send some very long headers) is read
+		// to its end and cut short; before, it was taken for a server that didn't answer
+		if (c == max_length - 1)
+		{
+			buf[c-2] = buf[c-1];
+			c--;
+		}
+
 		ret = wiitls_recv(s, &buf[c], 1, 0);
 
 		if (ret == -EAGAIN)
@@ -357,7 +365,7 @@ static bool IsLiveStream(const char *ctype, bool icy)
  * Retrieves the specified URL, and stores it in the specified file or buffer
  ***************************************************************************/
 static u32 http_request(char *url, FILE *hfile, char *buffer, u32 maxsize, bool silent, int total_redirects,
-	const char *post = NULL, bool verify = false)
+	const char *post = NULL, bool verify = false, const char *headers = NULL)
 {
 	u32 res = 0;
 	char *http_host=NULL;
@@ -436,7 +444,7 @@ static u32 http_request(char *url, FILE *hfile, char *buffer, u32 maxsize, bool 
 	char *request = NULL;
 	char *r;
 
-	request = (char*) malloc(1024);
+	request = (char*) malloc(2560 + (headers ? strlen(headers) : 0));
 	r = request;
 
 	r += sprintf(r, "%s %s HTTP/1.1\r\n", post ? "POST" : "GET", http_path);
@@ -446,7 +454,10 @@ static u32 http_request(char *url, FILE *hfile, char *buffer, u32 maxsize, bool 
 	{
 		// text/plain, as pianobar sends: with a form type, Pandora's server reads the
 		// body as form fields and answers "parameter missing" (error 9)
-		r += sprintf(r, "Content-Type: text/plain\r\n");
+		if(headers)
+			r += sprintf(r, "%s", headers); // tim46
+		else
+			r += sprintf(r, "Content-Type: text/plain\r\n");
 		r += sprintf(r, "Content-Length: %d\r\n", (int)strlen(post));
 		r += sprintf(r, "Connection: close\r\n");
 	}
@@ -475,7 +486,7 @@ static u32 http_request(char *url, FILE *hfile, char *buffer, u32 maxsize, bool 
 	bool chunked = false;
 	redirect = (char*) malloc(1024);
 	line = (char*) malloc(1055);
-	for (linecount = 0; linecount < 32; linecount++)
+	for (linecount = 0; linecount < 100; linecount++) // (was 32: websites send more)
 	{
 		memset(line,0,1055);
 		if (tcp_readln(s, line, 1054) != 0)
@@ -514,7 +525,9 @@ static u32 http_request(char *url, FILE *hfile, char *buffer, u32 maxsize, bool 
 
 		if((http_status == 301 || http_status == 302) && redirect[0] != 0 && total_redirects < 5)  //only 5 redirects allowed
 		{
-			u32 ret = http_request(redirect, hfile, buffer, maxsize, silent, total_redirects+1, post, verify);
+			// tim46: a request with headers of its own (a password or a sign-in token) goes only
+			// to the site it was meant for
+			u32 ret = headers ? 0 : http_request(redirect, hfile, buffer, maxsize, silent, total_redirects+1, post, verify);
 			free(redirect);
 			return ret; 
 		}
@@ -664,6 +677,20 @@ extern "C" u32 http_post(const char *url, const char *body, char *buffer, u32 ma
 	if(!u)
 		return 0;
 	u32 n = http_request(u, NULL, buffer, maxsize - 1, true, 0, body ? body : "", true);
+	free(u);
+	buffer[n < maxsize ? n : maxsize - 1] = 0;
+	return n;
+}
+
+// tim46: the same with request headers of the caller's (Pandora's website, pandoraweb.c)
+extern "C" u32 http_post_headers(const char *url, const char *headers, const char *body, char *buffer, u32 maxsize)
+{
+	if(!url || !buffer || maxsize < 2)
+		return 0;
+	char *u = strdup(url);
+	if(!u)
+		return 0;
+	u32 n = http_request(u, NULL, buffer, maxsize - 1, true, 0, body ? body : "", true, headers ? headers : "");
 	free(u);
 	buffer[n < maxsize ? n : maxsize - 1] = 0;
 	return n;

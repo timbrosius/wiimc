@@ -44,6 +44,7 @@ extern "C" {
 #include "utils/wiitls.h"
 #include "pandoraui.h"
 }
+#include "pandoraview.h"
 
 u32 getipbyname(char *domain)
 {
@@ -304,6 +305,10 @@ static int audioProgressW = 680;      // width of the song progress line
 static int audioProgressX = 47;       // its left edge inside the audio bar
 static int audioProgressTiles = 166;  // 4 px pieces that fill it
 static int onlineJump = 0;            // 1: show Pandora, 2: show the radio list (set by the tabs)
+static bool pvLook = false;           // tim46: the blue Pandora pages are on screen (MenuPandora)
+static GuiImageData *progressTrackData = NULL;
+static GuiImage *pauseBtnImg = NULL, *pauseBtnOver = NULL, *forwardBtnImg = NULL, *forwardBtnOver = NULL;
+static GuiImage *saverBtnImg = NULL, *saverBtnOver = NULL;
 
 static GuiImageData *uiRound = NULL, *uiRoundOver = NULL, *uiRoundPrimary = NULL;
 static GuiImageData *uiPillB = NULL, *uiPillBOver = NULL;
@@ -432,6 +437,8 @@ static int TabForMenu(int menu)
 static void LightTab(int tab)
 {
 	if(tab == tabLit || !tabBtn[TAB_HOME])
+		return;
+	if(pvLook) // (tim46) the tabs are blue; PandoraLook puts this right when it ends
 		return;
 
 	if(tabLit >= 0)
@@ -717,6 +724,7 @@ static void ShowAudioVolumeLevelBar();
 static void DrawVolumeOverlay();
 
 static GuiImage *thumbImg;
+static GuiImage *noThumb = NULL; // tim46: what thumbImg is while no page has a picture (it used to be left pointing at a deleted one, or nowhere)
 
 // Fit the poster or cover into its panel at the right of the list:
 // 176 x 252 for a movie poster, 208 x 208 for an album cover.
@@ -831,6 +839,7 @@ static void *ScreensaverThread(void *arg)
 		if(artMode) {
 			if(!artSaver)
 				artSaver = new GuiArtSaver(thumbImg);
+			artSaver->SetFallback(thumbImg); // (the page it was made on, and its picture, may be gone)
 			selectLoadedFile = true;
 			FindFile(); // the playing file's thumbnail is the fallback when it has no embedded art
 			foundArt = false;
@@ -1205,7 +1214,8 @@ done:
 		// To fix cover art appearing in the credits screen, exit immediately.
 		if(creditsThreadHalt == 0)
 			creditsThreadHalt = 1;
-		oldWindow->Append(thumbImg);
+		if(!pvLook) // (the Pandora pages have pictures of their own)
+			oldWindow->Append(thumbImg);
 		thumbImg->SetAlignment(ALIGN_RIGHT, ALIGN_TOP);
 		thumbImg->SetPosition(-UI_MARGIN, UI_LIST_Y);
 		dontdim = false;
@@ -1231,7 +1241,9 @@ done:
 		}
 
 		// Fixes volume bar covered by artwork.
-		if(menuCurrent == MENU_BROWSE_MUSIC || (menuCurrent == MENU_BROWSE_ONLINEMEDIA &&
+		if(pvLook)
+			; // (the audio bar has stayed where it was)
+		else if(menuCurrent == MENU_BROWSE_MUSIC || (menuCurrent == MENU_BROWSE_ONLINEMEDIA &&
 				audiobarNowPlayingBtn->IsVisible() && wiiAudioOnly())) {
 			if(creditsThreadHalt != 0)
 				oldWindow->Append(audiobar);
@@ -1253,7 +1265,7 @@ done:
 			audiobarNowPlaying[i]->SetMaxWidth(UI_COVER);
 
 		audiobar->Append(audiobarNowPlayingBtn);
-		audiobarNowPlayingBtn->SetPosition(NOWPLAYING_X, NOWPLAYING_Y);
+		audiobarNowPlayingBtn->SetPosition(NOWPLAYING_X, pvLook ? 2000 : NOWPLAYING_Y); // (Pandora pages: out of sight)
 		audiobarNowPlaying[0]->SetColor(UI_TEXT_SOFT); // back to the menu's dark text
 		for(int i=1; i < 4; i++)
 			audiobarNowPlaying[i]->SetColor(i == 1 ? UI_TEXT : UI_TEXT_SOFT);
@@ -3881,6 +3893,39 @@ static int LoadNewFile()
 
 static void HideAudioVolumeLevelBar();
 
+// Stops the song that is playing and sets loadedFile to the station's first song.
+// False when that failed (the reason has been shown). LoadNewFile then plays it.
+static bool StartPandoraStation(const char *token, const char *name)
+{
+	if(!mainWindow->Find(disabled))
+		mainWindow->Append(disabled);
+	mainWindow->SetState(STATE_DISABLED);
+	ShowAction("Starting Pandora station...");
+	// tim45: Dec 16, switching straight from Classical Christmas Radio to Eivor Radio
+	// (songs on the card for it) left the old song playing to its end and the
+	// screen not answering. The song that is playing is now stopped before the new
+	// station is set up, and each step is noted in streamlog.txt.
+	if(wiiAudioOnly())
+	{
+		u64 t0 = gettime();
+		StreamLogNote("station change: stopping the song that is playing");
+		StopMPlayerFile();
+		while(controlledbygui == 2 && diff_sec(t0, gettime()) < 10)
+			usleep(THREAD_SLEEP);
+		if(controlledbygui == 2)
+			StreamLogNote("station change: the song did NOT stop in 10 s");
+		else
+			StreamLogNote("station change: the song stopped in %d ms", (int)diff_msec(t0, gettime()));
+	}
+	bool ok = PandoraStartStation(token, name);
+	CancelAction();
+	mainWindow->Remove(disabled);
+	mainWindow->SetState(STATE_DEFAULT);
+	if(!ok)
+		ErrorPrompt(PandoraError());
+	return ok;
+}
+
 static GuiFileBrowser *fileBrowser = NULL;
 
 void UpdateBrowser()
@@ -4240,6 +4285,8 @@ static void MenuBrowse(int menu)
 
 		// the Pandora or Radio tab was picked while this section is already on screen:
 		// go to that folder (for Pandora this also reads the station list again)
+		if(onlineJump == 1 && menu == MENU_BROWSE_ONLINEMEDIA && screenwidth > 640)
+			goto done; // tim46: Pandora has pages of its own (WiiMenu goes there)
 		if(onlineJump && menu == MENU_BROWSE_ONLINEMEDIA)
 		{
 			const char *want = (onlineJump == 1) ? PANDORA_FOLDER "/" : "";
@@ -4327,6 +4374,12 @@ static void MenuBrowse(int menu)
 				fileBrowser->fileList[i]->ResetState();
 
 				// check corresponding browser entry
+				if(menu == MENU_BROWSE_ONLINEMEDIA && screenwidth > 640 && browser.dir[0] == 0 && browser.selIndex &&
+					browser.selIndex->file && browser.selIndex->type == TYPE_FOLDER && strcmp(browser.selIndex->file, PANDORA_FOLDER) == 0)
+				{
+					onlineJump = 1; // the Pandora folder in the radio list
+					goto done;
+				}
 				if(!browser.selIndex || !browser.selIndex->file || browser.selIndex->type == TYPE_FOLDER)
 				{
 					fileBrowser->SetState(STATE_DISABLED);
@@ -4383,35 +4436,8 @@ static void MenuBrowse(int menu)
 				{
 					char name[128];
 					GetDisplay(browser.selIndex, name, 128);
-					if(!mainWindow->Find(disabled))
-						mainWindow->Append(disabled);
-					mainWindow->SetState(STATE_DISABLED);
-					ShowAction("Starting Pandora station...");
-					// tim45: Dec 16, switching straight from Classical Christmas Radio to Eivør Radio
-					// (songs on the card for it) left the old song playing to its end and the
-					// screen not answering. The song that is playing is now stopped before the new
-					// station is set up, and each step is noted in streamlog.txt.
-					if(wiiAudioOnly())
-					{
-						u64 t0 = gettime();
-						StreamLogNote("station change: stopping the song that is playing");
-						StopMPlayerFile();
-						while(controlledbygui == 2 && diff_sec(t0, gettime()) < 10)
-							usleep(THREAD_SLEEP);
-						if(controlledbygui == 2)
-							StreamLogNote("station change: the song did NOT stop in 10 s");
-						else
-							StreamLogNote("station change: the song stopped in %d ms", (int)diff_msec(t0, gettime()));
-					}
-					bool ok = PandoraStartStation(browser.selIndex->file + strlen(PANDORA_PREFIX), name);
-					CancelAction();
-					mainWindow->Remove(disabled);
-					mainWindow->SetState(STATE_DEFAULT);
-					if(!ok)
-					{
-						ErrorPrompt(PandoraError());
+					if(!StartPandoraStation(browser.selIndex->file + strlen(PANDORA_PREFIX), name))
 						continue;
-					}
 				}
 
 				/*if(strncmp(browser.selIndex->file, "http://www.youtube.", 19) == 0)
@@ -5004,6 +5030,7 @@ done:
 		thumbthread = LWP_THREAD_NULL;
 		mainWindow->Remove(thumbImg);
 		delete thumbImg;
+		thumbImg = noThumb;
 		// Prevent year/desc to remain stuck in some cases
 		mainWindow->Remove(fileYear);
 		mainWindow->Remove(fileInfo);
@@ -5029,6 +5056,558 @@ done:
 		mainWindow->Remove(&pandoraDownBtn);
 		audiobarForwardBtn->SetVisible(false);
 	}
+
+	if(guiShutdown)
+		SaveFolder();
+}
+
+/****************************************************************************
+ * tim46: the Pandora pages, in blue, after Tim's photos of Pandora on his
+ * Roku: the stations as thumbnails with when each was last played, the song
+ * that is playing with its cover, and an opening screen. Wide screens only;
+ * on 4:3 Pandora is the list it was. What they draw is in pandoraview.cpp;
+ * the stations, dates and pictures come from pandoraui.cpp.
+ ***************************************************************************/
+enum { PVI_TAB, PVI_TAB_OVER, PVI_TAB_ON, PVI_ROUND, PVI_ROUND_OVER, PVI_ROUND_ON, PVI_VOLUME, PVI_NEXT, PVI_PAUSE, PVI_PLAY,
+	PVI_ONE, PVI_ONE_OVER, PVI_TRACK, PVI_LEFT, PVI_MID, PVI_RIGHT, PVI_LINE, PVI_BACK, PVI_BACK_OVER,
+	PVI_MINUS_L, PVI_MINUS_L_OVER, PVI_PLUS_L, PVI_PLUS_L_OVER, PVI_MINUS_I, PVI_MINUS_I_OVER, PVI_PLUS_I, PVI_PLUS_I_OVER,
+	PVI_ICON, PVI_ICON_ON = PVI_ICON + TAB_COUNT, PVI_COUNT };
+static GuiImageData *pvData[PVI_COUNT];
+
+// Turns the parts that every page shares (tabs, title, volume, pause, progress line...) blue,
+// or back. Call with the GUI suspended.
+static void PandoraLook(bool on)
+{
+	static const u8 *png[PVI_COUNT] = { pv_tab_png, pv_tab_over_png, pv_tab_on_png, pv_round_png, pv_round_over_png, pv_round_on_png,
+		pv_volume_png, pv_next_png, pv_pause_png, pv_play_png, pv_pill_one_png, pv_pill_one_over_png, pv_prog_track_png,
+		pv_prog_left_png, pv_prog_mid_png, pv_prog_right_png, pv_prog_line_png, pv_pill_b_png, pv_pill_b_over_png,
+		pv_minus_l_png, pv_minus_l_over_png, pv_plus_l_png, pv_plus_l_over_png,
+		pv_minus_i_png, pv_minus_i_over_png, pv_plus_i_png, pv_plus_i_over_png,
+		pv_t_home_png, pv_t_videos_png, pv_t_music_png, pv_t_pandora_png, pv_t_radio_png, pv_t_dvd_png, pv_t_settings_png,
+		pv_t_pandora_on_png };
+	static GuiImage *img[TAB_COUNT*3 + 10];
+	static int n = 0;
+
+	if(on == pvLook)
+		return;
+	if(on)
+	{
+		for(int i = 0; i < PVI_COUNT; i++)
+			pvData[i] = new GuiImageData(png[i]);
+		n = 0;
+		for(int i = 0; i < TAB_COUNT; i++)
+		{
+			bool here = i == TAB_PANDORA;
+			GuiImage *a = img[n++] = new GuiImage(pvData[here ? PVI_TAB_ON : PVI_TAB]);
+			GuiImage *b = img[n++] = new GuiImage(pvData[here ? PVI_TAB_ON : PVI_TAB_OVER]);
+			GuiImage *ic = img[n++] = new GuiImage(pvData[here ? PVI_ICON_ON : PVI_ICON + i]);
+			ic->SetAlignment(ALIGN_CENTRE, ALIGN_MIDDLE);
+			tabBtn[i]->SetImage(a);
+			tabBtn[i]->SetImageOver(b);
+			tabBtn[i]->SetIcon(ic);
+		}
+		GuiButton *btn[4] = { audiobarVolumeBtn, audiobarPauseBtn, audiobarForwardBtn, audiobarSaverBtn };
+		static const int look[4][2] = { { PVI_ROUND, PVI_ROUND_OVER }, { PVI_ROUND_ON, PVI_ROUND_OVER },
+			{ PVI_ROUND, PVI_ROUND_OVER }, { PVI_ONE, PVI_ONE_OVER } };
+		for(int i = 0; i < 4; i++)
+		{
+			btn[i]->SetImage(img[n++] = new GuiImage(pvData[look[i][0]]));
+			btn[i]->SetImageOver(i == 1 ? NULL : (img[n++] = new GuiImage(pvData[look[i][1]])));
+		}
+		audiobarVolumeImg->SetImage(pvData[PVI_VOLUME]);
+		audiobarForwardImg->SetImage(pvData[PVI_NEXT]);
+		audiobarPauseImg->SetImage(pvData[PVI_PAUSE]);
+		audiobarProgressImg->SetImage(pvData[PVI_TRACK]);
+		audiobarProgressLeftImg->SetImage(pvData[PVI_LEFT]);
+		audiobarProgressMidImg->SetImage(pvData[PVI_MID]);
+		audiobarProgressRightImg->SetImage(pvData[PVI_RIGHT]);
+		audiobarProgressLineImg->SetImage(pvData[PVI_LINE]);
+		bgImg->SetVisible(false);
+		barImg->SetVisible(false);
+		audiobarNowPlayingBtn->SetPosition(NOWPLAYING_X, 2000); // the pages show the song their own way
+	}
+	else
+	{
+		for(int i = 0; i < TAB_COUNT; i++)
+		{
+			tabBtn[i]->SetImage(tabImg[i]);
+			tabBtn[i]->SetImageOver(tabOverImg[i]);
+			tabBtn[i]->SetIcon(NULL);
+		}
+		audiobarVolumeBtn->SetImage(volBtnBg);
+		audiobarVolumeBtn->SetImageOver(volBtnBgOver);
+		audiobarPauseBtn->SetImage(pauseBtnImg);
+		audiobarPauseBtn->SetImageOver(pauseBtnOver);
+		audiobarForwardBtn->SetImage(forwardBtnImg);
+		audiobarForwardBtn->SetImageOver(forwardBtnOver);
+		audiobarSaverBtn->SetImage(saverBtnImg);
+		audiobarSaverBtn->SetImageOver(saverBtnOver);
+		audiobarVolumeImg->SetImage(actionbarVolume);
+		audiobarForwardImg->SetImage(actionbarForward);
+		audiobarPauseImg->SetImage(actionbarPlay);
+		audiobarProgressImg->SetImage(progressTrackData);
+		audiobarProgressLeftImg->SetImage(progressLeft);
+		audiobarProgressMidImg->SetImage(progressMid);
+		audiobarProgressRightImg->SetImage(progressRight);
+		audiobarProgressLineImg->SetImage(progressLine);
+		bgImg->SetVisible(true);
+		barImg->SetVisible(true);
+		audiobarNowPlayingBtn->SetPosition(NOWPLAYING_X, NOWPLAYING_Y);
+		for(int i = 0; i < n; i++)
+			delete img[i];
+		n = 0;
+		for(int i = 0; i < PVI_COUNT; i++)
+		{
+			delete pvData[i];
+			pvData[i] = NULL;
+		}
+	}
+	topTitle->SetColor(on ? UI_TEXT_ON_DARK : UI_TEXT);
+	topPath->SetColor(on ? (GXColor){207, 220, 255, 255} : UI_TEXT_SOFT);
+	audiobarSaverTxt->SetColor(on ? UI_TEXT_ON_DARK : UI_TEXT);
+	audiobarTimeDone->SetColor(on ? UI_TEXT_ON_DARK : UI_TEXT);
+	audiobarTimeTotal->SetColor(on ? UI_TEXT_ON_DARK : UI_TEXT);
+	pvLook = on;
+	if(!on)
+	{
+		tabLit = -1;
+		LightTab(TabForMenu(menuCurrent));
+	}
+}
+
+static void *PandoraPicThread(void *arg) // reads the pictures the pages want from the card
+{
+	GuiPandoraView *view = (GuiPandoraView *)arg;
+	while(!thumbThreadHalt)
+	{
+		bool did = false;
+		if(!ssArtUp && !ssIsActive)
+			did = view->LoadPictures();
+		usleep(did ? 5000 : 100000);
+	}
+	return NULL;
+}
+
+static void MenuPandora()
+{
+	static bool begun = false;  // Pandora has been opened since WiiMC started
+	static u64 listAsked = 0;
+
+	ShutoffRumble();
+	ResetFiles();
+	strcpy(browser.dir, PANDORA_FOLDER "/");
+	browser.menu = MENU_BROWSE_ONLINEMEDIA;
+	onlineJump = 0;
+
+	if(!WiiSettings.pandoraEmail[0] || !WiiSettings.pandoraPassword[0])
+	{
+		ErrorPrompt("Enter your Pandora email and password in Settings > Online Media first.");
+		ChangeMenu(MENU_HOME);
+		return;
+	}
+
+	GuiPandoraView *view = new GuiPandoraView();
+	GuiPandoraBack back(view);
+
+	thumbImg = new GuiImage; // not shown here; the screensaver wants one
+	thumbImg->SetVisible(false);
+
+	GuiTrigger trigPlus;
+	trigPlus.SetButtonOnlyTrigger(-1, WPAD_BUTTON_PLUS | WPAD_CLASSIC_BUTTON_PLUS, PAD_BUTTON_Y, CTR_BUTTON_Y);
+	GuiTrigger trigMinus;
+	trigMinus.SetButtonOnlyTrigger(-1, WPAD_BUTTON_MINUS | WPAD_CLASSIC_BUTTON_MINUS, PAD_BUTTON_X, CTR_BUTTON_X);
+
+	SuspendGui();
+	PandoraLook(true);
+
+	GuiText upTxt("Back", 15, UI_TEXT_ON_DARK);
+	upTxt.SetAlignment(ALIGN_LEFT, ALIGN_MIDDLE);
+	upTxt.SetPosition(44, 0);
+	GuiImage upImg(pvData[PVI_BACK]);
+	GuiImage upImgOver(pvData[PVI_BACK_OVER]);
+	GuiButton upBtn(upImg.GetWidth(), upImg.GetHeight());
+	upBtn.SetPosition(UI_MARGIN-4, UI_TOP_Y-4);
+	upBtn.SetLabel(&upTxt);
+	upBtn.SetImage(&upImg);
+	upBtn.SetImageOver(&upImgOver);
+	upBtn.SetTrigger(trigA);
+	upBtn.SetTrigger(trigB);
+	upBtn.SetSelectable(false);
+
+	// dislike and like: with their names on the song's page, as symbols beside the stations
+	GuiImage minusL(pvData[PVI_MINUS_L]), minusLO(pvData[PVI_MINUS_L_OVER]), minusI(pvData[PVI_MINUS_I]), minusIO(pvData[PVI_MINUS_I_OVER]);
+	GuiImage plusL(pvData[PVI_PLUS_L]), plusLO(pvData[PVI_PLUS_L_OVER]), plusI(pvData[PVI_PLUS_I]), plusIO(pvData[PVI_PLUS_I_OVER]);
+	GuiText minusTxt("Dislike", 15, UI_TEXT_ON_DARK);
+	minusTxt.SetAlignment(ALIGN_LEFT, ALIGN_MIDDLE);
+	minusTxt.SetPosition(68, 0);
+	GuiText plusTxt("Like", 15, UI_TEXT_ON_DARK);
+	plusTxt.SetAlignment(ALIGN_LEFT, ALIGN_MIDDLE);
+	plusTxt.SetPosition(68, 0);
+	GuiButton downBtn(minusL.GetWidth(), minusL.GetHeight());
+	downBtn.SetTrigger(&trigMinus);
+	downBtn.SetTrigger(trigA);
+	downBtn.SetSelectable(false);
+	downBtn.SetVisible(false);
+	GuiButton likeBtn(plusL.GetWidth(), plusL.GetHeight());
+	likeBtn.SetTrigger(&trigPlus);
+	likeBtn.SetTrigger(trigA);
+	likeBtn.SetSelectable(false);
+	likeBtn.SetVisible(false);
+
+	audiobar->SetState(STATE_DEFAULT);
+	HideAudioVolumeLevelBar();
+	audiobarPlaylistBtn->SetVisible(false);
+	audiobarModeBtn->SetVisible(false);
+	audiobarBackwardBtn->SetVisible(false);
+	audiobarForwardBtn->SetVisible(false);
+	audiobarPlaylistBtn->SetState(STATE_DISABLED);
+	audiobarModeBtn->SetState(STATE_DISABLED);
+	audiobarBackwardBtn->SetState(STATE_DISABLED);
+	audiobarForwardBtn->SetState(STATE_DISABLED);
+
+	mainWindow->Insert(&back, 2); // over the background (0: a paused video, 1: the grey page)
+	mainWindow->Remove(topBar);   // the opening screen has only the Back button
+	mainWindow->Remove(bottomBar);
+	mainWindow->Append(view);
+	mainWindow->Append(&upBtn);
+	mainWindow->Append(&downBtn);
+	mainWindow->Append(&likeBtn);
+	mainWindow->ChangeFocus(view);
+	ResumeGui();
+
+	thumbThreadHalt = 0;
+	LWP_CreateThread(&thumbthread, PandoraPicThread, view, thumbstack, TSTACK, 55);
+
+	int laid = -1;           // the mode the buttons are laid out for
+	int seen = -1;           // version of the station list on screen
+	int play = -1;
+	u64 heard = 0;           // when music was last playing
+	u64 polled = 0;
+	static PandoraSong ps;   // (large: not on the stack)
+	static char station[64], name[128];
+	char title[128] = "";
+
+	if(PandoraListState(NULL, 0) != PANDORA_LIST_READY)
+	{
+		if(!NetworkIsReady() && !InitializeNetwork(NOTSILENT))
+		{
+			ChangeMenu(MENU_HOME);
+			goto leave;
+		}
+		PandoraListStart(false);
+		listAsked = gettime();
+	}
+	else if(listAsked && diff_sec(listAsked, gettime()) > 30*60)
+	{
+		PandoraListStart(true); // the list from before is used meanwhile
+		listAsked = gettime();
+	}
+	else if(!listAsked)
+		listAsked = gettime(); // (it was read at launch)
+
+	while(menuCurrent == MENU_BROWSE_ONLINEMEDIA && !guiShutdown)
+	{
+		usleep(THREAD_SLEEP);
+
+		if(onlineJump == 2)
+			break; // the Radio tab: WiiMenu goes there
+		if(onlineJump == 1) // the Pandora tab, while here: back to the stations, and read the list again
+		{
+			onlineJump = 0;
+			if(view->Mode() != PV_OPENING)
+			{
+				view->SetMode(PV_STATIONS);
+				PandoraListStart(true);
+				listAsked = gettime();
+			}
+		}
+
+		// ---- opening
+		int start = -1; // station to start
+		bool autoStart = false;
+		if(view->Mode() == PV_OPENING)
+		{
+			char err[256];
+			int st = PandoraListState(err, sizeof(err));
+			if(upBtn.GetState() == STATE_CLICKED)
+			{
+				upBtn.ResetState();
+				ChangeMenu(MENU_HOME);
+				continue;
+			}
+			if(st == PANDORA_LIST_FAILED || st == PANDORA_LIST_NONE)
+			{
+				ErrorPrompt(err[0] ? err : "Couldn't reach Pandora.");
+				ChangeMenu(MENU_HOME);
+				continue;
+			}
+			if(st != PANDORA_LIST_READY)
+				continue;
+
+			seen = PandoraListVersion();
+			SuspendGui();
+			view->ReadStations();
+			view->SetMode(PV_STATIONS);
+			mainWindow->Append(bottomBar);
+			mainWindow->Append(topBar);
+			ResumeGui();
+			PandoraArtShow(0, true);
+
+			// Tim: "when Pandora first opens it should begin playing the last channel that was
+			// most recently opened". Once after WiiMC starts, and only when nothing else is
+			// playing (or paused, in the case of a video).
+			if(!begun)
+			{
+				begun = true;
+				if(!wiiAudioOnly() && !VideoImgVisible())
+				{
+					char last[64];
+					snprintf(last, sizeof(last), "%s", WiiSettings.pandoraRecent);
+					last[strcspn(last, ",")] = 0;
+					start = view->Find(last);
+					if(start < 0 && view->Count() > 0)
+						start = 0; // none on this Wii yet: the one Pandora says was played last
+					autoStart = true;
+				}
+			}
+		}
+
+		// ---- Back: from the song to the stations, from the stations to the Home screen
+		if(upBtn.GetState() == STATE_CLICKED)
+		{
+			upBtn.ResetState();
+			if(view->Mode() == PV_PLAYING)
+				view->SetMode(PV_STATIONS);
+			else
+			{
+				ChangeMenu(MENU_HOME);
+				continue;
+			}
+		}
+
+		// ---- a station, or the song in the bar, was picked
+		int c = view->TakeClick();
+		if(c == -2 && PandoraIsSong(loadedFile))
+			view->SetMode(PV_PLAYING);
+		else if(c >= 0)
+			start = c;
+
+		if(start >= 0 && view->Station(start, station, name))
+		{
+			char now[64];
+			if(!autoStart && PandoraPlaying(now, sizeof(now)) && strcmp(now, station) == 0 && wiiAudioOnly())
+				view->SetMode(PV_PLAYING); // it is playing already: show it
+			else
+			{
+				if(autoStart)
+					StreamLogNote("Pandora opened: starting the last station, \"%s\"", name);
+				if(StartPandoraStation(station, name))
+				{
+					browserMusic.selIndex = NULL;
+					if(!mainWindow->Find(disabled))
+						mainWindow->Append(disabled);
+					mainWindow->SetState(STATE_DISABLED);
+					ShowAction("Loading...");
+					u64 t0 = gettime();
+					StreamLogNote("station change: loading the first song");
+					int res = LoadNewFile();
+					StreamLogNote("station change: first song %s after %d ms", res == 2 ? "playing" : "NOT playing",
+						(int)diff_msec(t0, gettime()));
+					CancelAction();
+					if(res == 1)
+						break;
+					mainWindow->Remove(disabled);
+					mainWindow->SetState(STATE_DEFAULT);
+					if(res == 2 && !autoStart)
+						view->SetMode(PV_PLAYING);
+					polled = 0;
+				}
+				mainWindow->ChangeFocus(view);
+			}
+		}
+
+		// ---- what is playing
+		bool playing = wiiAudioOnly();
+		if(playing)
+			heard = gettime();
+		// (for a moment between two songs nothing plays: leave everything as it is)
+		bool audio = playing || (heard && diff_sec(heard, gettime()) < 4 && PandoraIsSong(loadedFile));
+		bool pandora = audio && PandoraIsSong(loadedFile);
+		if(polled == 0 || diff_msec(polled, gettime()) >= 200)
+		{
+			polled = gettime();
+			char now[64] = "";
+			if(pandora)
+				PandoraPlaying(now, sizeof(now));
+			view->SetPlaying(now);
+			if(!audio)
+				view->SetSong(NULL);
+			else if(PandoraSongInfo(loadedFile, &ps))
+				view->SetSong(&ps);
+			else if(!pandora) // music from the Music section goes on playing here
+			{
+				memset(&ps, 0, sizeof(ps));
+				snprintf(ps.trackToken, sizeof(ps.trackToken), "file:%.500s", loadedFile);
+				snprintf(ps.title, sizeof(ps.title), "%s", loadedFileDisplay);
+				view->SetSong(&ps);
+			}
+			if(!pandora && view->Mode() == PV_PLAYING)
+				view->SetMode(PV_STATIONS); // the music has stopped
+
+			// new dates or a new order: at once unless the user is moving around in the stations
+			int v = PandoraListVersion();
+			if(v != seen && (view->Mode() != PV_STATIONS || !view->Moved()))
+			{
+				seen = v;
+				view->ReadStations();
+			}
+
+			if(view->Mode() == PV_PLAYING)
+			{
+				char tk[64];
+				if(!view->Station(view->Find(now), tk, title))
+					snprintf(title, sizeof(title), "Pandora");
+				SetTopTitle(title, "Pandora");
+			}
+			else
+			{
+				view->SelectedName(title);
+				SetTopTitle("Pandora", title);
+			}
+		}
+
+		// ---- the buttons in the bar
+		int want = (audio ? 1 : 0) + (pandora ? 2 : 0) + (view->Mode() == PV_PLAYING ? 4 : 0);
+		if(want != laid)
+		{
+			laid = want;
+			bool song = view->Mode() == PV_PLAYING;
+			SuspendGui();
+			int x = (song ? 92 : 404) - UI_MARGIN - 4;
+			audiobarPauseBtn->SetPosition(x, UI_AUDIO_ROW);
+			audiobarForwardBtn->SetPosition(x + 52, UI_AUDIO_ROW);
+			audiobarForwardBtn->SetVisible(pandora);
+			audiobarForwardBtn->SetState(pandora ? STATE_DEFAULT : STATE_DISABLED);
+			audiobarForwardBtn->SetAlpha(255);
+			downBtn.SetImage(song ? &minusL : &minusI);
+			downBtn.SetImageOver(song ? &minusLO : &minusIO);
+			downBtn.SetLabel(song ? &minusTxt : NULL);
+			downBtn.SetSize(song ? minusL.GetWidth() : minusI.GetWidth(), minusL.GetHeight());
+			downBtn.SetPosition(song ? 414 : 504, UI_CTRL_Y-4);
+			likeBtn.SetImage(song ? &plusL : &plusI);
+			likeBtn.SetImageOver(song ? &plusLO : &plusIO);
+			likeBtn.SetLabel(song ? &plusTxt : NULL);
+			likeBtn.SetSize(song ? plusL.GetWidth() : plusI.GetWidth(), plusL.GetHeight());
+			likeBtn.SetPosition(song ? 550 : 588, UI_CTRL_Y-4);
+			downBtn.SetVisible(pandora);
+			likeBtn.SetVisible(pandora);
+			if(audio && !mainWindow->Find(audiobar))
+			{
+				mainWindow->Append(audiobar);
+				audiobarProgressBtn->SetVisible(true);
+				audiobarProgressBtn->SetState(STATE_DEFAULT);
+				audiobarProgressBtn->SetAlpha(255);
+				audiobarProgressMidImg->SetVisible(true);
+				audiobarPauseBtn->SetState(STATE_DEFAULT);
+				audiobarPauseBtn->SetAlpha(255);
+			}
+			else if(!audio)
+				mainWindow->Remove(audiobar);
+			ResumeGui();
+			play = -1;
+		}
+
+		if(!mainWindow->Find(audiobar))
+			continue;
+
+		if(audiobarPauseBtn->GetState() == STATE_CLICKED)
+		{
+			audiobarPauseBtn->ResetState();
+			if(playing)
+				wiiPause();
+		}
+		int nowPlay = (playing && (!wiiIsPlaying() || wiiIsPaused())) ? 1 : 0;
+		if(nowPlay != play)
+		{
+			play = nowPlay;
+			audiobarPauseImg->SetImage(pvData[play ? PVI_PLAY : PVI_PAUSE]);
+			audiobarPauseTip->SetText(play ? "Play" : "Pause");
+		}
+
+		bool skip = false;
+		if(audiobarForwardBtn->GetState() == STATE_CLICKED)
+		{
+			audiobarForwardBtn->ResetState();
+			skip = pandora;
+		}
+		if(likeBtn.GetState() == STATE_CLICKED)
+		{
+			likeBtn.ResetState();
+			if(pandora)
+			{
+				ShowAction("Thumbs up...");
+				int r = PandoraRateCurrent(true);
+				CancelAction();
+				if(r < 0)
+					ErrorPrompt(PandoraError());
+				polled = 0; // (the song's line says "liked" now)
+			}
+		}
+		if(downBtn.GetState() == STATE_CLICKED)
+		{
+			downBtn.ResetState();
+			if(pandora)
+			{
+				ShowAction("Thumbs down - skipping...");
+				int r = PandoraRateCurrent(false);
+				CancelAction();
+				if(r < 0)
+					ErrorPrompt(PandoraError());
+				skip = true;
+			}
+		}
+		if(skip)
+		{
+			if(!mainWindow->Find(disabled))
+				mainWindow->Append(disabled);
+			mainWindow->SetState(STATE_DISABLED);
+			ShowAction("Next song...");
+			StopMPlayerFile(); // end this song
+			while(controlledbygui == 2) // wait for song to end
+				usleep(THREAD_SLEEP);
+			bool ok = FindNextFile(true);
+			CancelAction();
+			if(!ok)
+				ErrorPrompt(PandoraError());
+			mainWindow->Remove(disabled);
+			mainWindow->SetState(STATE_DEFAULT);
+			polled = 0;
+		}
+	}
+
+leave:
+	PandoraArtShow(0, false);
+	SuspendParseThread();
+	thumbThreadHalt = 1;
+	SuspendGui();
+	LWP_JoinThread(thumbthread, NULL);
+	thumbthread = LWP_THREAD_NULL;
+	mainWindow->Remove(disabled);
+	mainWindow->SetState(STATE_DEFAULT);
+	mainWindow->Remove(audiobar);
+	mainWindow->Remove(&downBtn);
+	mainWindow->Remove(&likeBtn);
+	mainWindow->Remove(&upBtn);
+	mainWindow->Remove(view);
+	mainWindow->Remove(&back);
+	mainWindow->Append(bottomBar);
+	mainWindow->Append(topBar);
+	audiobarForwardBtn->SetVisible(false);
+	PandoraLook(false);
+	delete view;
+	delete thumbImg;
+	thumbImg = noThumb;
+	HideAudioVolumeLevelBar();
 
 	if(guiShutdown)
 		SaveFolder();
@@ -8305,6 +8884,7 @@ static void SetupGui()
 	uiPillPlainSOver = new GuiImageData(pill_plain_s_over_png);
 
 	GuiImageData *progressTrack = new GuiImageData(screenwidth > 640 ? progress_track_wide_png : progress_track_std_png);
+	progressTrackData = progressTrack;
 	audioProgressW = progressTrack->GetWidth();
 	audioProgressX = (cw - audioProgressW)/2;
 	audioProgressTiles = (audioProgressW - 16)/4;
@@ -8405,8 +8985,8 @@ static void SetupGui()
 
 	audiobarPauseBtn = new GuiButton(52, 52);
 	audiobarPauseBtn->SetPosition(104-4, row);
-	audiobarPauseBtn->SetImage(new GuiImage(uiRoundPrimary));
-	audiobarPauseBtn->SetImageOver(new GuiImage(uiRoundOver));
+	audiobarPauseBtn->SetImage(pauseBtnImg = new GuiImage(uiRoundPrimary));
+	audiobarPauseBtn->SetImageOver(pauseBtnOver = new GuiImage(uiRoundOver));
 	audiobarPauseBtn->SetIcon(audiobarPauseImg);
 	audiobarPauseBtn->SetTooltip(audiobarPauseTip);
 	audiobarPauseBtn->SetTrigger(trigA);
@@ -8415,8 +8995,8 @@ static void SetupGui()
 
 	audiobarForwardBtn = new GuiButton(52, 52);
 	audiobarForwardBtn->SetPosition(156-4, row);
-	audiobarForwardBtn->SetImage(new GuiImage(uiRound));
-	audiobarForwardBtn->SetImageOver(new GuiImage(uiRoundOver));
+	audiobarForwardBtn->SetImage(forwardBtnImg = new GuiImage(uiRound));
+	audiobarForwardBtn->SetImageOver(forwardBtnOver = new GuiImage(uiRoundOver));
 	audiobarForwardBtn->SetIcon(audiobarForwardImg);
 	audiobarForwardBtn->SetTooltip(audiobarForwardTip);
 	audiobarForwardBtn->SetTrigger(trigA);
@@ -8447,8 +9027,8 @@ static void SetupGui()
 	audiobarSaverTxt->SetMaxWidth(92);
 	audiobarSaverBtn = new GuiButton(uiPillOne->GetWidth(), uiPillOne->GetHeight());
 	audiobarSaverBtn->SetPosition(cw-140-4, row);
-	audiobarSaverBtn->SetImage(new GuiImage(uiPillOne));
-	audiobarSaverBtn->SetImageOver(new GuiImage(uiPillOneOver));
+	audiobarSaverBtn->SetImage(saverBtnImg = new GuiImage(uiPillOne));
+	audiobarSaverBtn->SetImageOver(saverBtnOver = new GuiImage(uiPillOneOver));
 	audiobarSaverBtn->SetLabel(audiobarSaverTxt);
 	audiobarSaverBtn->SetTrigger(trigA);
 	audiobarSaverBtn->SetSelectable(false);
@@ -8535,6 +9115,10 @@ static void SetupGui()
 
 	statusText = new GuiText(NULL, 24, UI_TEXT_ON_DARK); // drawn over the video
 	statusText->SetVisible(false);
+
+	noThumb = new GuiImage;
+	noThumb->SetVisible(false);
+	thumbImg = noThumb;
 
 	// setup menu window
 	menuWindow = new GuiWindow(screenwidth, screenheight);
@@ -9035,7 +9619,11 @@ void WiiMenu()
 			case MENU_BROWSE_VIDEOS:
 			case MENU_BROWSE_MUSIC:
 			case MENU_BROWSE_ONLINEMEDIA:				
-				MenuBrowse(menuCurrent);
+				if(menuCurrent == MENU_BROWSE_ONLINEMEDIA && screenwidth > 640 &&
+					(onlineJump == 1 || (onlineJump == 0 && PandoraIsFolder(WiiSettings.onlinemediaFolder))))
+					MenuPandora();
+				else
+					MenuBrowse(menuCurrent);
 				break;
 			case MENU_DVD:
 				MenuDVD();
