@@ -719,8 +719,8 @@ void GuiArtSaver::ClearText()
  ***************************************************************************/
 
 // tim46: smaller (was 30, 21 and 18), after Tim: "we can get away with it being significantly smaller"
-#define TITLE_SIZE 20
-#define ARTIST_SIZE 15
+#define TITLE_SIZE 13 // tim50: every line the same size and evenly spaced; the title is bold
+#define ARTIST_SIZE 13
 #define INFO_SIZE 13
 
 static int LineHeight(int size) { return size + size/4; }
@@ -831,8 +831,8 @@ void GuiArtSaver::LayoutText()
 	bool hasInfo = nb > 0 || year[0];
 
 	int total = nt * LineHeight(TITLE_SIZE);
-	if(na) total += 6 + na * LineHeight(ARTIST_SIZE);
-	if(hasInfo) total += 14 + 2 + 12 + nb * LineHeight(INFO_SIZE) + (year[0] ? LineHeight(INFO_SIZE) : 0);
+	if(na) total += na * LineHeight(ARTIST_SIZE);
+	if(hasInfo) total += LineHeight(INFO_SIZE) + nb * LineHeight(INFO_SIZE) + (year[0] ? LineHeight(INFO_SIZE) : 0);
 
 	int y = screenheight - 44 - total;
 	GXColor white = {255, 255, 255, 255};
@@ -848,13 +848,11 @@ void GuiArtSaver::LayoutText()
 			lines[numLines].bold = isBold; lines[numLines].color = col; numLines++; }
 
 	for(int i = 0; i < nt; i++) { ADD_LINE(tl[i], TITLE_SIZE, white, true); y += LineHeight(TITLE_SIZE); }
-	if(na) y += 6;
 	for(int i = 0; i < na; i++) { ADD_LINE(al[i], ARTIST_SIZE, light, false); y += LineHeight(ARTIST_SIZE); }
 	if(hasInfo)
 	{
-		y += 14;
-		dividerX = x; dividerY = y;
-		y += 2 + 12;
+		dividerX = x; dividerY = y + 8; // takes the room of one line, midway between the letters above and below
+		y += LineHeight(INFO_SIZE);
 		for(int i = 0; i < nb; i++) { ADD_LINE(bl[i], INFO_SIZE, grey, false); y += LineHeight(INFO_SIZE); }
 		if(year[0]) { ADD_LINE(year, INFO_SIZE, grey, false); }
 	}
