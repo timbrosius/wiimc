@@ -354,17 +354,17 @@ ftgxCharData *FreeTypeGX::cacheGlyphData(wchar_t charCode)
 
 			this->fontData[charCode] = (ftgxCharData){
 				ftSlot->bitmap_left,
-				// On the pixel grid a letter takes its natural width to the nearest pixel. (The fitted
-				// width FreeType gives is a pixel too wide for many letters at these small sizes,
-				// which spreads small text out.) A 4:3 screen keeps what it had.
-				(uint16_t)(gridTex == 1.0f ? ftSlot->advance.x >> 6 : (ftSlot->linearHoriAdvance + 32768) >> 16),
+				(uint16_t)(gridTex == 1.0f ? ftSlot->advance.x >> 6 : (ftSlot->advance.x + 32) >> 6),
 				gIndex,
 				textureWidth,
 				textureHeight,
 				ftSlot->bitmap_top,
 				ftSlot->bitmap_top,
 				glyphBitmap->rows - ftSlot->bitmap_top,
-				NULL
+				NULL,
+				// (a 4:3 screen keeps the spacing it had)
+				(int16_t)(gridTex == 1.0f ? 0 : ftSlot->lsb_delta),
+				(int16_t)(gridTex == 1.0f ? 0 : ftSlot->rsb_delta)
 			};
 			this->loadGlyphData(glyphBitmap, &this->fontData[charCode]);
 
@@ -503,6 +503,20 @@ int16_t FreeTypeGX::getStyleOffsetHeight(ftgxDataOffset *offset, uint16_t format
  * @param textStyle	Flags which specify any styling which should be applied to the rendered string.
  * @return The number of characters printed.
  */
+// Fitting a letter's strokes to the pixels moves its edges a little, each letter its own
+// way, so two letters can end up a pixel too close or too far apart. This is FreeType's
+// own correction for that: a pixel less or more between a pair, from how far the facing
+// edges were moved. Without it small text is spaced unevenly; it also keeps a line as
+// long as the font means it to be.
+int FreeTypeGX::spacingFix(int prevRsbDelta, const ftgxCharData *glyph)
+{
+	if(prevRsbDelta - glyph->lsbDelta > 32)
+		return -1;
+	if(prevRsbDelta - glyph->lsbDelta < -31)
+		return 1;
+	return 0;
+}
+
 uint16_t FreeTypeGX::drawText(int16_t x, int16_t y, wchar_t *text, GXColor color, uint16_t textStyle)
 {
 	return this->drawTextPx(GridPxF(x), y, text, color, textStyle);
@@ -540,6 +554,7 @@ uint16_t FreeTypeGX::drawTextPx(f32 xPx, int16_t y, wchar_t *text, GXColor color
 
 	int startPx = (int)floorf(xPx + 0.5f); // the line starts on a pixel (texel) edge
 	int x_pos = startPx;
+	int prevRsb = 0;
 
 	int i = 0;
 	while (text[i])
@@ -561,6 +576,9 @@ uint16_t FreeTypeGX::drawTextPx(f32 xPx, int16_t y, wchar_t *text, GXColor color
 				FT_Get_Kerning(ftFace, this->fontData[text[i - 1]].glyphIndex, glyphData->glyphIndex, FT_KERNING_DEFAULT, &pairDelta);
 				x_pos += pairDelta.x >> 6;
 			}
+			if(printed)
+				x_pos += spacingFix(prevRsb, glyphData);
+			prevRsb = glyphData->rsbDelta;
 
 			GX_InitTexObj(&glyphTexture, glyphData->glyphDataTexture, glyphData->textureWidth, glyphData->textureHeight, GX_TF_RGBA8, GX_CLAMP, GX_CLAMP, GX_FALSE);
 			if(exact)
@@ -616,7 +634,7 @@ uint16_t FreeTypeGX::getWidth(wchar_t *text)
 // The same in real pixels.
 int FreeTypeGX::getWidthPx(wchar_t *text)
 {
-	int strWidth = 0;
+	int strWidth = 0, prevRsb = 0, n = 0;
 	FT_Vector pairDelta;
 
 	int i = 0;
@@ -636,6 +654,9 @@ int FreeTypeGX::getWidthPx(wchar_t *text)
 				FT_Get_Kerning(ftFace, this->fontData[text[i - 1]].glyphIndex, glyphData->glyphIndex, FT_KERNING_DEFAULT, &pairDelta);
 				strWidth += pairDelta.x >> 6;
 			}
+			if(n++)
+				strWidth += spacingFix(prevRsb, glyphData);
+			prevRsb = glyphData->rsbDelta;
 			strWidth += glyphData->glyphAdvanceX;
 		}
 		++i;

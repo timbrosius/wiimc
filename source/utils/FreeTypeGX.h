@@ -52,6 +52,9 @@ typedef struct ftgxCharData_ {
 	int16_t renderOffsetMin;	/**< Texture Y axis bearing minimum value. */
 
 	uint32_t* glyphDataTexture;	/**< Glyph texture bitmap data buffer. */
+
+	int16_t lsbDelta;			/**< How far fitting to the pixels moved the left edge (1/64 pixel). */
+	int16_t rsbDelta;			/**< ... and the right edge. Used to keep the spacing of letters even. */
 } ftgxCharData;
 
 /*! \struct ftgxDataOffset_
@@ -147,6 +150,7 @@ class FreeTypeGX {
 		void copyTextureToFramebuffer(GXTexObj *texObj, f32 texWidth, f32 texHeight, f32 screenX, int16_t screenY, GXColor color);
 		void copyFeatureToFramebuffer(f32 featureWidth, f32 featureHeight, f32 screenX, int16_t screenY,  GXColor color);
 		int getWidthPx(wchar_t *text);
+		static int spacingFix(int prevRsbDelta, const ftgxCharData *glyph);
 
 	public:
 		FreeTypeGX(FT_UInt pixelSize, uint8_t vertexIndex = GX_VTXFMT1);
