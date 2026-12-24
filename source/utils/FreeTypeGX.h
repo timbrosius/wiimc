@@ -130,6 +130,7 @@ class FreeTypeGX {
 		FT_UInt ftPointSize;	/**< Requested size of the rendered font. */
 		bool ftKerningEnabled;	/**< Flag indicating the availability of font kerning data. */
 		uint8_t vertexIndex;	/**< Vertex format descriptor index. */
+		f32 texScale;			/**< Texels per layout unit, across, that these letters were made for (see video.h). */
 		uint32_t compatibilityMode;	/**< Compatibility mode for default tev operations and vertex descriptors. */
 		std::map<wchar_t, ftgxCharData> fontData; /**< Map which holds the glyph data structures for the corresponding characters. */
 

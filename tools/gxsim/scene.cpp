@@ -10,7 +10,7 @@
 #include "settings.h"
 SWiiSettings WiiSettings; bool artSaverFullRes = false, bannerSSactive = false;
 const char *gettext(const char *m) { return m; }
-extern "C" { void sim_clear(float, float, float); void sim_save(const char *); extern float simRight, simBottom; }
+extern "C" { void sim_clear(float, float, float); void sim_save(const char *); extern float simRight, simBottom; extern int simW; }
 int screenwidth = 854, screenheight = 480;
 #ifdef NEW
 f32 gridTex = 0.75f;
@@ -151,7 +151,7 @@ static int Same(const char *what, void (*draw)(int x, int y))
 	int bad = 0; static float ref[60][120][3];
 	for (int k = 0; k < 8; k++) {
 		sim_clear(238, 241, 244); draw(200 + k, 100); 
-		int px = (int)floorf((200 + k) * 0.75f + 0.5f);
+		int px = (int)floorf((200 + k) * simW / simRight + 0.5f);
 		for (int j = 0; j < 60; j++) for (int i = 0; i < 120; i++) { float c[3]; sim_px(px - 10 + i, 95 + j, c);
 			for (int q = 0; q < 3; q++) { if (k == 0) ref[j][i][q] = c[q]; else if (fabsf(ref[j][i][q] - c[q]) > 0.6f) bad++; } }
 	}
@@ -170,6 +170,7 @@ int main(int argc, char **argv)
 #ifdef NEW
 	if (getenv("W43")) { gridTex = 1; screenwidth = 640; }
 	simRight = 640 / gridTex;
+	if (getenv("W720")) { vm.fbWidth = 720; simW = 720; } // the wide-screen screensaver's screen
 #endif
 	guMtxIdentity(GXmodelView2D);
 	InitFreeType((u8 *)font_ttf, font_ttf_size);

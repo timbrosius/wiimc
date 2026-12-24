@@ -4,7 +4,7 @@
 #include <math.h>
 #include <vector>
 #include <sys/time.h>
-static float fb[480][640][3];
+static float fb[480][720][3]; int simW = 640;           // pixels across: 640, or 720 for the screensaver's screen
 static Mtx pos = {{1,0,0,0},{0,1,0,0},{0,0,1,0}};
 float simRight = 854, simBottom = 480;        // what the projection maps onto the 640x480 pixels
 static GXTexObj tex; static bool texOn = false; static int tev = GX_PASSCLR;
@@ -12,8 +12,8 @@ struct V { float x, y, r, g, b, a, s, t; };
 static std::vector<V> vs; static int prim;
 extern "C" {
 void sim_clear(float r, float g, float b) { for (auto &row : fb) for (auto &p : row) { p[0] = r; p[1] = g; p[2] = b; } }
-void sim_save(const char *path) { FILE *o = fopen(path, "wb"); fprintf(o, "P6 640 480 255\n"); for (auto &row : fb) for (auto &p : row) for (float c : p) fputc(c < 0 ? 0 : c > 255 ? 255 : (int)(c + 0.5f), o); fclose(o); }
-void sim_px(int x, int y, float *o) { for (int k = 0; k < 3; k++) o[k] = (x < 0 || x >= 640 || y < 0 || y >= 480) ? -1 : fb[y][x][k]; }
+void sim_save(const char *path) { FILE *o = fopen(path, "wb"); fprintf(o, "P6 %d 480 255\n", simW); for (auto &row : fb) for (int i = 0; i < simW; i++) for (float c : row[i]) fputc(c < 0 ? 0 : c > 255 ? 255 : (int)(c + 0.5f), o); fclose(o); }
+void sim_px(int x, int y, float *o) { for (int k = 0; k < 3; k++) o[k] = (x < 0 || x >= simW || y < 0 || y >= 480) ? -1 : fb[y][x][k]; }
 u64 gettime(void) { struct timeval tv; gettimeofday(&tv, 0); return tv.tv_sec * 1000000ull + tv.tv_usec; }
 u32 diff_usec(u64 a, u64 b) { return (u32)(b - a); }
 void guMtxIdentity(Mtx m) { memset(m, 0, sizeof(Mtx)); m[0][0] = m[1][1] = m[2][2] = 1; }
@@ -30,7 +30,7 @@ void GX_SetTevOp(u8, u8 mode) { tev = mode; }
 void GX_SetVtxDesc(u8 attr, u8 type) { if (attr == GX_VA_TEX0) texOn = (type != GX_NONE); }
 void GX_SetVtxAttrFmt(u8, u32, u32, u32, u32) {}
 void GX_Begin(u8 p, u8, u16) { prim = p; vs.clear(); }
-void GX_Position3f32(f32 x, f32 y, f32 z) { V v = {}; v.x = (pos[0][0]*x + pos[0][1]*y + pos[0][2]*z + pos[0][3]) * 640 / simRight + 1/24.f; v.y = (pos[1][0]*x + pos[1][1]*y + pos[1][2]*z + pos[1][3]) * 480 / simBottom + 1/24.f; vs.push_back(v); }
+void GX_Position3f32(f32 x, f32 y, f32 z) { V v = {}; v.x = (pos[0][0]*x + pos[0][1]*y + pos[0][2]*z + pos[0][3]) * simW / simRight + 1/24.f; v.y = (pos[1][0]*x + pos[1][1]*y + pos[1][2]*z + pos[1][3]) * 480 / simBottom + 1/24.f; vs.push_back(v); }
 void GX_Position2f32(f32 x, f32 y) { GX_Position3f32(x, y, 0); }
 void GX_Position2s16(s16 x, s16 y) { GX_Position3f32(x, y, 0); }
 void GX_Color4u8(u8 r, u8 g, u8 b, u8 a) { V &v = vs.back(); v.r = r; v.g = g; v.b = b; v.a = a; }
@@ -52,7 +52,7 @@ static void shade(int i, int j, const V &p) {
 static void tri(const V &a, const V &b, const V &c) {
 	float area = (b.x-a.x)*(c.y-a.y) - (b.y-a.y)*(c.x-a.x); if (fabsf(area) < 1e-6f) return;
 	int x0 = (int)floorf(fminf(a.x, fminf(b.x, c.x))) - 1, x1 = (int)ceilf(fmaxf(a.x, fmaxf(b.x, c.x))) + 1, y0 = (int)floorf(fminf(a.y, fminf(b.y, c.y))) - 1, y1 = (int)ceilf(fmaxf(a.y, fmaxf(b.y, c.y))) + 1;
-	if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0; if (x1 > 640) x1 = 640; if (y1 > 480) y1 = 480;
+	if (x0 < 0) x0 = 0; if (y0 < 0) y0 = 0; if (x1 > simW) x1 = simW; if (y1 > 480) y1 = 480;
 	for (int j = y0; j < y1; j++) for (int i = x0; i < x1; i++) {
 		float px = i + 7/12.f, py = j + 7/12.f;          // where the Wii samples a pixel
 		float w0 = ((b.x-px)*(c.y-py) - (b.y-py)*(c.x-px)) / area, w1 = ((c.x-px)*(a.y-py) - (c.y-py)*(a.x-px)) / area, w2 = 1 - w0 - w1;
@@ -64,7 +64,7 @@ void GX_End(void) {
 	if (vs.size() == 4 && vs[0].y == vs[1].y && vs[1].x == vs[2].x && vs[2].y == vs[3].y && vs[3].x == vs[0].x) { // upright rectangle: no seam along the diagonal
 		const V &a = vs[0], &c = vs[2]; float xl = a.x, xr = c.x, yt = a.y, yb = c.y; if (xr <= xl || yb <= yt) return;
 		int i0 = (int)ceilf(xl - 7/12.f), i1 = (int)ceilf(xr - 7/12.f), j0 = (int)ceilf(yt - 7/12.f), j1 = (int)ceilf(yb - 7/12.f);
-		if (i0 < 0) i0 = 0; if (j0 < 0) j0 = 0; if (i1 > 640) i1 = 640; if (j1 > 480) j1 = 480;
+		if (i0 < 0) i0 = 0; if (j0 < 0) j0 = 0; if (i1 > simW) i1 = simW; if (j1 > 480) j1 = 480;
 		for (int j = j0; j < j1; j++) for (int i = i0; i < i1; i++) { float fx = (i + 7/12.f - xl) / (xr - xl), fy = (j + 7/12.f - yt) / (yb - yt); V p;
 			float *pp = &p.x; const float *p0 = &vs[0].x, *p1 = &vs[1].x, *p2 = &vs[2].x, *p3 = &vs[3].x;
 			for (int k = 0; k < 8; k++) pp[k] = (p0[k]*(1-fx) + p1[k]*fx)*(1-fy) + (p3[k]*(1-fx) + p2[k]*fx)*fy;

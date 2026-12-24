@@ -37,6 +37,7 @@ static FT_Face ftFace = NULL;			/**< FreeType reusable FT_Face typographic objec
 static FT_GlyphSlot ftSlot = NULL;		/**< FreeType reusable FT_GlyphSlot glyph container object. */
 
 FreeTypeGX *fontSystem[MAX_FONT_SIZE+1];
+FreeTypeGX *fontSystem720[MAX_FONT_SIZE+1];
 
 using namespace std;
 
@@ -112,12 +113,16 @@ void DeinitFreeType()
 // (and fits their upright strokes) to the pixels the TV really gets, and they are drawn
 // texel for pixel. All widths below are in texels (real pixels, but for the moments
 // the screen is 720 across: see GridExact in video.h) unless they say units.
+// tim48: the letters are made for the grid being drawn on at the moment (GridX): the usual
+// one, or the 720-pixel one of the wide-screen screensaver and tiled video, which has its own
+// set of fonts (fontSystem720), so text is sharp there too.
 void ChangeFontSize(FT_UInt pixelSize)
 {
-	if(gridTex == 1.0f)
+	f32 scale = GridX();
+	if(scale == 1.0f)
 		FT_Set_Pixel_Sizes(ftFace, 0, pixelSize);
 	else
-		FT_Set_Char_Size(ftFace, (FT_F26Dot6)(pixelSize * 64 * gridTex + 0.5f), pixelSize * 64, 72, 72);
+		FT_Set_Char_Size(ftFace, (FT_F26Dot6)(pixelSize * 64 * scale + 0.5f), pixelSize * 64, 72, 72);
 }
 
 void ClearFontData()
@@ -127,6 +132,9 @@ void ClearFontData()
 		if(fontSystem[i])
 			delete fontSystem[i];
 		fontSystem[i] = NULL;
+		if(fontSystem720[i])
+			delete fontSystem720[i];
+		fontSystem720[i] = NULL;
 	}
 }
 
@@ -169,6 +177,7 @@ FreeTypeGX::FreeTypeGX(FT_UInt pixelSize, uint8_t vertexIndex)
 	this->setVertexFormat(vertexIndex);
 	this->setCompatibilityMode(FTGX_COMPATIBILITY_DEFAULT_TEVOP_GX_PASSCLR | FTGX_COMPATIBILITY_DEFAULT_VTXDESC_GX_NONE);
 	this->ftPointSize = pixelSize;
+	this->texScale = GridX(); // made together with ChangeFontSize, for the grid of the moment
 	this->ftKerningEnabled = FT_HAS_KERNING(ftFace);
 }
 /**
@@ -354,7 +363,7 @@ ftgxCharData *FreeTypeGX::cacheGlyphData(wchar_t charCode)
 
 			this->fontData[charCode] = (ftgxCharData){
 				ftSlot->bitmap_left,
-				(uint16_t)(gridTex == 1.0f ? ftSlot->advance.x >> 6 : (ftSlot->advance.x + 32) >> 6),
+				(uint16_t)(this->texScale == 1.0f ? ftSlot->advance.x >> 6 : (ftSlot->advance.x + 32) >> 6),
 				gIndex,
 				textureWidth,
 				textureHeight,
@@ -363,8 +372,8 @@ ftgxCharData *FreeTypeGX::cacheGlyphData(wchar_t charCode)
 				glyphBitmap->rows - ftSlot->bitmap_top,
 				NULL,
 				// (a 4:3 screen keeps the spacing it had)
-				(int16_t)(gridTex == 1.0f ? 0 : ftSlot->lsb_delta),
-				(int16_t)(gridTex == 1.0f ? 0 : ftSlot->rsb_delta)
+				(int16_t)(this->texScale == 1.0f ? 0 : ftSlot->lsb_delta),
+				(int16_t)(this->texScale == 1.0f ? 0 : ftSlot->rsb_delta)
 			};
 			this->loadGlyphData(glyphBitmap, &this->fontData[charCode]);
 
@@ -533,9 +542,9 @@ uint16_t FreeTypeGX::drawTextPx(f32 xPx, int16_t y, wchar_t *text, GXColor color
 	if(!text)
 		return 0;
 
-	bool exact = GridExact();
+	bool exact = fabsf(GridX() - this->texScale) < 0.0001f; // these letters were made for this grid
 	if(!exact)
-		xPx = GridUnits(xPx) * gridTex; // from real pixels to texels (the same thing unless the screen is 720 across)
+		xPx = GridUnits(xPx) * this->texScale; // from real pixels to texels
 
 	int widthPx = 0;
 	if(textStyle & (FTGX_JUSTIFY_MASK | FTGX_STYLE_MASK))
@@ -583,7 +592,7 @@ uint16_t FreeTypeGX::drawTextPx(f32 xPx, int16_t y, wchar_t *text, GXColor color
 			GX_InitTexObj(&glyphTexture, glyphData->glyphDataTexture, glyphData->textureWidth, glyphData->textureHeight, GX_TF_RGBA8, GX_CLAMP, GX_CLAMP, GX_FALSE);
 			if(exact)
 				GX_InitTexObjFilterMode(&glyphTexture, GX_NEAR, GX_NEAR); // texel for pixel
-			this->copyTextureToFramebuffer(&glyphTexture, TexUnits(glyphData->textureWidth), glyphData->textureHeight, TexUnits(x_pos + glyphData->renderOffsetX), y - glyphData->renderOffsetY + y_offset, color);
+			this->copyTextureToFramebuffer(&glyphTexture, ((glyphData->textureWidth) / this->texScale), glyphData->textureHeight, ((x_pos + glyphData->renderOffsetX) / this->texScale), y - glyphData->renderOffsetY + y_offset, color);
 
 			x_pos += glyphData->glyphAdvanceX;
 			++printed;
@@ -594,7 +603,7 @@ uint16_t FreeTypeGX::drawTextPx(f32 xPx, int16_t y, wchar_t *text, GXColor color
 	if(textStyle & FTGX_STYLE_MASK)
 	{
 		this->getOffset(text, &offset);
-		this->drawTextFeature(TexUnits(startPx), y + y_offset, TexUnits(widthPx), &offset, textStyle, color);
+		this->drawTextFeature(((startPx) / this->texScale), y + y_offset, ((widthPx) / this->texScale), &offset, textStyle, color);
 	}
 
 	return printed;
@@ -628,7 +637,7 @@ void FreeTypeGX::drawTextFeature(f32 x, int16_t y, f32 width, ftgxDataOffset *of
 // The room a line takes in the layout, in units (rounded up).
 uint16_t FreeTypeGX::getWidth(wchar_t *text)
 {
-	return (uint16_t)ceilf(TexUnits(this->getWidthPx(text)) - 0.01f);
+	return (uint16_t)ceilf(((this->getWidthPx(text)) / this->texScale) - 0.01f);
 }
 
 // The same in real pixels.

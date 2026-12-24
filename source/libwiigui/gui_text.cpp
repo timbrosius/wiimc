@@ -13,6 +13,25 @@
 
 static GXColor presetColor = (GXColor){255, 255, 255, 255};
 static int currentSize = 0;
+static f32 currentGrid = 0;
+
+// The font for a size, made for the grid being drawn on right now (tim48): the usual set,
+// or the one for the 720-pixel screen of the wide-screen screensaver and tiled video.
+static FreeTypeGX *FontNow(int size)
+{
+	f32 grid = GridX();
+	FreeTypeGX **set = GridExact() ? fontSystem : fontSystem720;
+
+	if(size != currentSize || grid != currentGrid || !set[size])
+	{
+		ChangeFontSize(size);
+		if(!set[size])
+			set[size] = new FreeTypeGX(size);
+		currentSize = size;
+		currentGrid = grid;
+	}
+	return set[size];
+}
 static int presetSize = 0;
 static int presetMaxWidth = 0;
 static int presetAlignmentHor = 0;
@@ -254,16 +273,7 @@ int GuiText::GetTextWidth()
 	if(!text)
 		return 0;
 
-	if(currentSize != size)
-	{
-		ChangeFontSize(size);
-
-		if(!fontSystem[size])
-			fontSystem[size] = new FreeTypeGX(size);
-
-		currentSize = size;
-	}
-	return fontSystem[size]->getWidth(text);
+	return FontNow(size)->getWidth(text);
 }
 
 void GuiText::SetWrap(bool w, int width)
@@ -390,17 +400,11 @@ void GuiText::Draw()
 	if(newSize > MAX_FONT_SIZE)
 		newSize = MAX_FONT_SIZE;
 
-	if(newSize != currentSize)
-	{
-		ChangeFontSize(newSize);
-		if(!fontSystem[newSize])
-			fontSystem[newSize] = new FreeTypeGX(newSize);
-		currentSize = newSize;
-	}
+	FreeTypeGX *font = FontNow(newSize);
 
 	if(maxWidth == 0)
 	{
-		fontSystem[currentSize]->drawTextPx(this->GetLeftPx(), this->GetTop(), text, c, style);
+		font->drawTextPx(this->GetLeftPx(), this->GetTop(), text, c, style);
 		this->UpdateEffects();
 		return;
 	}
@@ -432,7 +436,7 @@ void GuiText::Draw()
 
 				if(text[ch] == ' ' || ch == textlen-1)
 				{
-					if(fontSystem[currentSize]->getWidth(textDyn[linenum]) > maxWidth)
+					if(font->getWidth(textDyn[linenum]) > maxWidth)
 					{
 						if(lastSpace >= 0)
 						{
@@ -470,7 +474,7 @@ void GuiText::Draw()
 		int top  = this->GetTop() + voffset;
 
 		for(int i=0; i < textDynNum; ++i)
-			fontSystem[currentSize]->drawTextPx(left, top+i*lineheight, textDyn[i], c, style);
+			font->drawTextPx(left, top+i*lineheight, textDyn[i], c, style);
 	}
 	else
 	{
@@ -486,13 +490,13 @@ void GuiText::Draw()
 
 			int len = textlen;
 
-			while(len > 0 && fontSystem[currentSize]->getWidth(textDyn[0]) > maxWidth)
+			while(len > 0 && font->getWidth(textDyn[0]) > maxWidth)
 				textDyn[0][--len] = 0;
 		}
 
 		if(textScroll == SCROLL_HORIZONTAL)
 		{
-			if(fontSystem[currentSize]->getWidth(text) > maxWidth && (FrameTimer % textScrollDelay == 0))
+			if(font->getWidth(text) > maxWidth && (FrameTimer % textScrollDelay == 0))
 			{
 				if(textScrollInitialDelay)
 				{
@@ -518,22 +522,22 @@ void GuiText::Draw()
 						dynlen += 2;
 					}
 
-					if(fontSystem[currentSize]->getWidth(textDyn[0]) > maxWidth)
+					if(font->getWidth(textDyn[0]) > maxWidth)
 					{
-						while(dynlen > 0 && fontSystem[currentSize]->getWidth(textDyn[0]) > maxWidth)
+						while(dynlen > 0 && font->getWidth(textDyn[0]) > maxWidth)
 							textDyn[0][--dynlen] = 0;
 					}
 					else
 					{
 						int i = 0;
 
-						while(fontSystem[currentSize]->getWidth(textDyn[0]) < maxWidth && dynlen+1 < textlen)
+						while(font->getWidth(textDyn[0]) < maxWidth && dynlen+1 < textlen)
 						{
 							textDyn[0][dynlen] = text[i++];
 							textDyn[0][++dynlen] = 0;
 						}
 
-						if(fontSystem[currentSize]->getWidth(textDyn[0]) > maxWidth)
+						if(font->getWidth(textDyn[0]) > maxWidth)
 							textDyn[0][dynlen-2] = 0;
 						else
 							textDyn[0][dynlen-1] = 0;
@@ -541,7 +545,7 @@ void GuiText::Draw()
 				}
 			}
 		}
-		fontSystem[currentSize]->drawTextPx(this->GetLeftPx(), this->GetTop(), textDyn[0], c, style);
+		font->drawTextPx(this->GetLeftPx(), this->GetTop(), textDyn[0], c, style);
 	}
 	this->UpdateEffects();
 }
