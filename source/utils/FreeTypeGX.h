@@ -27,6 +27,7 @@
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include FT_BITMAP_H
+#include FT_OUTLINE_H
 
 #include <malloc.h>
 #include <string.h>
@@ -55,6 +56,7 @@ typedef struct ftgxCharData_ {
 
 	int16_t lsbDelta;			/**< How far fitting to the pixels moved the left edge (1/64 pixel). */
 	int16_t rsbDelta;			/**< ... and the right edge. Used to keep the spacing of letters even. */
+	int32_t advance26;			/**< Advance in 1/64 pixel (smooth text keeps the fractions). */
 } ftgxCharData;
 
 /*! \struct ftgxDataOffset_
@@ -72,6 +74,14 @@ typedef struct ftgxCharData_ ftgxCharData;
 typedef struct ftgxDataOffset_ ftgxDataOffset;
 
 #define _TEXT(t) L ## t /**< Unicode helper macro. */
+
+// How letters are shaped (tim51). Plain text has its upright strokes fitted to whole pixels:
+// crisp, for the interface. Smooth text is only fitted up and down, so its curves and
+// diagonals keep their true shape and soft edges, and its letters keep fractions of a
+// pixel between them: for the cover screensaver. Bold thickens the outline itself.
+#define FTGX_LOOK_SMOOTH		1
+#define FTGX_LOOK_BOLD			2
+#define FTGX_LOOKS				4
 
 #define FTGX_NULL				0x0000
 #define FTGX_JUSTIFY_LEFT		0x0001
@@ -130,6 +140,7 @@ class FreeTypeGX {
 		FT_UInt ftPointSize;	/**< Requested size of the rendered font. */
 		bool ftKerningEnabled;	/**< Flag indicating the availability of font kerning data. */
 		uint8_t vertexIndex;	/**< Vertex format descriptor index. */
+		uint8_t look;			/**< FTGX_LOOK_* : how the letters are shaped. */
 		f32 texScale;			/**< Texels per layout unit, across, that these letters were made for (see video.h). */
 		uint32_t compatibilityMode;	/**< Compatibility mode for default tev operations and vertex descriptors. */
 		std::map<wchar_t, ftgxCharData> fontData; /**< Map which holds the glyph data structures for the corresponding characters. */
@@ -154,7 +165,7 @@ class FreeTypeGX {
 		static int spacingFix(int prevRsbDelta, const ftgxCharData *glyph);
 
 	public:
-		FreeTypeGX(FT_UInt pixelSize, uint8_t vertexIndex = GX_VTXFMT1);
+		FreeTypeGX(FT_UInt pixelSize, uint8_t vertexIndex = GX_VTXFMT1, uint8_t look = 0);
 		~FreeTypeGX();
 
 //!Operator overload: new, delete, new[] and delete[]

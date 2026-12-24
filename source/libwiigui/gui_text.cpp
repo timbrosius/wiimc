@@ -17,16 +17,20 @@ static f32 currentGrid = 0;
 
 // The font for a size, made for the grid being drawn on right now (tim48): the usual set,
 // or the one for the 720-pixel screen of the wide-screen screensaver and tiled video.
-static FreeTypeGX *FontNow(int size)
+static FreeTypeGX *FontNow(int size, int look = 0)
 {
 	f32 grid = GridX();
-	FreeTypeGX **set = GridExact() ? fontSystem : fontSystem720;
+	bool exact = GridExact();
+	FreeTypeGX **set = exact ? fontSystem : fontSystem720;
+	look &= FTGX_LOOKS - 1;
+	if(look)
+		set = fontLook[(exact ? 0 : FTGX_LOOKS) + look];
 
 	if(size != currentSize || grid != currentGrid || !set[size])
 	{
 		ChangeFontSize(size);
 		if(!set[size])
-			set[size] = new FreeTypeGX(size);
+			set[size] = new FreeTypeGX(size, GX_VTXFMT1, look);
 		currentSize = size;
 		currentGrid = grid;
 	}
@@ -54,6 +58,7 @@ GuiText::GuiText(const char * t, int s, GXColor c)
 	alpha = c.a;
 	style = FTGX_JUSTIFY_CENTER | FTGX_ALIGN_MIDDLE;
 	maxWidth = 0;
+	look = 0;
 	wrap = false;
 	textDynNum = 0;
 	textScroll = SCROLL_NONE;
@@ -86,6 +91,7 @@ GuiText::GuiText(const char * t)
 	alpha = presetColor.a;
 	style = presetStyle;
 	maxWidth = presetMaxWidth;
+	look = 0;
 	wrap = false;
 	textDynNum = 0;
 	textScroll = SCROLL_NONE;
@@ -273,7 +279,7 @@ int GuiText::GetTextWidth()
 	if(!text)
 		return 0;
 
-	return FontNow(size)->getWidth(text);
+	return FontNow(size, look)->getWidth(text);
 }
 
 void GuiText::SetWrap(bool w, int width)
@@ -400,7 +406,7 @@ void GuiText::Draw()
 	if(newSize > MAX_FONT_SIZE)
 		newSize = MAX_FONT_SIZE;
 
-	FreeTypeGX *font = FontNow(newSize);
+	FreeTypeGX *font = FontNow(newSize, look);
 
 	if(maxWidth == 0)
 	{

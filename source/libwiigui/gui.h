@@ -65,6 +65,7 @@
 using namespace std;
 
 extern FreeTypeGX *fontSystem[];
+extern FreeTypeGX *fontLook[][MAX_FONT_SIZE+1]; // smooth and bold looks (FTGX_LOOK_*)
 extern FreeTypeGX *fontSystem720[]; // the same sizes for the other screen width: 720 on a 4:3 TV (tiled video), 640 on a wide one (the bar over a video played 640 across)
 
 // Tim's build: the light look (see claude/wiimc-design-refresh.md in the project).
@@ -801,6 +802,8 @@ class GuiText : public GuiElement
 		//!Sets the maximum width of the drawn texture image
 		//!\param w Maximum width
 		void SetMaxWidth(int w);
+		//!How the letters are shaped: 0 plain (crisp), or FTGX_LOOK_SMOOTH and FTGX_LOOK_BOLD
+		void SetLook(int l) { look = l; }
 		//!Gets the width of the text when rendered
 		int GetTextWidth();
 		//!Enables/disables text scrolling
@@ -833,6 +836,7 @@ class GuiText : public GuiElement
 		char * origText; //!< Original text data (English)
 		int size; //!< Font size
 		int maxWidth; //!< Maximum width of the generated text object (for text wrapping)
+		int look; //!< FTGX_LOOK_* : plain (0), smooth, bold
 		int textScroll; //!< Scrolling toggle
 		int textScrollPos; //!< Current starting index of text string for scrolling
 		int textScrollInitialDelay; //!< Delay to wait before starting to scroll

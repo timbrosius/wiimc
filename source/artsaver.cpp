@@ -825,7 +825,10 @@ void GuiArtSaver::LayoutText()
 	if(maxW > 470) maxW = 470;
 
 	static char tl[3][256], al[2][256], bl[2][256];
+	// tim51: smooth letters here, and a title whose outline is thickened (it was drawn twice, a pixel apart)
+	measure->SetLook(FTGX_LOOK_SMOOTH | FTGX_LOOK_BOLD);
 	int nt = Wrap(measure, title, TITLE_SIZE, maxW, 3, tl);
+	measure->SetLook(FTGX_LOOK_SMOOTH);
 	int na = artist[0] ? Wrap(measure, artist, ARTIST_SIZE, maxW, 2, al) : 0;
 	int nb = album[0] ? Wrap(measure, album, INFO_SIZE, maxW, 2, bl) : 0;
 	bool hasInfo = nb > 0 || year[0];
@@ -834,7 +837,7 @@ void GuiArtSaver::LayoutText()
 	if(na) total += na * LineHeight(ARTIST_SIZE);
 	if(hasInfo) total += LineHeight(INFO_SIZE) + nb * LineHeight(INFO_SIZE) + (year[0] ? LineHeight(INFO_SIZE) : 0);
 
-	int y = screenheight - 44 - total;
+	int y = screenheight - 44 - total - 2; // the title 2 higher: thicker letters want a little more room beneath
 	GXColor white = {255, 255, 255, 255};
 	GXColor light = {210, 210, 210, 255};
 	GXColor grey = {178, 178, 178, 255};
@@ -844,10 +847,12 @@ void GuiArtSaver::LayoutText()
 			GuiText *t = new GuiText(str, sz, col); \
 			t->SetAlignment(ALIGN_LEFT, ALIGN_TOP); \
 			t->SetParent(this); \
+			t->SetLook(isBold ? (FTGX_LOOK_SMOOTH | FTGX_LOOK_BOLD) : FTGX_LOOK_SMOOTH); \
 			lines[numLines].text = t; lines[numLines].x = x; lines[numLines].y = y; \
 			lines[numLines].bold = isBold; lines[numLines].color = col; numLines++; }
 
 	for(int i = 0; i < nt; i++) { ADD_LINE(tl[i], TITLE_SIZE, white, true); y += LineHeight(TITLE_SIZE); }
+	y += 2;
 	for(int i = 0; i < na; i++) { ADD_LINE(al[i], ARTIST_SIZE, light, false); y += LineHeight(ARTIST_SIZE); }
 	if(hasInfo)
 	{
@@ -874,11 +879,6 @@ void GuiArtSaver::DrawText(u8 a)
 		t->SetAlpha(a);
 		t->SetPosition(lines[i].x, lines[i].y);
 		t->Draw();
-		if(lines[i].bold)
-		{
-			t->SetPosition(lines[i].x + 1, lines[i].y);
-			t->Draw();
-		}
 	}
 	if(dividerY >= 0)
 		Menu_DrawGradient(dividerX, dividerY, 34, 2, Col(120, 120, 120, a), Col(120, 120, 120, a));
