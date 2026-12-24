@@ -27,6 +27,7 @@
 //#define ft_memalign memalign
 
 #include "mem2_manager.h"
+#include "../video.h"
 #define ft_malloc(x) mem2_malloc(x,MEM2_OTHER)
 #define ft_free(x) mem2_free(x,MEM2_OTHER)
 #define ft_memalign(x,y) mem2_memalign(x,y,MEM2_OTHER)
@@ -106,9 +107,17 @@ void DeinitFreeType()
 	ftLibrary = NULL;
 }
 
+// The pixel grid (tim47, see video.h). On a wide screen a real pixel is a third wider
+// than it is tall, so the letters are made three quarters as wide: FreeType shapes them
+// (and fits their upright strokes) to the pixels the TV really gets, and they are drawn
+// texel for pixel. All widths below are in texels (real pixels, but for the moments
+// the screen is 720 across: see GridExact in video.h) unless they say units.
 void ChangeFontSize(FT_UInt pixelSize)
 {
-	FT_Set_Pixel_Sizes(ftFace, 0, pixelSize);
+	if(gridTex == 1.0f)
+		FT_Set_Pixel_Sizes(ftFace, 0, pixelSize);
+	else
+		FT_Set_Char_Size(ftFace, (FT_F26Dot6)(pixelSize * 64 * gridTex + 0.5f), pixelSize * 64, 72, 72);
 }
 
 void ClearFontData()
@@ -222,7 +231,7 @@ void FreeTypeGX::operator delete[](void *p)
 void FreeTypeGX::setVertexFormat(uint8_t vertexIndex)
 {
 	this->vertexIndex = vertexIndex;
-	GX_SetVtxAttrFmt(this->vertexIndex, GX_VA_POS, GX_POS_XY, GX_S16, 0);
+	GX_SetVtxAttrFmt(this->vertexIndex, GX_VA_POS, GX_POS_XY, GX_F32, 0); // was whole numbers; a pixel edge is a fraction of a unit
 	GX_SetVtxAttrFmt(this->vertexIndex, GX_VA_TEX0, GX_TEX_ST, GX_F32, 0);
 	GX_SetVtxAttrFmt(this->vertexIndex, GX_VA_CLR0, GX_CLR_RGBA, GX_RGBA8, 0);
 }
@@ -345,7 +354,10 @@ ftgxCharData *FreeTypeGX::cacheGlyphData(wchar_t charCode)
 
 			this->fontData[charCode] = (ftgxCharData){
 				ftSlot->bitmap_left,
-				ftSlot->advance.x >> 6,
+				// On the pixel grid a letter takes its natural width to the nearest pixel. (The fitted
+				// width FreeType gives is a pixel too wide for many letters at these small sizes,
+				// which spreads small text out.) A 4:3 screen keeps what it had.
+				(uint16_t)(gridTex == 1.0f ? ftSlot->advance.x >> 6 : (ftSlot->linearHoriAdvance + 32768) >> 16),
 				gIndex,
 				textureWidth,
 				textureHeight,
@@ -493,24 +505,41 @@ int16_t FreeTypeGX::getStyleOffsetHeight(ftgxDataOffset *offset, uint16_t format
  */
 uint16_t FreeTypeGX::drawText(int16_t x, int16_t y, wchar_t *text, GXColor color, uint16_t textStyle)
 {
-	uint16_t x_pos = x, printed = 0;
-	uint16_t x_offset = 0, y_offset = 0;
+	return this->drawTextPx(GridPxF(x), y, text, color, textStyle);
+}
+
+uint16_t FreeTypeGX::drawTextPx(f32 xPx, int16_t y, wchar_t *text, GXColor color, uint16_t textStyle)
+{
+	uint16_t printed = 0;
+	uint16_t y_offset = 0;
 	GXTexObj glyphTexture;
 	FT_Vector pairDelta;
 	ftgxDataOffset offset;
-	
+
 	if(!text)
 		return 0;
 
-	if(textStyle & FTGX_JUSTIFY_MASK)
-	{
-		x_offset = this->getStyleOffsetWidth(this->getWidth(text), textStyle);
-	}
+	bool exact = GridExact();
+	if(!exact)
+		xPx = GridUnits(xPx) * gridTex; // from real pixels to texels (the same thing unless the screen is 720 across)
+
+	int widthPx = 0;
+	if(textStyle & (FTGX_JUSTIFY_MASK | FTGX_STYLE_MASK))
+		widthPx = this->getWidthPx(text);
+
+	if(textStyle & FTGX_JUSTIFY_CENTER)
+		xPx -= widthPx * 0.5f;
+	else if(textStyle & FTGX_JUSTIFY_RIGHT)
+		xPx -= widthPx;
+
 	if(textStyle & FTGX_ALIGN_MASK)
 	{
 		this->getOffset(text, &offset);
 		y_offset = this->getStyleOffsetHeight(&offset, textStyle);
 	}
+
+	int startPx = (int)floorf(xPx + 0.5f); // the line starts on a pixel (texel) edge
+	int x_pos = startPx;
 
 	int i = 0;
 	while (text[i])
@@ -534,7 +563,9 @@ uint16_t FreeTypeGX::drawText(int16_t x, int16_t y, wchar_t *text, GXColor color
 			}
 
 			GX_InitTexObj(&glyphTexture, glyphData->glyphDataTexture, glyphData->textureWidth, glyphData->textureHeight, GX_TF_RGBA8, GX_CLAMP, GX_CLAMP, GX_FALSE);
-			this->copyTextureToFramebuffer(&glyphTexture, glyphData->textureWidth, glyphData->textureHeight, x_pos + glyphData->renderOffsetX + x_offset, y - glyphData->renderOffsetY + y_offset, color);
+			if(exact)
+				GX_InitTexObjFilterMode(&glyphTexture, GX_NEAR, GX_NEAR); // texel for pixel
+			this->copyTextureToFramebuffer(&glyphTexture, TexUnits(glyphData->textureWidth), glyphData->textureHeight, TexUnits(x_pos + glyphData->renderOffsetX), y - glyphData->renderOffsetY + y_offset, color);
 
 			x_pos += glyphData->glyphAdvanceX;
 			++printed;
@@ -545,21 +576,18 @@ uint16_t FreeTypeGX::drawText(int16_t x, int16_t y, wchar_t *text, GXColor color
 	if(textStyle & FTGX_STYLE_MASK)
 	{
 		this->getOffset(text, &offset);
-		this->drawTextFeature(x + x_offset, y + y_offset, this->getWidth(text), &offset, textStyle, color);
+		this->drawTextFeature(TexUnits(startPx), y + y_offset, TexUnits(widthPx), &offset, textStyle, color);
 	}
 
 	return printed;
 }
 
-/**
- * \overload
- */
 uint16_t FreeTypeGX::drawText(int16_t x, int16_t y, wchar_t const *text, GXColor color, uint16_t textStyle)
 {
 	return this->drawText(x, y, (wchar_t *)text, color, textStyle);
 }
 
-void FreeTypeGX::drawTextFeature(int16_t x, int16_t y, uint16_t width, ftgxDataOffset *offsetData, uint16_t format, GXColor color)
+void FreeTypeGX::drawTextFeature(f32 x, int16_t y, f32 width, ftgxDataOffset *offsetData, uint16_t format, GXColor color)
 {
 	uint16_t featureHeight = this->ftPointSize >> 4 > 0 ? this->ftPointSize >> 4 : 1;
 
@@ -579,9 +607,16 @@ void FreeTypeGX::drawTextFeature(int16_t x, int16_t y, uint16_t width, ftgxDataO
  * @param text	NULL terminated string to calculate.
  * @return The width of the text string in pixels.
  */
+// The room a line takes in the layout, in units (rounded up).
 uint16_t FreeTypeGX::getWidth(wchar_t *text)
 {
-	uint16_t strWidth = 0;
+	return (uint16_t)ceilf(TexUnits(this->getWidthPx(text)) - 0.01f);
+}
+
+// The same in real pixels.
+int FreeTypeGX::getWidthPx(wchar_t *text)
+{
+	int strWidth = 0;
 	FT_Vector pairDelta;
 
 	int i = 0;
@@ -703,7 +738,7 @@ void FreeTypeGX::getOffset(wchar_t const *text, ftgxDataOffset* offset)
  * @param screenY	The screen Y coordinate at which to output the rendered texture.
  * @param color	Color to apply to the texture.
  */
-void FreeTypeGX::copyTextureToFramebuffer(GXTexObj *texObj, f32 texWidth, f32 texHeight, int16_t screenX, int16_t screenY, GXColor color)
+void FreeTypeGX::copyTextureToFramebuffer(GXTexObj *texObj, f32 texWidth, f32 texHeight, f32 screenX, int16_t screenY, GXColor color)
 {
 	GX_LoadTexObj(texObj, GX_TEXMAP0);
 	GX_InvalidateTexAll();
@@ -712,19 +747,19 @@ void FreeTypeGX::copyTextureToFramebuffer(GXTexObj *texObj, f32 texWidth, f32 te
 	GX_SetVtxDesc (GX_VA_TEX0, GX_DIRECT);
 
 	GX_Begin(GX_QUADS, this->vertexIndex, 4);
-	GX_Position2s16(screenX, screenY);
+	GX_Position2f32(screenX, screenY);
 	GX_Color4u8(color.r, color.g, color.b, color.a);
 	GX_TexCoord2f32(0.0f, 0.0f);
 
-	GX_Position2s16(texWidth + screenX, screenY);
+	GX_Position2f32(texWidth + screenX, screenY);
 	GX_Color4u8(color.r, color.g, color.b, color.a);
 	GX_TexCoord2f32(1.0f, 0.0f);
 
-	GX_Position2s16(texWidth + screenX, texHeight + screenY);
+	GX_Position2f32(texWidth + screenX, texHeight + screenY);
 	GX_Color4u8(color.r, color.g, color.b, color.a);
 	GX_TexCoord2f32(1.0f, 1.0f);
 
-	GX_Position2s16(screenX, texHeight + screenY);
+	GX_Position2f32(screenX, texHeight + screenY);
 	GX_Color4u8(color.r, color.g, color.b, color.a);
 	GX_TexCoord2f32(0.0f, 1.0f);
 	GX_End();
@@ -743,22 +778,22 @@ void FreeTypeGX::copyTextureToFramebuffer(GXTexObj *texObj, f32 texWidth, f32 te
  * @param screenY	The screen Y coordinate at which to output the quad.
  * @param color	Color to apply to the texture.
  */
-void FreeTypeGX::copyFeatureToFramebuffer(f32 featureWidth, f32 featureHeight, int16_t screenX, int16_t screenY, GXColor color)
+void FreeTypeGX::copyFeatureToFramebuffer(f32 featureWidth, f32 featureHeight, f32 screenX, int16_t screenY, GXColor color)
 {
 	GX_SetTevOp (GX_TEVSTAGE0, GX_PASSCLR);
 	GX_SetVtxDesc (GX_VA_TEX0, GX_NONE);
 
 	GX_Begin(GX_QUADS, this->vertexIndex, 4);
-	GX_Position2s16(screenX, screenY);
+	GX_Position2f32(screenX, screenY);
 	GX_Color4u8(color.r, color.g, color.b, color.a);
 
-	GX_Position2s16(featureWidth + screenX, screenY);
+	GX_Position2f32(featureWidth + screenX, screenY);
 	GX_Color4u8(color.r, color.g, color.b, color.a);
 
-	GX_Position2s16(featureWidth + screenX, featureHeight + screenY);
+	GX_Position2f32(featureWidth + screenX, featureHeight + screenY);
 	GX_Color4u8(color.r, color.g, color.b, color.a);
 
-	GX_Position2s16(screenX, featureHeight + screenY);
+	GX_Position2f32(screenX, featureHeight + screenY);
 	GX_Color4u8(color.r, color.g, color.b, color.a);
 	GX_End();
 

@@ -140,6 +140,38 @@ int GuiElement::GetLeft()
 	return x + xoffset;
 }
 
+f32 GuiElement::GetLeftPx()
+{
+	f32 pWidth = 0;
+	f32 pLeft = 0;
+
+	if(parentElement)
+	{
+		pWidth = GridPxF(parentElement->GetWidth());
+		pLeft = floorf(parentElement->GetLeftPx() + 0.5f); // the parent sits on a pixel edge
+	}
+
+	if(effects & (EFFECT_SLIDE_IN | EFFECT_SLIDE_OUT))
+		pLeft += GridPx(xoffsetDyn);
+
+	f32 w = GridPxF(width);
+	f32 x = pLeft;
+
+	switch(alignmentHor)
+	{
+		case ALIGN_LEFT:
+			break;
+		case ALIGN_CENTRE:
+			x = pLeft + pWidth/2.0f - (w*xscale)/2.0f;
+			break;
+		case ALIGN_RIGHT:
+			x = pLeft + pWidth - w*xscale;
+			break;
+	}
+	x += (w*(xscale - 1))/2.0f; // correct offset for scaled images
+	return x + GridPxF(xoffset);
+}
+
 int GuiElement::GetTop()
 {
 	int y = 0;

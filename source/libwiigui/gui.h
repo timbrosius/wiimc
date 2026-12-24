@@ -316,6 +316,10 @@ class GuiElement
 		//!Considers horizontal alignment, x offset, width, and parent element's GetLeft() / GetWidth() values
 		//!\return left coordinate
 		int GetLeft();
+		//!The same in real pixels (see the pixel grid in video.h). Each parent sits on a
+		//!pixel edge, so a piece keeps the same place inside its parent wherever the parent is.
+		//!\return left edge in pixels; round it to place something on the grid
+		f32 GetLeftPx();
 		//!Gets the current topmost coordinate of the element
 		//!Considers vertical alignment, y offset, height, and parent element's GetTop() / GetHeight() values
 		//!\return top coordinate
@@ -645,12 +649,18 @@ class GuiImageData
 		//!Gets the image width
 		//!\return image width
 		int GetWidth();
+		//!Width of the texture in texels when the picture was made for the pixel grid
+		//!(one texel is one real pixel), else 0. GetWidth() stays the room it takes in the layout.
+		int GetTexWidth();
 		//!Gets the image height
 		//!\return image height
 		int GetHeight();
 		//!Gets the image texture format
 		//!\return texture format
 		u8 GetFormat();
+		//!Draws the picture with its left top corner at x, y (layout units), unscaled.
+		//!Use this, not Menu_DrawImg with GetImage(): the texture may be one made for the pixel grid.
+		void Draw(f32 x, f32 y, u8 alpha = 255);
 	protected:
 		void LoadPNG(const u8 *i); //!< Load a PNG
 		//void LoadBMP(const u8 *i, int s); //!< Load a BMP
@@ -658,6 +668,7 @@ class GuiImageData
 		//void LoadGIF(const u8 *i, int s); //!< Load a GIF
 		u8 * data; //!< Image data
 		u8 format; //!< Texture format
+		int texwidth; //!< Texels across when made for the pixel grid, else 0
 		int height; //!< Height of image
 		int width; //!< Width of image
 };
@@ -714,6 +725,8 @@ class GuiImage : public GuiElement
 		//!\param w Width
 		//!\param h Height
 		void SetImage(u8 * img, int w, int h);
+		//!\overload A texture made for the pixel grid: w is its room in the layout, texW its texels across
+		void SetImage(u8 * img, int w, int h, int texW);
 		//!Gets the pixel color at the specified coordinates of the image
 		//!\param x X coordinate
 		//!\param y Y coordinate
@@ -739,6 +752,7 @@ class GuiImage : public GuiElement
 		int tile; //!< Number of times to draw (tile) the image horizontally
 		int tileVertical; //!< Number of times to draw (tile) the image vertically
 		int stripe; //!< Alpha value (0-255) to apply a stripe effect to the texture
+		int texw; //!< Texels across when the texture was made for the pixel grid, else 0
 };
 
 //!Display, manage, and manipulate text in the GUI

@@ -87,7 +87,7 @@ static GuiImageData *arrowRightSmall = NULL;
 static GuiImageData *pointer[4] = { NULL, NULL, NULL, NULL };
 static const u8 *pointerImg[4] = { NULL, NULL, NULL, NULL };
 static const u8 *pointerGrabImg[4] = { NULL, NULL, NULL, NULL };
-static GuiImageData *throbber = NULL;
+static GuiImageData *throbber[16]; // the loading circle, a sixteenth of a turn on in each
 static GuiImageData *progressLeft = NULL;
 static GuiImageData *progressMid = NULL;
 static GuiImageData *progressRight = NULL;
@@ -2246,7 +2246,7 @@ ProgressWindow(char *title, char *msg)
 	progressRightImg.SetPosition(-baroffset, 40);
 	progressRightImg.SetVisible(false);
 
-	GuiImage throbberImg(throbber);
+	GuiImage throbberImg(throbber[0]);
 	throbberImg.SetAlignment(ALIGN_CENTRE, ALIGN_MIDDLE);
 	throbberImg.SetPosition(0, 40);
 
@@ -2319,7 +2319,6 @@ ProgressWindow(char *title, char *msg)
 	mainWindow->Append(&promptWindow);
 	ResumeGui();
 
-	float angle = 0;
 	u32 count = 0;
 	float done = 0;
 	int tile = 0;
@@ -2365,13 +2364,9 @@ ProgressWindow(char *title, char *msg)
 		}
 		else if(showProgress == 2)
 		{
-			if(count % 5 == 0)
-			{
-				angle+=45.0f;
-				if(angle >= 360.0f)
-					angle = 0;
-				throbberImg.SetAngle(angle);
-			}
+			// the next picture of the circle every 50 ms (this loop comes round every 20 ms):
+			// one turn in 0.8 s, as before, in 16 steps where it was 8
+			throbberImg.SetImage(throbber[(count * 2 / 5) % 16]);
 			++count;
 		}
 	}
@@ -8666,7 +8661,11 @@ static void SetupGui()
 	trigMinus->SetButtonOnlyTrigger(-1, WPAD_BUTTON_MINUS | WPAD_CLASSIC_BUTTON_MINUS, PAD_BUTTON_X, CTR_BUTTON_X);
 
 	// images
-	throbber = new GuiImageData(throbber_png);
+	static const u8 *const throbberPng[16] = { throbber_png, throbber_1_png, throbber_2_png, throbber_3_png,
+		throbber_4_png, throbber_5_png, throbber_6_png, throbber_7_png, throbber_8_png, throbber_9_png,
+		throbber_10_png, throbber_11_png, throbber_12_png, throbber_13_png, throbber_14_png, throbber_15_png };
+	for(int i = 0; i < 16; i++)
+		throbber[i] = new GuiImageData(throbberPng[i]);
 	progressLeft = new GuiImageData(progressbar_left_png);
 	progressMid = new GuiImageData(progressbar_mid_png);
 	progressRight = new GuiImageData(progressbar_right_png);
@@ -9125,7 +9124,7 @@ static void SetupGui()
 
 	videoImg = new GuiImage();
 	videoImg->SetImage(videoScreenshot, vmode->fbWidth, vmode->viHeight);
-	videoImg->SetScaleX(screenwidth/(float)vmode->fbWidth);
+	videoImg->SetScaleX(1.0f/gridTex); // the paused picture is 640 real pixels: exactly the width of the screen
 	videoImg->SetVisible(false);
 	menuWindow->Append(videoImg);
 

@@ -111,7 +111,10 @@ add('actionbar_shuffle', 32, 32, '<path d="M6 10.5h3.5c6.5 0 6.5 11 13 11H26M22.
 add('tooltip_left', 8, 24, '<path d="M8 0H7a7 7 0 0 0-7 7v10a7 7 0 0 0 7 7h1z" fill="%s"/>' % T)
 add('tooltip_tile', 4, 24, '<rect width="4" height="24" fill="%s"/>' % T, False)
 add('tooltip_right', 8, 24, '<path d="M0 0h1a7 7 0 0 1 7 7v10a7 7 0 0 1-7 7H0z" fill="%s"/>' % T)
-add('throbber', 48, 48, '<circle cx="24" cy="24" r="17" fill="none" stroke="#D0D6DC" stroke-width="5"/><path d="M24 7a17 17 0 0 1 17 17" fill="none" stroke="%s" stroke-width="5" stroke-linecap="round"/>' % BLUE)
+# The loading circle: 16 pictures, the arc a sixteenth of a turn further on in each. WiiMC
+# shows them in turn. (It used to turn one picture on the Wii, which left ragged edges.)
+for k in range(16):
+    add('throbber' + ('_%d' % k if k else ''), 48, 48, '<circle cx="24" cy="24" r="17" fill="none" stroke="#D0D6DC" stroke-width="5"/><path transform="rotate(%s 24 24)" d="M24 7a17 17 0 0 1 17 17" fill="none" stroke="%s" stroke-width="5" stroke-linecap="round"/>' % (k * 22.5, BLUE))
 add('screen_position', 68, 64, '<circle cx="34" cy="32" r="4" fill="%s"/><path d="M26 16l8-8 8 8M26 48l8 8 8-8M18 24l-8 8 8 8M50 24l8 8-8 8" %s stroke-width="3.2"/>' % (T, S))
 add('logo', 152, 32, '<text x="76" y="26" text-anchor="middle" font-family="NunitoLogo" font-size="30"><tspan fill="%s">Wii</tspan><tspan fill="%s">MC</tspan></text>' % (T, BT))
 add('logo_large', 348, 72, '<text x="174" y="58" text-anchor="middle" font-family="NunitoLogo" font-size="68"><tspan fill="#fff">Wii</tspan><tspan fill="%s">MC</tspan></text>' % BLUE)
@@ -171,7 +174,8 @@ add('scroll_thumb', 24, 48, '<rect x="1" width="22" height="48" rx="6" fill="%s"
 add('scroll_thumb_over', 24, 48, '<rect x="1" width="22" height="48" rx="6" fill="%s"/>' % BT)
 
 # ---- the grey bar along the bottom (rounded top corners), and its controls
-add('bar', 856, 100, '<path d="M0 100V28a28 28 0 0 1 28-28h800a28 28 0 0 1 28 28v72z" fill="#B4BBC3"/><path d="M0 100V30a28 28 0 0 1 28-28h800a28 28 0 0 1 28 28v70z" fill="%s"/>' % BAR)
+# 800 across: the Wii's loader shrinks anything wider than 800 (it had been drawn 856 wide and shrunk, roughly)
+add('bar', 800, 100, '<path d="M0 100V28a28 28 0 0 1 28-28h744a28 28 0 0 1 28 28v72z" fill="#B4BBC3"/><path d="M0 100V30a28 28 0 0 1 28-28h744a28 28 0 0 1 28 28v70z" fill="%s"/>' % BAR)
 BT_TXT = 'text-anchor="middle" font-family="NunitoLogo" fill="#fff"'
 BADGES = {
  'a': '<circle cx="25" cy="26" r="12" fill="%s"/><text x="25" y="31.2" font-size="15" %s>A</text>' % (T, BT_TXT),
@@ -250,20 +254,75 @@ for d in ('up', 'down'):
 add('pv_corner_l', 28, 28, '<path d="M0 28A28 28 0 0 1 28 0v28z" fill="#0A1768"/>')
 add('pv_corner_r', 28, 28, '<path d="M28 28A28 28 0 0 0 0 0v28z" fill="#0A1768"/>')
 
+# =====================================================================================
+# The wide-screen set (tim47). The Wii draws 640 real pixels across, and a wide screen
+# stretches them: the interface is laid out 854 units across, so a unit is 0.75 of a real
+# pixel. Every picture is therefore drawn a second time straight onto those pixels, three
+# quarters as wide, so its edges are anti-aliased against the pixels the TV really gets.
+# They go to <OUT>_w as w_<name>.png, padded on the right with clear columns to a multiple
+# of 4 (textures need that), and WiiMC draws them texel for pixel.
+# =====================================================================================
+WIDE = OUT.rstrip('/') + '_w'
+ALLPNG = sorted(n for n in A if not n.endswith('.jpg'))
+
 # with a second argument: only the images whose names start with it
 if len(sys.argv) > 2:
     A = {k: v for k, v in A.items() if k.startswith(sys.argv[2])}
 
-os.makedirs(OUT, exist_ok=True)
-for name, (w, h, body, alpha) in A.items():
-    svg = '<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">%s%s</svg>' % (w, h, w, h, DEFS, body)
+def render(svg, w, h):
     open('/tmp/a.svg', 'w').write(svg)
     subprocess.run(['rsvg-convert', '-w', str(w), '-h', str(h), '/tmp/a.svg', '-o', '/tmp/a.png'], check=True)
-    im = Image.open('/tmp/a.png').convert('RGBA'); assert im.size == (w, h), (name, im.size)
+    im = Image.open('/tmp/a.png').convert('RGBA'); assert im.size == (w, h), (im.size, w, h)
+    return im
+
+os.makedirs(OUT, exist_ok=True); os.makedirs(WIDE, exist_ok=True)
+for name, (w, h, body, alpha) in A.items():
+    assert w % 4 == 0 and h % 4 == 0 and w <= 800 and h <= 800, name     # the Wii's loader cuts anything else down to a multiple of 4, and shrinks anything over 800
+    im = render('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">%s%s</svg>' % (w, h, w, h, DEFS, body), w, h)
     if name.endswith('.jpg'):
         im.convert('RGB').save(os.path.join(OUT, name), 'JPEG', quality=95, subsampling=0, progressive=False)
+        continue
     elif not alpha:
         bgc = Image.new('RGB', (w, h), (255, 255, 255)); bgc.paste(im, mask=im.split()[3]); bgc.save(os.path.join(OUT, name + '.png'), optimize=True)
     else:
         im.save(os.path.join(OUT, name + '.png'), optimize=True)
-print(len(A), 'images written to', OUT)
+    cw = w * 3 // 4; tw = (cw + 3) // 4 * 4     # real pixels the picture takes; texture width
+    im = render('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">%s<g transform="scale(0.75,1)">%s</g></svg>' % (tw, h, tw, h, DEFS, body), tw, h)
+    if tw > cw:      # nothing may spill into the padding (blurs do)
+        im.paste((0, 0, 0, 0), (cw, 0, tw, h))
+    if not alpha and tw == cw:
+        bgc = Image.new('RGB', (tw, h), (255, 255, 255)); bgc.paste(im, mask=im.split()[3]); bgc.save(os.path.join(WIDE, 'w_' + name + '.png'), optimize=True)
+    else:
+        if not alpha:     # opaque picture with padding: opaque where the picture is, clear in the padding
+            bgc = Image.new('RGBA', (tw, h), (0, 0, 0, 0)); flat = Image.new('RGB', (cw, h), (255, 255, 255)); part = im.crop((0, 0, cw, h)); flat.paste(part, mask=part.split()[3]); bgc.paste(flat, (0, 0)); im = bgc
+        im.save(os.path.join(WIDE, 'w_' + name + '.png'), optimize=True)
+print(len(A), 'images written to', OUT, 'and', WIDE)
+
+# the list WiiMC uses to find the wide picture that goes with an ordinary one
+SRC = os.path.dirname(OUT.rstrip('/'))
+open(os.path.join(SRC, 'wideimages.h'), 'w').write('''// Written by tools/skin/gen.py. Do not edit.
+#ifndef _WIDEIMAGES_H_
+#define _WIDEIMAGES_H_
+
+#include <gccore.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+// The picture drawn for a wide screen's real pixels (three quarters as wide, see
+// tools/skin/gen.py) that goes with an ordinary skin picture, or NULL if it has none.
+const u8 *WideImageFor(const u8 *png);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif
+''')
+with open(os.path.join(SRC, 'wideimages.cpp'), 'w') as f:
+    f.write('// Written by tools/skin/gen.py. Do not edit.\n#include <gccore.h>\n#include "filelist.h"\n#include "wideimages.h"\n\n')
+    for n in ALLPNG: f.write('#include "w_%s_png.h"\n' % n)
+    f.write('\nstatic const struct { const u8 *plain, *wide; } list[] = {\n')
+    for n in ALLPNG: f.write('\t{ %s_png, w_%s_png },\n' % (n, n))
+    f.write('};\n\nconst u8 *WideImageFor(const u8 *png)\n{\n\tfor(unsigned i = 0; i < sizeof(list)/sizeof(list[0]); i++)\n\t\tif(list[i].plain == png)\n\t\t\treturn list[i].wide;\n\treturn NULL;\n}\n')

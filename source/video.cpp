@@ -41,6 +41,7 @@ GXRModeObj *vmode; // Menu video mode
 u8 * videoScreenshot = NULL;
 int screenheight = 480;
 int screenwidth = 640;
+f32 gridTex = 1.0f; // the pixel grid the pictures and letters are made for (see video.h)
 u32 FrameTimer = 0;
 bool drawGui = false;
 bool pal = false;
@@ -105,7 +106,7 @@ void ResetVideo_Menu()
 	guMtxTransApply (GXmodelView2D, GXmodelView2D, 0.0F, 0.0F, -50.0F);
 	GX_LoadPosMtxImm(GXmodelView2D,GX_PNMTX0);
 
-	guOrtho(p,0,screenheight,0,screenwidth,0,300);
+	guOrtho(p,0,screenheight,0,640/gridTex,0,300); // 853.33 units across on a wide screen: 4 units are exactly 3 pixels
 	GX_LoadProjectionMtx(p, GX_ORTHOGRAPHIC);
 }
 
@@ -239,12 +240,7 @@ void Menu_DrawImg(f32 xpos, f32 ypos, u16 width, u16 height, u8 data[],
 
 	GXTexObj texObj;
 
-	//u8 mipmap = GX_FALSE;
-	//if(width == 600 && height == 600)
-	//	mipmap = GX_TRUE;
-	
 	GX_InitTexObj(&texObj, data, width, height, format, GX_CLAMP, GX_CLAMP, GX_FALSE);
-	//GX_InitTexObjFilterMode(&texObj, GX_NEAR, GX_NEAR);
 	GX_LoadTexObj(&texObj, GX_TEXMAP0);
 	GX_InvalidateTexAll();
 
@@ -290,6 +286,81 @@ void Menu_DrawImg(f32 xpos, f32 ypos, u16 width, u16 height, u8 data[],
 }
 
 /****************************************************************************
+ * Menu_DrawImgT (tim47)
+ *
+ * Draws a picture whose texture was made for the pixel grid: each texel is one
+ * real pixel. width is the room the picture takes in the layout (units);
+ * texWidth is the width of the texture in texels, which is TexPx(width) plus
+ * any clear columns that pad it to a multiple of 4. Unrotated and unscaled, it
+ * is placed on a pixel edge and drawn texel for pixel, with no filtering.
+ ***************************************************************************/
+void Menu_DrawImgT(f32 xpos, f32 ypos, u16 width, u16 height, u16 texWidth, u8 data[],
+	f32 degrees, f32 scaleX, f32 scaleY, u8 alpha, u8 format)
+{
+	if(data == NULL)
+		return;
+
+	if(texWidth%4) texWidth += (4-texWidth%4);
+	if(height%4) height += (4-height%4);
+
+	bool exact = (degrees == 0 && scaleX == 1 && scaleY == 1);
+	if(exact)
+		xpos = GridSnapX(xpos);
+	if(!GridExact())
+		exact = false; // the screen is 720 across just now: the texels do not land on pixels
+
+	GXTexObj texObj;
+	GX_InitTexObj(&texObj, data, texWidth, height, format, GX_CLAMP, GX_CLAMP, GX_FALSE);
+	if(exact)
+		GX_InitTexObjFilterMode(&texObj, GX_NEAR, GX_NEAR);
+	GX_LoadTexObj(&texObj, GX_TEXMAP0);
+	GX_InvalidateTexAll();
+
+	GX_SetTevOp (GX_TEVSTAGE0, GX_MODULATE);
+	GX_SetVtxDesc (GX_VA_TEX0, GX_DIRECT);
+
+	// in units: the picture is centred on half its layout width; the texture
+	// (with its padding) runs on to the right of it
+	f32 hw = width * 0.5f;
+	f32 right = TexUnits(texWidth) - hw;
+	f32 hh = height * 0.5f;
+
+	Mtx m,m1,m2, mv;
+	guMtxIdentity (m1);
+	guMtxScaleApply(m1,m1,scaleX,scaleY,1.0);
+	guVector axis = (guVector) {0 , 0, 1 };
+	guMtxRotAxisDeg (m2, &axis, degrees);
+	guMtxConcat(m2,m1,m);
+
+	guMtxTransApply(m,m, xpos+hw,ypos+hh,0);
+	guMtxConcat (GXmodelView2D, m, mv);
+	GX_LoadPosMtxImm (mv, GX_PNMTX0);
+
+	GX_Begin(GX_QUADS, GX_VTXFMT0,4);
+	GX_Position3f32(-hw, -hh,  0);
+	GX_Color4u8(0xFF,0xFF,0xFF,alpha);
+	GX_TexCoord2f32(0, 0);
+
+	GX_Position3f32(right, -hh,  0);
+	GX_Color4u8(0xFF,0xFF,0xFF,alpha);
+	GX_TexCoord2f32(1, 0);
+
+	GX_Position3f32(right, hh,  0);
+	GX_Color4u8(0xFF,0xFF,0xFF,alpha);
+	GX_TexCoord2f32(1, 1);
+
+	GX_Position3f32(-hw, hh,  0);
+	GX_Color4u8(0xFF,0xFF,0xFF,alpha);
+	GX_TexCoord2f32(0, 1);
+	GX_End();
+
+	GX_LoadPosMtxImm (GXmodelView2D, GX_PNMTX0);
+
+	GX_SetTevOp (GX_TEVSTAGE0, GX_PASSCLR);
+	GX_SetVtxDesc (GX_VA_TEX0, GX_NONE);
+}
+
+/****************************************************************************
  * Menu_DrawRectangle
  *
  * Draws a rectangle at the specified coordinates using GX
@@ -297,7 +368,8 @@ void Menu_DrawImg(f32 xpos, f32 ypos, u16 width, u16 height, u8 data[],
 void Menu_DrawRectangle(f32 x, f32 y, f32 width, f32 height, GXColor color, u8 filled)
 {
 	long n = 4;
-	f32 x2 = x+width;
+	f32 x2 = GridSnapX(x+width); // on pixel edges, so the sides are not half-covered pixels
+	x = GridSnapX(x);
 	f32 y2 = y+height;
 	guVector v[] = {{x,y,0.0f}, {x2,y,0.0f}, {x2,y2,0.0f}, {x,y2,0.0f}, {x,y,0.0f}};
 	u8 fmt = GX_TRIANGLEFAN;
@@ -377,6 +449,10 @@ void Menu_DrawGradient(f32 x, f32 y, f32 w, f32 h, GXColor top, GXColor bottom)
 	GX_SetTevOp (GX_TEVSTAGE0, GX_PASSCLR);
 	GX_SetVtxDesc (GX_VA_TEX0, GX_NONE);
 	GX_LoadPosMtxImm (GXmodelView2D, GX_PNMTX0);
+
+	w = GridSnapX(x+w); // on pixel edges
+	x = GridSnapX(x);
+	w -= x;
 
 	GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
 	GX_Position3f32(x, y, 0);
@@ -789,6 +865,7 @@ InitVideo ()
 	if (CONF_GetAspectRatio() == CONF_ASPECT_16_9) {
 		vmode->viWidth = 711;
 		screenwidth = 854;
+		gridTex = 0.75f;
 	}
 
 	HOffset();

@@ -22,7 +22,7 @@ TARGET		:=	wiimc
 TARGETDIR	:=	executables
 BUILD		:=	build
 SOURCES		:=	source source/libwiigui source/utils source/utils/unzip source/pandora
-DATA		:=	source/images source/lang source/fonts
+DATA		:=	source/images source/images_w source/lang source/fonts
 INCLUDES	:=	source source/mplayer source/bearssl/inc
 
 #---------------------------------------------------------------------------------

@@ -22,6 +22,7 @@ GuiImage::GuiImage()
 	width = 0;
 	height = 0;
 	imageangle = 0;
+	texw = 0;
 	tile = -1;
 	tileVertical = -1;
 	stripe = 0;
@@ -42,6 +43,7 @@ GuiImage::GuiImage(GuiImageData * img)
 		format = img->GetFormat();
 	}
 	imageangle = 0;
+	texw = img ? img->GetTexWidth() : 0;
 	tile = -1;
 	tileVertical = -1;
 	stripe = 0;
@@ -55,6 +57,7 @@ GuiImage::GuiImage(u8 * img, int w, int h)
 	width = w;
 	height = h;
 	imageangle = 0;
+	texw = 0;
 	tile = -1;
 	tileVertical = -1;
 	stripe = 0;
@@ -68,6 +71,7 @@ GuiImage::GuiImage(int w, int h, GXColor c)
 	width = w;
 	height = h;
 	imageangle = 0;
+	texw = 0;
 	tile = -1;
 	tileVertical = -1;
 	stripe = 0;
@@ -145,15 +149,22 @@ u8 * GuiImage::GetImage()
 
 void GuiImage::SetImage(GuiImageData * img)
 {
-	image = NULL;
-	width = 0;
-	height = 0;
+	// set straight to the new picture, never blank in between: the loading circle
+	// changes its picture from another thread while the screen is being drawn
 	if(img)
 	{
-		image = img->GetImage();
 		width = img->GetWidth();
 		height = img->GetHeight();
 		format = img->GetFormat();
+		texw = img->GetTexWidth();
+		image = img->GetImage();
+	}
+	else
+	{
+		image = NULL;
+		width = 0;
+		height = 0;
+		texw = 0;
 	}
 	imgType = IMAGE_DATA;
 }
@@ -169,6 +180,25 @@ void GuiImage::SetImage(u8 * img, int w, int h)
 		image = img;
 		width = w;
 		height = h;
+		imgType = IMAGE_TEXTURE;
+		format = GX_TF_RGBA8;
+	}
+	texw = 0;
+}
+
+void GuiImage::SetImage(u8 * img, int w, int h, int texW)
+{
+	image = NULL;
+	width = 0;
+	height = 0;
+	texw = 0;
+	if(img)
+	{
+		DCFlushRange(img, texW*h*4);
+		image = img;
+		width = w;
+		height = h;
+		texw = texW;
 		imgType = IMAGE_TEXTURE;
 		format = GX_TF_RGBA8;
 	}
@@ -293,11 +323,34 @@ void GuiImage::Draw()
 
 	float currScaleX = this->GetScaleX();
 	float currScaleY = this->GetScaleY();
-	int currLeft = this->GetLeft();
 	int currTop = this->GetTop();
 	int alpha = this->GetAlpha();
 
-	if(tile >= 0)
+	// the left edge in real pixels, on a pixel edge unless the picture is being scaled or turned
+	f32 leftPx = this->GetLeftPx();
+	if(imageangle == 0 && currScaleX == 1 && currScaleY == 1)
+		leftPx = floorf(leftPx + 0.5f);
+	f32 currLeft = GridUnits(leftPx);
+
+	if(texw > 0) // made for the pixel grid: texel for pixel
+	{
+		f32 step = TexUnits(TexPx(width)); // what the picture itself takes; the texture may be padded beyond it
+		if(tile >= 0)
+		{
+			for(int i=0; i<tile; ++i)
+				Menu_DrawImgT(currLeft + step*i, currTop, width, height, texw, image, imageangle, currScaleX, currScaleY, alpha, format);
+		}
+		else if(tileVertical >= 0)
+		{
+			for(int i=0; i<tileVertical; ++i)
+				Menu_DrawImgT(currLeft, currTop+height*i, width, height, texw, image, imageangle, currScaleX, currScaleY, alpha, format);
+		}
+		else
+		{
+			Menu_DrawImgT(currLeft, currTop, width, height, texw, image, imageangle, currScaleX, currScaleY, alpha, format);
+		}
+	}
+	else if(tile >= 0)
 	{
 		for(int i=0; i<tile; ++i)
 		{

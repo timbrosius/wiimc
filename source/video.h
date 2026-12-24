@@ -10,6 +10,7 @@
 #define _VIDEO_H_
 
 #include <ogcsys.h>
+#include <math.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -27,6 +28,7 @@ void StopGX();
 void ResetVideo_Menu();
 void Menu_Render();
 void Menu_DrawImg(f32 xpos, f32 ypos, u16 width, u16 height, u8 data[], f32 degrees, f32 scaleX, f32 scaleY, u8 alphaF, u8 format);
+void Menu_DrawImgT(f32 xpos, f32 ypos, u16 width, u16 height, u16 texWidth, u8 data[], f32 degrees, f32 scaleX, f32 scaleY, u8 alphaF, u8 format);
 void Menu_DrawRectangle(f32 x, f32 y, f32 width, f32 height, GXColor color, u8 filled);
 void Menu_DrawTexRegion(f32 x, f32 y, f32 w, f32 h, u8 data[], u16 texW, u16 texH, u8 format, f32 u0, f32 v0, f32 u1, f32 v1, GXColor top, GXColor bottom);
 void Menu_DrawGradient(f32 x, f32 y, f32 w, f32 h, GXColor top, GXColor bottom);
@@ -39,6 +41,26 @@ void SetInterlace();
 extern GXRModeObj *vmode;
 extern int screenheight;
 extern int screenwidth;
+
+// The pixel grid (tim47). The Wii draws 640 real pixels across. On a wide screen
+// the interface is laid out 854 units across, so one unit is 0.75 of a real pixel
+// (exactly: a step of 4 units is 3 pixels). On a 4:3 screen a unit is a pixel.
+// The skin's pictures and the letters are made for that grid (three quarters as
+// wide on a wide screen) and drawn one texel to one pixel, on pixel edges.
+//
+// gridTex is the grid they are made for; it never changes after start-up. GridX()
+// is the grid being drawn on right now: the same, except while the screen is 720
+// pixels across (the wide-screen screensaver and tiled video draw it in two halves),
+// when the pictures and letters are stretched a little, as everything used to be.
+extern f32 gridTex;                                                  // texels per unit, across: 0.75 or 1
+static inline f32 GridX(void) { return gridTex * vmode->fbWidth * (1.0f/640.0f); } // real pixels per unit, now
+static inline bool GridExact(void) { return vmode->fbWidth == 640; } // texels land on pixels
+static inline int TexPx(f32 units) { return (int)floorf(units * gridTex + 0.5f); } // texels a width takes
+static inline f32 TexUnits(f32 texels) { return texels / gridTex; }  // units a run of texels takes
+static inline f32 GridPxF(f32 units) { return units * GridX(); }     // units to pixels
+static inline int GridPx(f32 units) { return (int)floorf(units * GridX() + 0.5f); } // ... to whole pixels
+static inline f32 GridUnits(f32 px) { return px / GridX(); }         // pixels to units
+static inline f32 GridSnapX(f32 units) { return floorf(units * GridX() + 0.5f) / GridX(); } // onto a pixel edge
 extern u8 * videoScreenshot;
 extern u32 FrameTimer;
 extern bool drawGui;

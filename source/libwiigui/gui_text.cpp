@@ -400,7 +400,7 @@ void GuiText::Draw()
 
 	if(maxWidth == 0)
 	{
-		fontSystem[currentSize]->drawText(this->GetLeft(), this->GetTop(), text, c, style);
+		fontSystem[currentSize]->drawTextPx(this->GetLeftPx(), this->GetTop(), text, c, style);
 		this->UpdateEffects();
 		return;
 	}
@@ -466,11 +466,11 @@ void GuiText::Draw()
 		if(alignmentVert == ALIGN_MIDDLE)
 			voffset = (lineheight >> 1) * (1-textDynNum);
 
-		int left = this->GetLeft();
+		f32 left = this->GetLeftPx();
 		int top  = this->GetTop() + voffset;
 
 		for(int i=0; i < textDynNum; ++i)
-			fontSystem[currentSize]->drawText(left, top+i*lineheight, textDyn[i], c, style);
+			fontSystem[currentSize]->drawTextPx(left, top+i*lineheight, textDyn[i], c, style);
 	}
 	else
 	{
@@ -541,7 +541,7 @@ void GuiText::Draw()
 				}
 			}
 		}
-		fontSystem[currentSize]->drawText(this->GetLeft(), this->GetTop(), textDyn[0], c, style);
+		fontSystem[currentSize]->drawTextPx(this->GetLeftPx(), this->GetTop(), textDyn[0], c, style);
 	}
 	this->UpdateEffects();
 }

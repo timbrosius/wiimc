@@ -580,11 +580,17 @@ u8 * DecodeJPEG(const u8 *src, u32 len, int *width, int *height, u8 *dstPtr)
 
 /****************************************************************************
  * DecodeJPEGSquare (Tim's build, tim46): thumbnails for the Pandora pages
+ *
+ * The middle square of the picture, to show size x size in the layout. tim47:
+ * it is made for the pixel grid (video.h): outW real pixels across by size down
+ * (outW = size on a 4:3 screen, three quarters of it on a wide one), in a texture
+ * texW across (outW rounded up to a multiple of 4; the extra columns are clear).
  ***************************************************************************/
 struct square_out
 {
 	u8 *dst;
 	int size, left, top; // the part of the scaled picture that is kept
+	int outW, texW;
 	int row;
 };
 
@@ -595,9 +601,9 @@ static void square_row(void *data, unsigned char *row, int len)
 	if(y < 0 || y >= o->size)
 		return;
 	const u8 *px = row + o->left * 3;
-	for(int x = 0; x < o->size; x++, px += 3)
+	for(int x = 0; x < o->outW; x++, px += 3)
 	{
-		u32 at = (((y >> 2) << 4) * o->size) + ((x >> 2) << 6) + ((((y & 3) << 2) + (x & 3)) << 1);
+		u32 at = (((y >> 2) << 4) * o->texW) + ((x >> 2) << 6) + ((((y & 3) << 2) + (x & 3)) << 1);
 		o->dst[at] = 255;
 		o->dst[at+1] = px[0];
 		o->dst[at+32] = px[1];
@@ -605,7 +611,7 @@ static void square_row(void *data, unsigned char *row, int len)
 	}
 }
 
-bool DecodeJPEGSquare(const u8 *src, u32 len, int size, u8 *dst)
+bool DecodeJPEGSquare(const u8 *src, u32 len, int size, int outW, int texW, u8 *dst)
 {
 	struct jpeg_decompress_struct cinfo;
 	struct jpeg_error_jump jerr;
@@ -614,7 +620,7 @@ bool DecodeJPEGSquare(const u8 *src, u32 len, int size, u8 *dst)
 	JSAMPROW row_pointer[1];
 	struct square_out out;
 
-	if(!src || !dst || len < 8 || size < 4 || size % 4)
+	if(!src || !dst || len < 8 || size < 4 || size % 4 || outW < 3 || outW > size || texW < outW || texW % 4)
 		return false;
 
 	cinfo.err = jpeg_std_error(&jerr.pub);
@@ -652,13 +658,17 @@ bool DecodeJPEGSquare(const u8 *src, u32 len, int size, u8 *dst)
 	if(sh < size) sh = size;
 	if(cinfo.output_components != 3 || sw > size * 4 || sh > size * 4)
 		ERREXIT(&cinfo, JERR_CONVERSION_NOTIMPL);
+	sw = (sw * outW + size/2) / size; // across, in real pixels
+	if(sw < outW) sw = outW;
 
 	out.dst = dst;
 	out.size = size;
-	out.left = (sw - size) / 2;
+	out.outW = outW;
+	out.texW = texW;
+	out.left = (sw - outW) / 2;
 	out.top = (sh - size) / 2;
 	out.row = 0;
-	memset(dst, 255, size * size * 4);
+	memset(dst, 0, texW * size * 4);
 	rowData = (JSAMPROW)jpg_malloc(w * 3);
 	scaler = scaler_alloc(sw, sh, w, h, 3, square_row, &out);
 	if(!rowData || !scaler)
@@ -673,6 +683,6 @@ bool DecodeJPEGSquare(const u8 *src, u32 len, int size, u8 *dst)
 	jpeg_destroy_decompress(&cinfo);
 	scaler_free(scaler);
 	jpg_free(rowData);
-	DCFlushRange(dst, size * size * 4);
+	DCFlushRange(dst, texW * size * 4);
 	return true;
 }

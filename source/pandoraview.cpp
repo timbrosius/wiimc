@@ -29,9 +29,9 @@
 #define BARCOL  (GXColor){10, 23, 104, 255}
 
 // where things are (854 x 480)
-#define GRID_X 46
+#define GRID_X 44      // 4 units are 3 real pixels on a wide screen: steps that are multiples of 4 stay even
 #define GRID_Y 72
-#define COL_W 146
+#define COL_W 148
 #define ROW_H 157
 #define NAME_W 142
 #define BAR_Y 380
@@ -47,9 +47,14 @@
 #define BIG_Y 76
 #define SIDE_Y 136
 
+// The pictures are made for the pixel grid (video.h): one that shows size x size in the
+// layout is PicW(size) real pixels across by size down, in a texture TexW(size) across.
+static inline int PicW(int size) { return TexPx(size); }
+static inline int TexW(int size) { return (PicW(size) + 3) & ~3; }
+
 static u8 *TexAlloc(int size)
 {
-	return (u8 *)mem2_memalign(32, size * size * 4, MEM2_BROWSER);
+	return (u8 *)mem2_memalign(32, TexW(size) * size * 4, MEM2_BROWSER);
 }
 
 static void TexFree(u8 *p)
@@ -62,40 +67,46 @@ static inline u32 TexAt(int x, int y, int w)
 	return (((y >> 2) << 4) * w) + ((x >> 2) << 6) + ((((y & 3) << 2) + (x & 3)) << 1);
 }
 
-// makes the corners of a size x size picture see-through, rounded with radius r
+// makes the corners of a picture see-through, rounded with radius r (in the layout: the
+// corner is r down and r * gridTex texels across)
 static void RoundCorners(u8 *tex, int size, int r)
 {
+	int pw = PicW(size), tw = TexW(size);
+	float rx = r * gridTex;
+	int nx = (int)ceilf(rx);
 	for(int y = 0; y < r; y++)
-		for(int x = 0; x < r; x++)
+		for(int x = 0; x < nx; x++)
 		{
-			float dx = r - x - 0.5f, dy = r - y - 0.5f;
+			float dx = (rx - x - 0.5f) * r / rx, dy = r - y - 0.5f; // in layout units from the corner's centre
 			float cover = r - sqrtf(dx*dx + dy*dy) + 0.5f;
 			if(cover >= 1) continue;
 			u8 a = cover <= 0 ? 0 : (u8)(cover * 255);
-			tex[TexAt(x, y, size)] = a;
-			tex[TexAt(size-1-x, y, size)] = a;
-			tex[TexAt(x, size-1-y, size)] = a;
-			tex[TexAt(size-1-x, size-1-y, size)] = a;
+			tex[TexAt(x, y, tw)] = a;
+			tex[TexAt(pw-1-x, y, tw)] = a;
+			tex[TexAt(x, size-1-y, tw)] = a;
+			tex[TexAt(pw-1-x, size-1-y, tw)] = a;
 		}
-	DCFlushRange(tex, size * size * 4);
+	DCFlushRange(tex, tw * size * 4);
 }
 
 // a smaller copy of a picture (each pixel the average of the ones it covers)
 static void Shrink(const u8 *src, int from, u8 *dst, int to)
 {
+	int fw = PicW(from), ftw = TexW(from), tw = PicW(to), ttw = TexW(to);
+	memset(dst, 0, ttw * to * 4);
 	for(int y = 0; y < to; y++)
-		for(int x = 0; x < to; x++)
+		for(int x = 0; x < tw; x++)
 		{
-			int x0 = x * from / to, x1 = (x + 1) * from / to;
+			int x0 = x * fw / tw, x1 = (x + 1) * fw / tw;
 			int y0 = y * from / to, y1 = (y + 1) * from / to;
 			int r = 0, g = 0, b = 0, n = 0;
 			for(int yy = y0; yy < y1; yy++)
 				for(int xx = x0; xx < x1; xx++)
 				{
-					u32 o = TexAt(xx, yy, from);
+					u32 o = TexAt(xx, yy, ftw);
 					r += src[o+1]; g += src[o+32]; b += src[o+33]; n++;
 				}
-			u32 o = TexAt(x, y, to);
+			u32 o = TexAt(x, y, ttw);
 			if(!n) n = 1;
 			dst[o] = 255; dst[o+1] = r/n; dst[o+32] = g/n; dst[o+33] = b/n;
 		}
@@ -378,7 +389,7 @@ bool GuiPandoraView::LoadFile(const char *path, int size, int radius, u8 *tex)
 	u8 *buf = (len > 100 && len <= 1024*1024) ? (u8 *)mem2_malloc(len, MEM2_BROWSER) : NULL;
 	if(buf)
 	{
-		if(fread(buf, 1, len, f) == (size_t)len && DecodeJPEGSquare(buf, len, size, tex))
+		if(fread(buf, 1, len, f) == (size_t)len && DecodeJPEGSquare(buf, len, size, PicW(size), TexW(size), tex))
 		{
 			RoundCorners(tex, size, radius);
 			ok = true;
@@ -582,13 +593,13 @@ void GuiPandoraView::DrawBack()
 	{
 		const GXColor faint = {255, 255, 255, 30};
 		float span = h / w;
-		Menu_DrawTexRegion(0, 0, w, h, big[k], PV_BIG, PV_BIG, GX_TF_RGBA8, 0, (1 - span) / 2, 1, (1 + span) / 2, faint, faint);
+		Menu_DrawTexRegion(0, 0, w, h, big[k], PicW(PV_BIG), PV_BIG, GX_TF_RGBA8, 0, (1 - span) / 2, 1, (1 + span) / 2, faint, faint);
 	}
 	if(mode == PV_OPENING)
 		return;
 	const GXColor bar = BARCOL;
-	Menu_DrawImg(0, BAR_Y, 28, 28, cornerL->GetImage(), 0, 1, 1, 255, GX_TF_RGBA8);
-	Menu_DrawImg(w - 28, BAR_Y, 28, 28, cornerR->GetImage(), 0, 1, 1, 255, GX_TF_RGBA8);
+	cornerL->Draw(0, BAR_Y);
+	cornerR->Draw(w - 28, BAR_Y);
 	Menu_DrawGradient(28, BAR_Y, w - 56, 28, bar, bar);
 	Menu_DrawGradient(0, BAR_Y + 28, w, h - BAR_Y - 27, bar, bar);
 }
@@ -596,17 +607,24 @@ void GuiPandoraView::DrawBack()
 // a picture drawn at x, y, drawn x drawn; the plain plate when it isn't ready
 void GuiPandoraView::Pic(u8 *tex, bool ready, int size, int x, int y, int drawn, int a)
 {
-	if(!ready || !tex)
+	const GXColor c = {255, 255, 255, (u8)a};
+	if(!ready || !tex) // the plate, at whatever size
 	{
-		tex = plate->GetImage();
-		size = PV_TILE;
+		if(drawn == PV_TILE)
+			plate->Draw(x, y, a);
+		else
+		{
+			f32 x0 = GridSnapX(x);
+			Menu_DrawTexRegion(x0, y, GridSnapX(x + drawn) - x0, drawn, plate->GetImage(),
+				plate->GetTexWidth() ? PicW(PV_TILE) : PV_TILE, PV_TILE, GX_TF_RGBA8, 0, 0, 1, 1, c, c);
+		}
 	}
-	if(drawn == size)
-		Menu_DrawImg(x, y, size, size, tex, 0, 1, 1, a, GX_TF_RGBA8);
+	else if(drawn == size)
+		Menu_DrawImgT(x, y, size, size, TexW(size), tex, 0, 1, 1, a, GX_TF_RGBA8);
 	else
 	{
-		const GXColor c = {255, 255, 255, (u8)a};
-		Menu_DrawTexRegion(x, y, drawn, drawn, tex, size, size, GX_TF_RGBA8, 0, 0, 1, 1, c, c);
+		f32 x0 = GridSnapX(x);
+		Menu_DrawTexRegion(x0, y, GridSnapX(x + drawn) - x0, drawn, tex, PicW(size), size, GX_TF_RGBA8, 0, 0, 1, 1, c, c);
 	}
 }
 
@@ -615,11 +633,11 @@ void GuiPandoraView::DrawScroll()
 	if(Rows() <= PV_ROWS)
 		return;
 	int x = SCROLL_X;
-	Menu_DrawImg(x, GRID_Y, 32, 32, (hoverArrow < 0 ? upOver : up)->GetImage(), 0, 1, 1, 255, GX_TF_RGBA8);
-	Menu_DrawImg(x, TRACK_Y, 32, TRACK_H, track->GetImage(), 0, 1, 1, 255, GX_TF_RGBA8);
-	Menu_DrawImg(x, TRACK_Y + TRACK_H + 4, 32, 32, (hoverArrow > 0 ? downOver : down)->GetImage(), 0, 1, 1, 255, GX_TF_RGBA8);
+	(hoverArrow < 0 ? upOver : up)->Draw(x, GRID_Y);
+	track->Draw(x, TRACK_Y);
+	(hoverArrow > 0 ? downOver : down)->Draw(x, TRACK_Y + TRACK_H + 4);
 	int y = TRACK_Y + 4 + (TRACK_H - 8 - THUMB_H) * top / LastTop();
-	Menu_DrawImg(x + 4, y, 24, THUMB_H, thumb->GetImage(), 0, 1, 1, 255, GX_TF_RGBA8);
+	thumb->Draw(x + 4, y);
 }
 
 void GuiPandoraView::DrawStations()
@@ -631,15 +649,15 @@ void GuiPandoraView::DrawStations()
 		int x = GRID_X + (i % PV_COLS) * COL_W, y = GRID_Y + (i / PV_COLS) * ROW_H;
 		Slot *s = t.shuffle ? NULL : FindSlot(t.token);
 		if(t.shuffle)
-			Menu_DrawImg(x, y, PV_TILE, PV_TILE, shuffle->GetImage(), 0, 1, 1, 255, GX_TF_RGBA8);
+			shuffle->Draw(x, y);
 		else
 			Pic(s ? s->tex : NULL, s != NULL, PV_TILE, x, y, PV_TILE, 255);
 		if(!s && !t.shuffle)
 			initial[i]->Draw();
 		if(first + i == sel)
-			Menu_DrawImg(x - 4, y - 4, PV_TILE + 8, PV_TILE + 8, ring->GetImage(), 0, 1, 1, 255, GX_TF_RGBA8);
+			ring->Draw(x - 4, y - 4);
 		if(playing[0] && strcmp(t.token, playing) == 0)
-			Menu_DrawImg(x + 6, y + PV_TILE - 38, 32, 32, badge->GetImage(), 0, 1, 1, 255, GX_TF_RGBA8);
+			badge->Draw(x + 6, y + PV_TILE - 38);
 		name[i]->Draw();
 		when[i]->Draw();
 	}
@@ -675,7 +693,7 @@ void GuiPandoraView::DrawPlaying()
 
 void GuiPandoraView::DrawOpening()
 {
-	Menu_DrawImg((screenwidth - 84) / 2, 134, 84, 84, antenna->GetImage(), 0, 1, 1, 255, GX_TF_RGBA8);
+	antenna->Draw((screenwidth - 84) / 2, 134);
 	openTitle->Draw();
 	openSub->Draw();
 	// a light that runs along a line: it is working
