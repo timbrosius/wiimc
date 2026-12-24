@@ -11,7 +11,9 @@
 #include "w_actionbar_loop_png.h"
 #include "w_actionbar_mid_png.h"
 #include "w_actionbar_pause_png.h"
+#include "w_actionbar_pause_w_png.h"
 #include "w_actionbar_play_png.h"
+#include "w_actionbar_play_w_png.h"
 #include "w_actionbar_playlist_png.h"
 #include "w_actionbar_right_png.h"
 #include "w_actionbar_shuffle_png.h"
@@ -233,7 +235,9 @@ static const struct { const u8 *plain, *wide; } list[] = {
 	{ actionbar_loop_png, w_actionbar_loop_png },
 	{ actionbar_mid_png, w_actionbar_mid_png },
 	{ actionbar_pause_png, w_actionbar_pause_png },
+	{ actionbar_pause_w_png, w_actionbar_pause_w_png },
 	{ actionbar_play_png, w_actionbar_play_png },
+	{ actionbar_play_w_png, w_actionbar_play_w_png },
 	{ actionbar_playlist_png, w_actionbar_playlist_png },
 	{ actionbar_right_png, w_actionbar_right_png },
 	{ actionbar_shuffle_png, w_actionbar_shuffle_png },

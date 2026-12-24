@@ -7,8 +7,18 @@ def add(name, w, h, body, alpha=True): A[name] = (w, h, body, alpha)
 def glow(shape): return '<g opacity="0.28" filter="url(#b)">%s</g>' % shape
 DEFS = '<defs><filter id="b" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="2"/></filter><filter id="s" x="-10%" y="-10%" width="120%" height="130%"><feGaussianBlur stdDeviation="4"/></filter></defs>'
 
+# Second pass (tim48): depth. Raised pieces are shaded from top to bottom with a bright rim along
+# the top edge and sit on a lip; sunken ones (tracks, the icon wells) are shaded the other way.
+def ring(w, h, r): return '<rect width="%d" height="%d" rx="%s" fill="%s" opacity="0.28"/>' % (w, h, r, BLUE)
+def _lg(i, stops, x2=0, y2=1):
+    return '<linearGradient id="%s" x1="0" y1="0" x2="%s" y2="%s">%s</linearGradient>' % (i, x2, y2, ''.join('<stop offset="%s" stop-color="%s" stop-opacity="%s"/>' % (o, c, a) for o, c, a in stops))
+DEFS = DEFS.replace('</defs>', _lg('gFace', [(0, '#FFFFFF', 1), (0.5, '#F6F8FA', 1), (1, '#E4E9EE', 1)]) + _lg('gFocus', [(0, '#FFFFFF', 1), (0.5, '#F0FAFE', 1), (1, '#D6EFFB', 1)])
+    + _lg('gOn', [(0, '#7FD6F6', 1), (0.52, '#2FB5E8', 1), (1, '#1C9BD1', 1)]) + _lg('gRim', [(0, '#FFFFFF', 1), (0.45, '#FFFFFF', 0)]) + _lg('gRimOn', [(0, '#FFFFFF', 0.7), (0.45, '#FFFFFF', 0)])
+    + _lg('gSunk', [(0, '#BFC7CF', 1), (1, '#DDE2E8', 1)]) + _lg('gWell', [(0, '#D3D9E0', 1), (1, '#F3F5F8', 1)]) + _lg('gBar', [(0, '#E6EAEF', 1), (1, '#CCD3DB', 1)])
+    + _lg('gRow', [(0, '#FFFFFF', 1), (1, '#F1F4F7', 1)]) + _lg('gRowF', [(0, '#FFFFFF', 1), (1, '#E3F4FC', 1)]) + _lg('gThumb', [(0, '#6CCFF3', 1), (0.6, '#2FB5E8', 1), (1, '#1C9BD1', 1)], 1, 0) + '</defs>')
+
 # ---- background and dividers
-add('bg.jpg', 768, 480, '<rect width="768" height="480" fill="%s"/>' % G + ''.join('<rect y="%d" width="768" height="1" fill="%s"/>' % (y, LINE) for y in range(5, 480, 6)), False)
+add('bg.jpg', 768, 480, _lg('gBg', [(0, '#F4F6F9', 1), (0.55, '#E9EDF1', 1), (1, '#DEE3E9', 1)]) + '<rect width="768" height="480" fill="url(#gBg)"/>' + ''.join('<rect y="%d" width="768" height="1" fill="#28323C" fill-opacity="0.045"/>' % y for y in range(5, 480, 6)), False)
 add('nav_divider', 768, 4, '<rect width="768" height="2" fill="%s"/>' % OL)
 add('nav_highlight', 84, 28, '<rect x="22" y="21" width="44" height="4" rx="2" fill="%s"/>' % BLUE)
 
@@ -63,24 +73,24 @@ add('scrollbar_box_over', 32, 60, '<rect x="8" y="2" width="16" height="56" rx="
 # ---- buttons, bottom bar, pop-ups
 def btn(w, h, r, over):
     if over:
-        return glow('<rect x="1.5" y="1.5" width="%d" height="%d" rx="%d" fill="%s"/>' % (w-3, h-3, r+1, BLUE)) + '<rect x="4" y="4" width="%d" height="%d" rx="%d" fill="%s" stroke="%s" stroke-width="3"/>' % (w-8, h-8, r-1, TINT, BLUE)
-    return '<rect x="3" y="3" width="%d" height="%d" rx="%d" fill="#fff" stroke="%s" stroke-width="1.5"/>' % (w-6, h-6, r, OL)
+        return ring(w, h, r + 5) + '<rect x="4" y="7" width="%d" height="%d" rx="%d" fill="#1E93C4" fill-opacity="0.75"/><rect x="5.500" y="5.500" width="%d" height="%d" rx="%s" fill="url(#gFocus)" stroke="%s" stroke-width="3"/>' % (w-8, h-8, r+1, w-11, h-11, r-0.5, BLUE)
+    return '<rect x="4" y="7" width="%d" height="%d" rx="%d" fill="#B4BCC5"/><rect x="5" y="5" width="%d" height="%d" rx="%d" fill="url(#gFace)" stroke="#AEB6BF" stroke-width="2"/><rect x="7" y="7" width="%d" height="%d" rx="%d" fill="none" stroke="url(#gRim)" stroke-width="2"/>' % (w-8, h-8, r+1, w-10, h-10, r, w-14, h-14, r-2)
 add('button', 232, 44, btn(232, 44, 12, False)); add('button_over', 232, 44, btn(232, 44, 12, True))
 add('button_bottom', 768, 72, '<rect width="768" height="72" fill="%s"/><rect width="768" height="2" fill="%s"/>' % (BAR, OL), False)
 add('button_bottom_over', 768, 72, '<rect width="768" height="72" fill="#CFEAF8"/><rect width="768" height="3" fill="%s"/>' % BLUE, False)
 for name, h in (('dialogue_box', 244), ('dialogue_box_large', 352)):
     add(name, 556, h, '<rect x="10" y="12" width="536" height="%d" rx="18" fill="#000" opacity="0.22" filter="url(#s)"/><rect x="8" y="6" width="540" height="%d" rx="16" fill="#fff" stroke="%s" stroke-width="1.5"/>' % (h-22, h-18, OL))
 for name, w in (('keyboard_key', 40), ('keyboard_mediumkey', 80), ('keyboard_largekey', 200)):
-    add(name, w, 40, '<rect x="2.5" y="2.5" width="%d" height="35" rx="8" fill="#fff" stroke="%s" stroke-width="1.5"/>' % (w-5, OL))
-    add(name+'_over', w, 40, '<rect x="2.5" y="2.5" width="%d" height="35" rx="8" fill="%s" stroke="%s" stroke-width="3"/>' % (w-5, TINT, BLUE))
+    add(name, w, 40, '<rect x="2" y="6" width="%d" height="33" rx="9" fill="#B4BCC5"/><rect x="3" y="4" width="%d" height="32" rx="8" fill="url(#gFace)" stroke="#AEB6BF" stroke-width="2"/><rect x="5" y="6" width="%d" height="28" rx="6" fill="none" stroke="url(#gRim)" stroke-width="2"/>' % (w-4, w-6, w-10))
+    add(name+'_over', w, 40, '<rect x="2" y="6" width="%d" height="33" rx="9" fill="#1E93C4" fill-opacity="0.75"/><rect x="3.500" y="4.500" width="%d" height="31" rx="7.500" fill="url(#gFocus)" stroke="%s" stroke-width="3"/>' % (w-4, w-7, BLUE))
 add('keyboard_textbox', 400, 40, '<rect x="1.5" y="1.5" width="397" height="37" rx="8" fill="#fff" stroke="#9AA3AD" stroke-width="1.6"/>')
 
 # ---- progress and volume
 for name, w in (('progressbar_empty', 360), ('progressbar_long_empty', 560), ('progressbar_short_empty', 240)):
     add(name, w, 16, '<rect x="0.5" y="4.5" width="%d" height="7" rx="3.5" fill="%s" stroke="#8D96A0" stroke-width="1"/>' % (w-1, OL))
-add('progressbar_left', 8, 16, '<path d="M8 4v8H4a4 4 0 0 1 0-8z" fill="%s"/>' % BLUE)
-add('progressbar_mid', 4, 16, '<rect y="4" width="4" height="8" fill="%s"/>' % BLUE)
-add('progressbar_right', 8, 16, '<path d="M0 4v8h4a4 4 0 0 0 0-8z" fill="%s"/>' % BLUE)
+add('progressbar_left', 8, 16, '<path d="M8 4v8H4a4 4 0 0 1 0-8z" fill="url(#gOn)"/>')
+add('progressbar_mid', 4, 16, '<rect y="4" width="4" height="8" fill="url(#gOn)"/>')
+add('progressbar_right', 8, 16, '<path d="M0 4v8h4a4 4 0 0 0 0-8z" fill="url(#gOn)"/>')
 add('progressbar_line', 4, 16, '<rect y="1" width="4" height="14" rx="2" fill="%s"/>' % BT)
 add('volume_empty', 16, 140, '<rect x="4.5" y="0.5" width="7" height="139" rx="3.5" fill="%s" stroke="#8D96A0" stroke-width="1"/>' % OL)
 add('volume_top', 16, 8, '<path d="M4 8V4a4 4 0 0 1 8 0v4z" fill="%s"/>' % BLUE)
@@ -98,6 +108,8 @@ add('actionbar_backward', 32, 32, '<path d="M9.5 9v14" %s stroke-width="3"/><pat
 add('actionbar_forward', 32, 32, '<path d="M22.5 9v14" %s stroke-width="3"/><path d="M8 9v14l11-7z" %s/>' % (S, F))
 add('actionbar_pause', 32, 32, '<rect x="9" y="8.5" width="5" height="15" rx="1.6" fill="%s"/><rect x="18" y="8.5" width="5" height="15" rx="1.6" fill="%s"/>' % (T, T))
 add('actionbar_play', 32, 32, '<path d="M11.5 8.5l12.5 7.5-12.5 7.5z" %s/>' % F)
+add('actionbar_pause_w', 32, 32, '<rect x="9" y="8.500" width="5" height="15" rx="1.6" fill="#fff"/><rect x="18" y="8.500" width="5" height="15" rx="1.6" fill="#fff"/>')
+add('actionbar_play_w', 32, 32, '<path d="M11.500 8.500l12.500 7.500-12.500 7.500z" fill="#fff" stroke="#fff" stroke-width="1.6" stroke-linejoin="round"/>')
 add('actionbar_playlist', 32, 32, '<path d="M8 10.5h16M8 16h16M8 21.5h10" %s stroke-width="2.8"/>' % S)
 add('actionbar_close', 32, 32, '<path d="M10 10l12 12M22 10L10 22" %s stroke-width="3.2"/>' % S)
 add('actionbar_volume', 32, 32, '<path d="M6.5 13h4l6-5v16l-6-5h-4z" %s/><path d="M20.5 12.2a5.5 5.5 0 0 1 0 7.6M23.5 9.5a9.5 9.5 0 0 1 0 13" %s stroke-width="2.2"/>' % (F, S))
@@ -124,13 +136,19 @@ add('logo_large', 348, 72, '<text x="174" y="58" text-anchor="middle" font-famil
 # margin for the focus ring, so the image is 8 px wider and taller than the piece.
 # =====================================================================================
 OLB = '#9AA2AB'   # button outline
-def ring(w, h, r): return '<rect width="%d" height="%d" rx="%s" fill="%s" opacity="0.28"/>' % (w, h, r, BLUE)
-def box(w, h, r, state, fill='#fff', base=OL):
-    """A w x h piece inside a (w+8) x (h+8) image. state: '', 'over', 'on', 'primary'."""
-    if state == 'on':
-        return ring(w+8, h+8, r+4) + '<rect x="5.5" y="5.5" width="%s" height="%s" rx="%s" fill="%s" stroke="%s" stroke-width="3"/>' % (w-3, h-3, r-1.5, fill, BLUE)
-    col = BLUE if state in ('over', 'primary') else base
-    return '<rect x="5" y="5" width="%s" height="%s" rx="%s" fill="%s" stroke="%s" stroke-width="2"/>' % (w-2, h-2, r-1, fill, col)
+def box(w, h, r, state, fill='#fff', base=OL, lip=3):
+    """A w x h piece inside a (w+8) x (h+8) image. state: '' plain, 'over' or 'on' pointed at,
+    'primary' or 'chosen' solid blue. The piece sits on a lip that shows `lip` below it, in the margin."""
+    def face(paint, edge, sw):
+        return '<rect x="%s" y="%s" width="%s" height="%s" rx="%s" fill="%s" stroke="%s" stroke-width="%s"/>' % (4 + sw/2.0, 4 + sw/2.0, w - sw, h - sw, r - sw/2.0, paint, edge, sw)
+    def rim(sw, g='gRim'):
+        return '<rect x="%s" y="%s" width="%s" height="%s" rx="%s" fill="none" stroke="url(#%s)" stroke-width="2"/>' % (5 + sw, 5 + sw, w - 2 - 2*sw, h - 2 - 2*sw, max(r - 1 - sw, 1), g)
+    def under(col, op=1): return '<rect x="4" y="%s" width="%s" height="%s" rx="%s" fill="%s" fill-opacity="%s"/>' % (4 + lip, w, h, r, col, op)
+    if state in ('on', 'over'):
+        return ring(w+8, h+8, r+4) + under('#1E93C4', 0.75) + face('url(#gRowF)' if lip < 3 else 'url(#gFocus)', BLUE, 3) + rim(3)
+    if state in ('primary', 'chosen'):
+        return under('#15729B') + face('url(#gOn)', '#1A8FC0', 2) + rim(2, 'gRimOn')
+    return under('#C3CAD2' if lip < 3 else '#B4BCC5') + face('url(#gRow)' if lip < 3 else 'url(#gFace)', '#C6CCD3' if base == OL2 else '#AEB6BF', 2) + rim(2)
 def glyph(body, col, size, ox, oy, sw=1.7):
     return '<g transform="translate(%s,%s) scale(%s)" fill="none" stroke="%s" stroke-width="%s" stroke-linecap="round" stroke-linejoin="round">%s</g>' % (ox, oy, size/24.0, col, sw, body)
 
@@ -147,19 +165,19 @@ G24 = {
 for k, g in G24.items():
     add('tab_'+k, 52, 52, box(44, 44, 12, '') + glyph(g, T2, 24, 14, 14))
     add('tab_'+k+'_over', 52, 52, box(44, 44, 12, 'over') + glyph(g, BT, 24, 14, 14))
-    add('tab_'+k+'_on', 52, 52, box(44, 44, 12, 'on') + glyph(g, BT, 24, 14, 14, 1.9))
+    add('tab_'+k+'_on', 52, 52, box(44, 44, 12, 'chosen') + glyph(g, '#fff', 24, 14, 14, 1.9))
     if k != 'home':
-        add('home_'+k, 48, 48, glyph(g, T2, 44, 2, 2, 1.6))
-add('tile', 256, 136, box(248, 128, 16, ''))
-add('tile_over', 256, 136, box(248, 128, 16, 'on'))
+        add('home_'+k, 64, 64, '<circle cx="32" cy="33" r="31" fill="#fff"/><circle cx="32" cy="32" r="30" fill="url(#gWell)"/><circle cx="32" cy="32" r="29" fill="none" stroke="#5F6E7D" stroke-opacity="0.35" stroke-width="2" clip-path="inset(0 0 55% 0)"/>' + glyph(g, T2, 36, 14, 14, 1.7))
+add('tile', 256, 136, box(248, 128, 18, '', lip=4))
+add('tile_over', 256, 136, box(248, 128, 18, 'on', lip=4))
 
 # ---- list rows: left end, a 16 px middle that repeats, right end (32 px rows)
 def sliced(name, body):
     add(name+'_left', 20, 40, body)
     add(name+'_mid', 16, 40, '<g transform="translate(-20,0)">%s</g>' % body)
     add(name+'_right', 20, 40, '<g transform="translate(-36,0)">%s</g>' % body)
-sliced('row', box(48, 32, 10, '', base=OL2))
-sliced('row_over', box(48, 32, 10, 'on'))
+sliced('row', box(48, 32, 10, '', base=OL2, lip=2))
+sliced('row_over', box(48, 32, 10, 'on', lip=2))
 for name in [n for n in A if n.startswith('icon_')]:   # list icons: 24 x 24 now
     w, h, body, alpha = A[name]
     A[name] = (24, 24, '<g transform="scale(0.75)">%s</g>' % body, alpha)
@@ -167,15 +185,15 @@ for name in [n for n in A if n.startswith('icon_')]:   # list icons: 24 x 24 now
 # ---- scroll bar: 32 px column
 def chev(d, col): return '<g transform="translate(8,8) scale(0.6667)"><path d="%s" fill="none" stroke="%s" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></g>' % ('M5 15l7-7 7 7' if d == 'up' else 'M5 9l7 7 7-7', col)
 for d in ('up', 'down'):
-    add('scroll_'+d, 32, 32, '<rect x="1" y="1" width="30" height="30" rx="9" fill="#fff" stroke="%s" stroke-width="2"/>' % OLB + chev(d, T))
-    add('scroll_'+d+'_over', 32, 32, '<rect x="1.5" y="1.5" width="29" height="29" rx="8.5" fill="#fff" stroke="%s" stroke-width="3"/>' % BLUE + chev(d, BT))
-add('scroll_track', 32, 212, '<rect x="1" y="1" width="30" height="210" rx="9" fill="#fff" stroke="%s" stroke-width="2"/>' % OL)
-add('scroll_thumb', 24, 48, '<rect x="1" width="22" height="48" rx="6" fill="%s"/>' % BLUE)
+    add('scroll_'+d, 32, 32, '<rect y="3" width="32" height="29" rx="10" fill="#B4BCC5"/><rect x="1" y="1" width="30" height="27" rx="9" fill="url(#gFace)" stroke="#AEB6BF" stroke-width="2"/><rect x="3" y="3" width="26" height="23" rx="7" fill="none" stroke="url(#gRim)" stroke-width="2"/><g transform="translate(0,-1.500)">' + chev(d, T) + '</g>')
+    add('scroll_'+d+'_over', 32, 32, '<rect y="3" width="32" height="29" rx="10" fill="#1E93C4" fill-opacity="0.75"/><rect x="1.500" y="1.500" width="29" height="26" rx="8.500" fill="url(#gFocus)" stroke="%s" stroke-width="3"/>' % BLUE + '<g transform="translate(0,-1.500)">' + chev(d, BT) + '</g>')
+add('scroll_track', 32, 212, '<rect y="1" width="32" height="211" rx="10" fill="#fff"/><rect width="32" height="211" rx="10" fill="url(#gSunk)"/><rect x="1" y="1" width="30" height="209" rx="9" fill="none" stroke="#5F6E7D" stroke-opacity="0.3" stroke-width="2"/>')
+add('scroll_thumb', 24, 48, '<rect x="1" width="22" height="48" rx="6" fill="url(#gThumb)" stroke="#1A8FC0" stroke-width="1"/>')
 add('scroll_thumb_over', 24, 48, '<rect x="1" width="22" height="48" rx="6" fill="%s"/>' % BT)
 
 # ---- the grey bar along the bottom (rounded top corners), and its controls
 # 800 across: the Wii's loader shrinks anything wider than 800 (it had been drawn 856 wide and shrunk, roughly)
-add('bar', 800, 100, '<path d="M0 100V28a28 28 0 0 1 28-28h744a28 28 0 0 1 28 28v72z" fill="#B4BBC3"/><path d="M0 100V30a28 28 0 0 1 28-28h744a28 28 0 0 1 28 28v70z" fill="%s"/>' % BAR)
+add('bar', 800, 100, '<path d="M0 100V28a28 28 0 0 1 28-28h744a28 28 0 0 1 28 28v72z" fill="#AEB6BF"/><path d="M0 100V30a28 28 0 0 1 28-28h744a28 28 0 0 1 28 28v70z" fill="#fff"/><path d="M0 100V32a28 28 0 0 1 28-28h744a28 28 0 0 1 28 28v68z" fill="url(#gBar)"/>')
 BT_TXT = 'text-anchor="middle" font-family="NunitoLogo" fill="#fff"'
 BADGES = {
  'a': '<circle cx="25" cy="26" r="12" fill="%s"/><text x="25" y="31.2" font-size="15" %s>A</text>' % (T, BT_TXT),
@@ -192,12 +210,12 @@ def pill(name, w, badge):
 pill('pill_b', 92, 'b'); pill('pill_home', 108, 'home'); pill('pill_one', 140, 'one')
 pill('pill_plus_s', 104, 'plus'); pill('pill_minus_s', 104, 'minus')
 pill('pill_plain', 140, ''); pill('pill_plain_s', 104, '')
-add('vol_panel', 48, 164, '<rect x="1" y="1" width="46" height="162" rx="14" fill="#fff" stroke="%s" stroke-width="2"/>' % OLB)
+add('vol_panel', 48, 164, '<rect y="3" width="48" height="161" rx="15" fill="#B4BCC5"/><rect x="1" y="1" width="46" height="159" rx="14" fill="url(#gFace)" stroke="#AEB6BF" stroke-width="2"/><rect x="3" y="3" width="42" height="155" rx="12" fill="none" stroke="url(#gRim)" stroke-width="2"/>')
 add('round', 52, 52, box(44, 44, 22, '', base=OLB))
 add('round_primary', 52, 52, box(44, 44, 22, 'primary'))
 add('round_over', 52, 52, box(44, 44, 22, 'on'))
 for name, w in (('progress_track_wide', 680), ('progress_track_std', 500)):
-    add(name, w, 16, '<rect x="1" y="3" width="%d" height="10" rx="5" fill="#fff" stroke="%s" stroke-width="2"/>' % (w-2, OLB))
+    add(name, w, 16, '<rect y="3" width="%d" height="11" rx="5.500" fill="#fff"/><rect y="2" width="%d" height="11" rx="5.500" fill="url(#gSunk)"/><rect x="1" y="3" width="%d" height="9" rx="4.500" fill="none" stroke="#5F6E7D" stroke-opacity="0.3" stroke-width="2"/>' % (w, w, w-2))
 
 # =====================================================================================
 # The Pandora pages (tim46): the same pieces in white on blue. All names start with pv_.
@@ -287,7 +305,13 @@ for name, (w, h, body, alpha) in A.items():
     else:
         im.save(os.path.join(OUT, name + '.png'), optimize=True)
     cw = w * 3 // 4; tw = (cw + 3) // 4 * 4     # real pixels the picture takes; texture width
-    im = render('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">%s<g transform="scale(0.75,1)">%s</g></svg>' % (tw, h, tw, h, DEFS, body), tw, h)
+    if '<text' in body:
+        # Lettering does not survive being drawn squeezed (the letters drift apart), so a picture with
+        # lettering is drawn four times the size with square pixels and averaged down onto the real pixels.
+        big = render('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">%s%s</svg>' % (4*w, 4*h, w, h, DEFS, body), 4*w, 4*h)
+        im = Image.new('RGBA', (tw, h), (0, 0, 0, 0)); im.paste(big.convert('RGBa').resize((cw, h), Image.BOX).convert('RGBA'), (0, 0))
+    else:
+        im = render('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">%s<g transform="scale(0.75,1)">%s</g></svg>' % (tw, h, tw, h, DEFS, body), tw, h)
     if tw > cw:      # nothing may spill into the padding (blurs do)
         im.paste((0, 0, 0, 0), (cw, 0, tw, h))
     if not alpha and tw == cw:

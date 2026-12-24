@@ -64,6 +64,8 @@
 #include "actionbar_loop_png.h"
 #include "actionbar_mid_png.h"
 #include "actionbar_pause_png.h"
+#include "actionbar_pause_w_png.h"
+#include "actionbar_play_w_png.h"
 #include "actionbar_play_png.h"
 #include "actionbar_playlist_png.h"
 #include "actionbar_right_png.h"

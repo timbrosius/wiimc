@@ -151,6 +151,7 @@ static GuiImageData *actionbarRight = NULL;
 static GuiImageData *actionbarBackward = NULL;
 static GuiImageData *actionbarPause = NULL;
 static GuiImageData *actionbarPlay = NULL;
+static GuiImageData *actionbarPauseW = NULL, *actionbarPlayW = NULL; // white, for the solid blue button in the music bar
 static GuiImageData *actionbarForward = NULL;
 static GuiImageData *actionbarRotate = NULL;
 static GuiImageData *actionbarSingle = NULL;
@@ -4754,7 +4755,7 @@ static void MenuBrowse(int menu)
 		{
 			if(play != 1)
 			{
-				audiobarPauseImg->SetImage(actionbarPlay);
+				audiobarPauseImg->SetImage(actionbarPlayW);
 				audiobarPauseTip->SetText("Play");
 				play = 1;
 			}
@@ -4763,7 +4764,7 @@ static void MenuBrowse(int menu)
 		{
 			if(play != 0)
 			{
-				audiobarPauseImg->SetImage(actionbarPause);
+				audiobarPauseImg->SetImage(actionbarPauseW);
 				audiobarPauseTip->SetText("Pause");
 				play = 0;
 			}
@@ -5139,7 +5140,7 @@ static void PandoraLook(bool on)
 		audiobarSaverBtn->SetImageOver(saverBtnOver);
 		audiobarVolumeImg->SetImage(actionbarVolume);
 		audiobarForwardImg->SetImage(actionbarForward);
-		audiobarPauseImg->SetImage(actionbarPlay);
+		audiobarPauseImg->SetImage(actionbarPlayW);
 		audiobarProgressImg->SetImage(progressTrackData);
 		audiobarProgressLeftImg->SetImage(progressLeft);
 		audiobarProgressMidImg->SetImage(progressMid);
@@ -8692,6 +8693,8 @@ static void SetupGui()
 	actionbarBackward = new GuiImageData(actionbar_backward_png);
 	actionbarPause = new GuiImageData(actionbar_pause_png);
 	actionbarPlay = new GuiImageData(actionbar_play_png);
+	actionbarPauseW = new GuiImageData(actionbar_pause_w_png);
+	actionbarPlayW = new GuiImageData(actionbar_play_w_png);
 	actionbarForward = new GuiImageData(actionbar_forward_png);
 	actionbarRotate = new  GuiImageData(actionbar_continuous_png);
 	actionbarSingle = new GuiImageData(actionbar_single_png);
@@ -8913,7 +8916,7 @@ static void SetupGui()
 	audiobarPlaylistImg->SetAlignment(ALIGN_CENTRE, ALIGN_MIDDLE);
 	audiobarBackwardImg = new GuiImage(actionbarBackward);
 	audiobarBackwardImg->SetAlignment(ALIGN_CENTRE, ALIGN_MIDDLE);
-	audiobarPauseImg = new GuiImage(actionbarPlay);
+	audiobarPauseImg = new GuiImage(actionbarPlayW);
 	audiobarPauseImg->SetAlignment(ALIGN_CENTRE, ALIGN_MIDDLE);
 	audiobarForwardImg = new GuiImage(actionbarForward);
 	audiobarForwardImg->SetAlignment(ALIGN_CENTRE, ALIGN_MIDDLE);
@@ -9334,8 +9337,8 @@ static void StopGuiThreads()
 static void MenuHome()
 {
 	static const char *names[6] = { "Videos", "Music", "Pandora", "Radio", "DVD", "Settings" };
-	static const char *subs[6] = { "USB drive and SD card", "Your library by folder", "Your stations",
-		"Internet stations", "Disc in the drive", "Sound, picture, accounts" };
+	static const char *subs[6] = { "Drive and SD card", "Your library", "Your stations",
+		"Internet stations", "Play a disc", "Sound and picture" };
 	const u8 *icons[6] = { home_videos_png, home_music_png, home_pandora_png, home_radio_png,
 		home_dvd_png, home_settings_png };
 
@@ -9358,17 +9361,19 @@ static void MenuHome()
 		tileImg[i] = new GuiImage(&tileData);
 		tileImgOver[i] = new GuiImage(&tileOverData);
 		tileIcon[i] = new GuiImage(iconData[i]);
-		tileIcon[i]->SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
-		tileIcon[i]->SetPosition(0, 4+14);
+		// tim48: the icon in its round well at the left, the name and one line beside it
+		tileIcon[i]->SetAlignment(ALIGN_LEFT, ALIGN_MIDDLE);
+		tileIcon[i]->SetPosition(4+16, 0);
 		tileTxt[i] = new GuiText(names[i], 22, UI_TEXT);
-		tileTxt[i]->SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
-		tileTxt[i]->SetPosition(0, 4+66);
+		tileTxt[i]->SetAlignment(ALIGN_LEFT, ALIGN_MIDDLE);
+		tileTxt[i]->SetPosition(4+96, -12);
 		tileTxtOver[i] = new GuiText(names[i], 22, UI_TEXT_BLUE);
-		tileTxtOver[i]->SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
-		tileTxtOver[i]->SetPosition(0, 4+66);
+		tileTxtOver[i]->SetAlignment(ALIGN_LEFT, ALIGN_MIDDLE);
+		tileTxtOver[i]->SetPosition(4+96, -12);
 		tileSub[i] = new GuiText(subs[i], 14, UI_TEXT_SOFT);
-		tileSub[i]->SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
-		tileSub[i]->SetPosition(0, 4+96);
+		tileSub[i]->SetAlignment(ALIGN_LEFT, ALIGN_MIDDLE);
+		tileSub[i]->SetPosition(4+96, 14);
+		tileSub[i]->SetMaxWidth(tw - 96 - 12);
 
 		tile[i] = new GuiButton(tw+8, th+8);
 		tile[i]->SetAlignment(ALIGN_LEFT, ALIGN_TOP);

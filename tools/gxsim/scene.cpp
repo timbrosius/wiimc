@@ -54,6 +54,9 @@ static const GXColor T = {0x3F, 0x45, 0x4C, 255}, T2 = {0x5A, 0x60, 0x68, 255}, 
 static void Light()
 {
 	sim_clear(0xEE, 0xF1, 0xF4);
+#ifdef NEW
+	{ GuiImage *bg = new GuiImage(new GuiImageData(bg_jpg, bg_jpg_size)); bg->SetParent(root); bg->SetScaleX(1.112f); bg->Draw(); }
+#endif
 	// top bar: Back, title, the seven tabs
 	GuiImage *back = Img(pill_b_png, 36, 12); Txt("Back", 15, T, 44, 0, back, ALIGN_LEFT, ALIGN_MIDDLE);
 	Txt("Music", 21, T, 144, 14); Txt("sd1:/Music/Christmas", 14, T2, 144, 42);
@@ -83,18 +86,43 @@ static void Light()
 	const char *sample = "Hamburgefonstiv 0123456789 illlII";
 	int sizes[6] = {12, 13, 14, 15, 17, 21}; int y = 150;
 	for (int i = 0; i < 6; i++) { Txt(sample, sizes[i], T, 610, y); y += sizes[i] + 9; }
-	Img(tile_png, 600, 280); Img(home_music_png, 0, -14, all.back(), ALIGN_CENTRE, ALIGN_MIDDLE); // (parent = the tile)
 	// bottom bar
 	Img(bar_png, -1, 380);
 	GuiImage *vol = Img(round_png, 36, 414); Img(actionbar_volume_png, 0, 0, vol, ALIGN_CENTRE, ALIGN_MIDDLE);
 	Img(progress_track_wide_png, 87, 390);
 	int px = 300; const u8 *ic[4] = {actionbar_backward_png, actionbar_pause_png, actionbar_forward_png, actionbar_shuffle_png};
+#ifdef NEW
+	ic[1] = actionbar_pause_w_png;
+#endif
 	for (int i = 0; i < 4; i++) { GuiImage *b = Img(i == 1 ? round_primary_png : round_png, px + i*52, 414); Img(ic[i], 0, 0, b, ALIGN_CENTRE, ALIGN_MIDDLE); }
 	GuiImage *q = Img(pill_plus_s_png, 530, 414); Txt("Queue", 15, T, 46, 0, q, ALIGN_LEFT, ALIGN_MIDDLE);
 	GuiImage *s = Img(pill_one_png, 670, 414); Txt("Screensaver", 15, T, 44, 0, s, ALIGN_LEFT, ALIGN_MIDDLE);
 	Txt("Enya - Amid the Falling Snow", 13, T, 92, 420, NULL, ALIGN_LEFT, ALIGN_TOP, 190); Txt("And Winter Came...", 12, T2, 92, 438);
 	DrawAll();
 }
+
+#ifdef NEW
+// the Home screen, laid out as MenuHome does
+static void Home()
+{
+	GuiImage *bg = new GuiImage(new GuiImageData(bg_jpg, bg_jpg_size)); bg->SetParent(root); bg->SetScaleX(1.112f); bg->Draw();
+	static const char *names[6] = { "Videos", "Music", "Pandora", "Radio", "DVD", "Settings" };
+	static const char *subs[6] = { "Drive and SD card", "Your library", "Your stations", "Internet stations", "Play a disc", "Sound and picture" };
+	const u8 *icons[6] = { home_videos_png, home_music_png, home_pandora_png, home_radio_png, home_dvd_png, home_settings_png };
+	const int tw = 248, th = 128, gapy = 14, gapx = (854 - 80 - 3*tw)/2;
+	Img(logo_png, 40, 22); Txt("Choose where to go", 16, T2, -40, 28, NULL, ALIGN_RIGHT, ALIGN_TOP);
+	for (int i = 0; i < 6; i++) {
+		GuiImage *t = Img(i == 1 ? tile_over_png : tile_png, 40 + (i%3)*(tw+gapx) - 4, 68 + (i/3)*(th+gapy));
+		Img(icons[i], 4+16, 0, t, ALIGN_LEFT, ALIGN_MIDDLE);
+		Txt(names[i], 22, i == 1 ? BT : T, 4+96, -12, t, ALIGN_LEFT, ALIGN_MIDDLE);
+		Txt(subs[i], 14, T2, 4+96, 14, t, ALIGN_LEFT, ALIGN_MIDDLE, tw - 96 - 12);
+	}
+	GuiImage *bar = Img(bar_png, 0, 396, NULL, ALIGN_CENTRE, ALIGN_TOP);
+	GuiImage *vol = Img(round_png, 36, 414); Img(actionbar_volume_png, 0, 0, vol, ALIGN_CENTRE, ALIGN_MIDDLE);
+	GuiImage *ex = Img(pill_home_png, 854 - 40 - 112, 414); Txt("Exit", 16, T, 62, 0, ex, ALIGN_LEFT, ALIGN_MIDDLE);
+	DrawAll();
+}
+#endif
 
 static void Blue(GuiPandoraView &v, const char *title, const char *sub)
 {
@@ -147,6 +175,9 @@ int main(int argc, char **argv)
 	InitFreeType((u8 *)font_ttf, font_ttf_size);
 	root = new GuiWindow(screenwidth, screenheight);
 	Light(); sim_save((out + "/light.ppm").c_str());
+#ifdef NEW
+	sim_clear(0, 0, 0); Home(); sim_save((out + "/home.ppm").c_str());
+#endif
 	GuiPandoraView v; v.ReadStations(); v.SetMode(PV_STATIONS); v.SetPlaying("T2");
 	PandoraSong s; memset(&s, 0, sizeof s); strcpy(s.trackToken, "cur"); strcpy(s.title, "Gruber / Orch. Batchelar: Douce nuit"); strcpy(s.artist, "Roberto Alagna");
 	v.SetSong(&s); char n[128]; v.SelectedName(n);
