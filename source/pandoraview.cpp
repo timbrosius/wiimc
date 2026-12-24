@@ -710,7 +710,8 @@ void GuiPandoraView::Draw()
 {
 	if(!this->IsVisible())
 		return;
-	tick++;
+	if(!drawPass)
+		tick++;
 	ApplyTexts();
 	switch(mode)
 	{

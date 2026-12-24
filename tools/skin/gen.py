@@ -273,13 +273,17 @@ add('pv_corner_l', 28, 28, '<path d="M0 28A28 28 0 0 1 28 0v28z" fill="#0A1768"/
 add('pv_corner_r', 28, 28, '<path d="M28 28A28 28 0 0 0 0 0v28z" fill="#0A1768"/>')
 
 # =====================================================================================
-# The wide-screen set (tim47). The Wii draws 640 real pixels across, and a wide screen
-# stretches them: the interface is laid out 854 units across, so a unit is 0.75 of a real
-# pixel. Every picture is therefore drawn a second time straight onto those pixels, three
-# quarters as wide, so its edges are anti-aliased against the pixels the TV really gets.
-# They go to <OUT>_w as w_<name>.png, padded on the right with clear columns to a multiple
-# of 4 (textures need that), and WiiMC draws them texel for pixel.
+# The wide-screen set (tim47; for the 720-pixel screen since tim49). On a wide screen WiiMC
+# draws 720 real pixels across and the TV stretches them: the interface is laid out 853.33
+# units across, so a unit is 27/32 of a real pixel. Every picture is therefore drawn a second
+# time straight onto those pixels, narrower, so its edges are anti-aliased against the pixels
+# the TV really gets. A picture w units wide becomes the next whole number of pixels at or
+# above w * 27/32, so it always reaches the piece that follows it. They go to <OUT>_w as
+# w_<name>.png, padded on the right with clear columns to a multiple of 4 (textures need
+# that), and WiiMC draws them texel for pixel.
 # =====================================================================================
+import math
+SX = 27 / 32.0
 WIDE = OUT.rstrip('/') + '_w'
 ALLPNG = sorted(n for n in A if not n.endswith('.jpg'))
 
@@ -304,14 +308,14 @@ for name, (w, h, body, alpha) in A.items():
         bgc = Image.new('RGB', (w, h), (255, 255, 255)); bgc.paste(im, mask=im.split()[3]); bgc.save(os.path.join(OUT, name + '.png'), optimize=True)
     else:
         im.save(os.path.join(OUT, name + '.png'), optimize=True)
-    cw = w * 3 // 4; tw = (cw + 3) // 4 * 4     # real pixels the picture takes; texture width
+    cw = int(math.ceil(w * SX - 1e-6)); tw = (cw + 3) // 4 * 4     # real pixels the picture takes; texture width
     if '<text' in body:
         # Lettering does not survive being drawn squeezed (the letters drift apart), so a picture with
         # lettering is drawn four times the size with square pixels and averaged down onto the real pixels.
         big = render('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">%s%s</svg>' % (4*w, 4*h, w, h, DEFS, body), 4*w, 4*h)
         im = Image.new('RGBA', (tw, h), (0, 0, 0, 0)); im.paste(big.convert('RGBa').resize((cw, h), Image.BOX).convert('RGBA'), (0, 0))
     else:
-        im = render('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">%s<g transform="scale(0.75,1)">%s</g></svg>' % (tw, h, tw, h, DEFS, body), tw, h)
+        im = render('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">%s<g transform="scale(%.8f,1)">%s</g></svg>' % (tw, h, tw, h, DEFS, cw / float(w), body), tw, h)
     if tw > cw:      # nothing may spill into the padding (blurs do)
         im.paste((0, 0, 0, 0), (cw, 0, tw, h))
     if not alpha and tw == cw:

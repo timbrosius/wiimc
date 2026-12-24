@@ -496,7 +496,7 @@ void GuiText::Draw()
 
 		if(textScroll == SCROLL_HORIZONTAL)
 		{
-			if(font->getWidth(text) > maxWidth && (FrameTimer % textScrollDelay == 0))
+			if(font->getWidth(text) > maxWidth && (FrameTimer % textScrollDelay == 0) && drawPass == 0)
 			{
 				if(textScrollInitialDelay)
 				{

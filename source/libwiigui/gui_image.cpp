@@ -334,11 +334,14 @@ void GuiImage::Draw()
 
 	if(texw > 0) // made for the pixel grid: texel for pixel
 	{
-		f32 step = TexUnits(TexPx(width)); // what the picture itself takes; the texture may be padded beyond it
 		if(tile >= 0)
 		{
-			for(int i=0; i<tile; ++i)
-				Menu_DrawImgT(currLeft + step*i, currTop, width, height, texw, image, imageangle, currScaleX, currScaleY, alpha, format);
+			// tim49: everything that is repeated across (the middles of rows, bars and
+			// progress lines) is the same all the way along, so it is drawn as one strip
+			// between pixel edges. Side by side, pieces that are not a whole number of
+			// pixels wide would drift.
+			if(tile > 0)
+				Menu_DrawStrip(currLeft, currTop, width*tile, height, texw, image, alpha, format);
 		}
 		else if(tileVertical >= 0)
 		{

@@ -42,25 +42,32 @@ extern GXRModeObj *vmode;
 extern int screenheight;
 extern int screenwidth;
 
-// The pixel grid (tim47). The Wii draws 640 real pixels across. On a wide screen
-// the interface is laid out 854 units across, so one unit is 0.75 of a real pixel
-// (exactly: a step of 4 units is 3 pixels). On a 4:3 screen a unit is a pixel.
-// The skin's pictures and the letters are made for that grid (three quarters as
-// wide on a wide screen) and drawn one texel to one pixel, on pixel edges.
+// The pixel grid (tim47, tim49). The interface is laid out in units, 853.33 across
+// on a wide screen. Since tim49 a wide screen's interface is drawn 720 real pixels
+// across (in two halves, as the screensaver always was) and sent to the TV as it is,
+// so a unit is 27/32 of a pixel (32 units are 27 pixels). On a 4:3 screen it is 640
+// across and a unit is a pixel. The skin's pictures and the letters are made for that
+// grid and drawn one texel to one pixel, on pixel edges.
 //
-// gridTex is the grid they are made for; it never changes after start-up. GridX()
-// is the grid being drawn on right now: the same, except while the screen is 720
-// pixels across (the wide-screen screensaver and tiled video draw it in two halves),
-// when the pictures and letters are stretched a little, as everything used to be.
-extern f32 gridTex;                                                  // texels per unit, across: 0.75 or 1
-static inline f32 GridX(void) { return gridTex * vmode->fbWidth * (1.0f/640.0f); } // real pixels per unit, now
-static inline bool GridExact(void) { return vmode->fbWidth == 640; } // texels land on pixels
+// gridTex and gridFb are the grid they are made for; they never change after
+// start-up. GridX() is the grid being drawn on right now: the same, except when the
+// screen is another width (the bar over a video that plays 640 across), where the
+// pictures are stretched a little and the letters come from a second set of fonts.
+extern f32 gridTex;                                                  // texels per unit, across: 27/32 or 1
+extern int gridFb;                                                   // the screen width that goes with it: 720 or 640
+extern int drawPass;                                                 // 0, or 1 while the second half of a frame is drawn
+static inline f32 GridX(void) { return gridTex * vmode->fbWidth / gridFb; } // real pixels per unit, now
+static inline bool GridExact(void) { return vmode->fbWidth == gridFb; } // texels land on pixels
+static inline f32 GridLayoutW(void) { return gridFb / gridTex; }     // the whole screen in units
 static inline int TexPx(f32 units) { return (int)floorf(units * gridTex + 0.5f); } // texels a width takes
 static inline f32 TexUnits(f32 texels) { return texels / gridTex; }  // units a run of texels takes
 static inline f32 GridPxF(f32 units) { return units * GridX(); }     // units to pixels
 static inline int GridPx(f32 units) { return (int)floorf(units * GridX() + 0.5f); } // ... to whole pixels
 static inline f32 GridUnits(f32 px) { return px / GridX(); }         // pixels to units
 static inline f32 GridSnapX(f32 units) { return floorf(units * GridX() + 0.5f) / GridX(); } // onto a pixel edge
+void Menu_FrameStart(void);
+void Menu_FrameDone(void);
+void Menu_DrawStrip(f32 x, f32 y, f32 w, u16 height, u16 texWidth, u8 data[], u8 alpha, u8 format);
 extern u8 * videoScreenshot;
 extern u32 FrameTimer;
 extern bool drawGui;

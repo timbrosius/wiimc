@@ -1304,7 +1304,7 @@ static void ResumeScreensaverThread()
 		return;
 
 	// quick fade for ss
-	if(screensaverThreadHalt) {
+	if(screensaverThreadHalt && vmode->fbWidth != 720) { // (this fade draws one 640 picture)
 		for(int i = 0; i <= 255; i += 25)
 		{
 			mainWindow->Draw();
@@ -1408,7 +1408,12 @@ static void *GuiThread (void *arg)
 		//Tiled rendering might be out of the question pero que tal para el screensaver??
 		//if(!screensaverThreadHalt) {
 		//if(ssIsActive && menuCurrent == MENU_BROWSE_VIDEOS) { //works well to avoid rare crash in music tab.
-		if(CONF_GetAspectRatio() == CONF_ASPECT_16_9 && ssIsActive) {
+		// tim49: on a wide screen the whole interface is drawn 720 pixels across, in two
+		// halves, and sent to the TV as it is (it used to be the screensaver only). A unit
+		// of the layout is 27/32 of a pixel there (video.h), and nothing is stretched on
+		// the way out. A 4:3 screen keeps the single 640-pixel picture below.
+		if(CONF_GetAspectRatio() == CONF_ASPECT_16_9) {
+		Menu_FrameStart();
 		if(vmode->fbWidth == 640) {
 			vmode->fbWidth = 720;
 			vmode->viWidth = 720;
@@ -1443,23 +1448,31 @@ static void *GuiThread (void *arg)
 			VIDEO_WaitVSync();
 		}
 		int half_ht = vmode->efbHeight; // >> 2 causes trouble, but let's not do height.
-		int half_wh = vmode->fbWidth / 2;
-		bool pad_wh = (half_wh / 8) % 2;
-		int corr_wh = half_wh + (8 * pad_wh);
-		int y = 0;
+		// The two halves: screen columns 0-367 and 368-719. The graphics chip's own
+		// canvas is 640 across, so for the second half it is moved to start at column
+		// 352 of the screen, and columns 16-367 of it are copied out. Every number is a
+		// multiple of 16, and each column of the screen is drawn and copied exactly once.
+		static const int tileAt[2] = { 0, 368 }, tileW[2] = { 368, 352 }, tileBox[2] = { 0, 352 };
 		for (int x = 0; x < 2; x++)
 		{
-			int hor_offset = (half_wh - (8 * pad_wh)) * x;
+			drawPass = x; // animations and scrolling text move on in the first half only
 
-			GX_SetScissor(hor_offset, half_ht * y, corr_wh + ((8 * pad_wh) * x), half_ht);
-			GX_SetScissorBoxOffset(hor_offset, half_ht * y);
-			GX_SetDispCopySrc(0, 0, corr_wh, half_ht);
+			GX_SetScissor(tileAt[x], 0, tileW[x], half_ht);
+			GX_SetScissorBoxOffset(tileBox[x], 0);
+			GX_SetDispCopySrc(tileAt[x] - tileBox[x], 0, tileW[x], half_ht);
 
 			//! render everything
 			mainWindow->Draw();
 			DrawVolumeOverlay();
 
-		if(mainWindow->GetState() != STATE_DISABLED)
+			if(mainWindow->GetState() != STATE_DISABLED)
+				mainWindow->DrawTooltip();
+
+			if(userInput[0].wpad->ir.valid && !ssIsActive)
+				Menu_DrawImg(userInput[0].wpad->ir.x-48, userInput[0].wpad->ir.y-48,
+					96, 96, pointer[0]->GetImage(), userInput[0].wpad->ir.angle, 1, 1, 255, GX_TF_RGBA8);
+
+		if(x == 0 && mainWindow->GetState() != STATE_DISABLED) // (once a frame, not once for each half)
 		{
 			if((menuCurrent == MENU_BROWSE_MUSIC || (menuCurrent == MENU_BROWSE_ONLINEMEDIA
 					&& audiobarNowPlayingBtn->IsVisible() && wiiAudioOnly()))
@@ -1496,9 +1509,11 @@ static void *GuiThread (void *arg)
 			}
 		}
 
-            u32 xfb_offset = (((vmode->fbWidth * VI_DISPLAY_PIX_SZ) * (vmode->xfbHeight / 2)) * y) + ((half_wh * VI_DISPLAY_PIX_SZ) * x);
+			u32 xfb_offset = tileAt[x] * VI_DISPLAY_PIX_SZ;
 			GX_CopyDisp((void *)((u32)xfb[whichfb] + xfb_offset), GX_TRUE);
 		}
+		drawPass = 0;
+		Menu_FrameDone();
 		//VIDEO_SetNextFramebuffer(xfb[whichfb]);
 		//VIDEO_Flush();
 	}
@@ -1795,7 +1810,9 @@ static void *GuiThread (void *arg)
 			// that is busy waiting) can leave the app stuck behind a black screen
 			ActivateExitThread();
 
-			if(screensaverThreadHalt) {
+			if(screensaverThreadHalt && vmode->fbWidth == 720) {
+				// tim49: no fade on the 720 screen (this one draws a single 640 picture)
+			} else if(screensaverThreadHalt) {
 				for(i = 0; i <= 255; i += 15)
 				{
 					mainWindow->Draw();
@@ -9129,7 +9146,7 @@ static void SetupGui()
 
 	videoImg = new GuiImage();
 	videoImg->SetImage(videoScreenshot, vmode->fbWidth, vmode->viHeight);
-	videoImg->SetScaleX(1.0f/gridTex); // the paused picture is 640 real pixels: exactly the width of the screen
+	videoImg->SetScaleX(GridLayoutW()/vmode->fbWidth); // the paused picture, stretched to the width of the screen
 	videoImg->SetVisible(false);
 	menuWindow->Append(videoImg);
 

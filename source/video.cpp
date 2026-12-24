@@ -42,6 +42,8 @@ u8 * videoScreenshot = NULL;
 int screenheight = 480;
 int screenwidth = 640;
 f32 gridTex = 1.0f; // the pixel grid the pictures and letters are made for (see video.h)
+int gridFb = 640;
+int drawPass = 0;
 u32 FrameTimer = 0;
 bool drawGui = false;
 bool pal = false;
@@ -106,7 +108,7 @@ void ResetVideo_Menu()
 	guMtxTransApply (GXmodelView2D, GXmodelView2D, 0.0F, 0.0F, -50.0F);
 	GX_LoadPosMtxImm(GXmodelView2D,GX_PNMTX0);
 
-	guOrtho(p,0,screenheight,0,640/gridTex,0,300); // 853.33 units across on a wide screen: 4 units are exactly 3 pixels
+	guOrtho(p,0,screenheight,0,GridLayoutW(),0,300); // 853.33 units across on a wide screen
 	GX_LoadProjectionMtx(p, GX_ORTHOGRAPHIC);
 }
 
@@ -180,7 +182,9 @@ void fadeout_copyfilter()
  *
  * Renders everything current sent to GX, and flushes video
  ***************************************************************************/
-void Menu_Render()
+// tim49: what every frame of the interface does before and after it is drawn, whether it
+// is drawn in one go (Menu_Render) or in two halves (the wide-screen loop in menu.cpp).
+void Menu_FrameStart()
 {
 	//This fixes some noticeable garbage flicker when a video ends.
 	if(tiledBlack) {
@@ -191,7 +195,27 @@ void Menu_Render()
 		if(timerBlack == 0)
 			tiledBlack = false;
 	}
+}
+
+void Menu_FrameDone()
+{
+	if (fade_boot)
+		fadeout_copyfilter();
+	else if (fade_not)
+		fadein_copyfilter();
+	++FrameTimer;
 	
+	if(delayrender && FrameTimer > 4) {
+		if(!AutobootExit)
+			VIDEO_SetBlack(FALSE);
+		delayrender = false;
+	}
+}
+
+void Menu_Render()
+{
+	Menu_FrameStart();
+
 	//whichfb ^= 1; // flip framebuffer
 	GX_SetZMode(GX_TRUE, GX_LEQUAL, GX_TRUE);
 	GX_SetColorUpdate(GX_TRUE);
@@ -209,17 +233,7 @@ void Menu_Render()
 		VIDEO_WaitVSync();
 	}
 
-	if (fade_boot)
-		fadeout_copyfilter();
-	else if (fade_not)
-		fadein_copyfilter();
-	++FrameTimer;
-	
-	if(delayrender && FrameTimer > 4) {
-		if(!AutobootExit)
-			VIDEO_SetBlack(FALSE);
-		delayrender = false;
-	}
+	Menu_FrameDone();
 }
 
 /****************************************************************************
@@ -307,7 +321,7 @@ void Menu_DrawImgT(f32 xpos, f32 ypos, u16 width, u16 height, u16 texWidth, u8 d
 	if(exact)
 		xpos = GridSnapX(xpos);
 	if(!GridExact())
-		exact = false; // the screen is 720 across just now: the texels do not land on pixels
+		exact = false; // the screen is another width just now: the texels do not land on pixels
 
 	GXTexObj texObj;
 	GX_InitTexObj(&texObj, data, texWidth, height, format, GX_CLAMP, GX_CLAMP, GX_FALSE);
@@ -355,6 +369,55 @@ void Menu_DrawImgT(f32 xpos, f32 ypos, u16 width, u16 height, u16 texWidth, u8 d
 	GX_End();
 
 	GX_LoadPosMtxImm (GXmodelView2D, GX_PNMTX0);
+
+	GX_SetTevOp (GX_TEVSTAGE0, GX_PASSCLR);
+	GX_SetVtxDesc (GX_VA_TEX0, GX_NONE);
+}
+
+/****************************************************************************
+ * Menu_DrawStrip (tim49)
+ *
+ * The middle of a row or bar: a piece that is the same all the way across, drawn
+ * once from x to x + w (both put on pixel edges) instead of side by side many
+ * times. Every pixel across takes the texture's first column, so it stays exact
+ * at any width.
+ ***************************************************************************/
+void Menu_DrawStrip(f32 x, f32 y, f32 w, u16 height, u16 texWidth, u8 data[], u8 alpha, u8 format)
+{
+	if(data == NULL || w <= 0)
+		return;
+
+	if(texWidth%4) texWidth += (4-texWidth%4);
+	if(height%4) height += (4-height%4);
+
+	f32 x2 = GridSnapX(x + w);
+	x = GridSnapX(x);
+	f32 u = 0.5f / texWidth;
+
+	GXTexObj texObj;
+	GX_InitTexObj(&texObj, data, texWidth, height, format, GX_CLAMP, GX_CLAMP, GX_FALSE);
+	GX_InitTexObjFilterMode(&texObj, GX_NEAR, GX_NEAR);
+	GX_LoadTexObj(&texObj, GX_TEXMAP0);
+	GX_InvalidateTexAll();
+
+	GX_SetTevOp (GX_TEVSTAGE0, GX_MODULATE);
+	GX_SetVtxDesc (GX_VA_TEX0, GX_DIRECT);
+	GX_LoadPosMtxImm (GXmodelView2D, GX_PNMTX0);
+
+	GX_Begin(GX_QUADS, GX_VTXFMT0, 4);
+	GX_Position3f32(x, y, 0);
+	GX_Color4u8(0xFF,0xFF,0xFF,alpha);
+	GX_TexCoord2f32(u, 0);
+	GX_Position3f32(x2, y, 0);
+	GX_Color4u8(0xFF,0xFF,0xFF,alpha);
+	GX_TexCoord2f32(u, 0);
+	GX_Position3f32(x2, y+height, 0);
+	GX_Color4u8(0xFF,0xFF,0xFF,alpha);
+	GX_TexCoord2f32(u, 1);
+	GX_Position3f32(x, y+height, 0);
+	GX_Color4u8(0xFF,0xFF,0xFF,alpha);
+	GX_TexCoord2f32(u, 1);
+	GX_End();
 
 	GX_SetTevOp (GX_TEVSTAGE0, GX_PASSCLR);
 	GX_SetVtxDesc (GX_VA_TEX0, GX_NONE);
@@ -674,6 +737,11 @@ void SetVIscale()
 
 void SetVIscaleback()
 {
+	if(vmode->fbWidth == 720) // tim49: a 720-pixel picture always goes out 720 wide
+	{
+		SetVIscale();
+		return;
+	}
 	if (CONF_GetAspectRatio() == CONF_ASPECT_16_9)
 		vmode->viWidth = 711;
 	else
@@ -865,7 +933,8 @@ InitVideo ()
 	if (CONF_GetAspectRatio() == CONF_ASPECT_16_9) {
 		vmode->viWidth = 711;
 		screenwidth = 854;
-		gridTex = 0.75f;
+		gridTex = 27.0f/32.0f; // tim49: the interface is drawn 720 across
+		gridFb = 720;
 	}
 
 	HOffset();

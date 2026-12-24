@@ -4,6 +4,6 @@ from PIL import Image
 d,n=sys.argv[1],sys.argv[2]
 im=Image.open('%s/%s.ppm'%(d,n))
 if len(sys.argv)>3:
-    x,y,w,h,z=map(int,sys.argv[3:8]); im=im.crop((x,y,x+w,y+h)).resize((int(w*z*4/3),h*z),Image.NEAREST)
-else: im=im.resize((854,480),Image.BILINEAR)
+    x,y,w,h,z=map(int,sys.argv[3:8]); im=im.crop((x,y,x+w,y+h)).resize((int(w*z*853.33/im.size[0]),h*z),Image.NEAREST)
+else: im=im.resize((854,480),Image.BILINEAR)  # as the TV shows it
 im.save('%s/%s%s.png'%(d,n,'_z' if len(sys.argv)>3 else ''))

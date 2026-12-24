@@ -495,6 +495,9 @@ void GuiElement::SetEffectGrow()
 
 void GuiElement::UpdateEffects()
 {
+	if(drawPass) // the second half of a frame: the effects have moved on already
+		return;
+
 	if(effects & (EFFECT_SLIDE_IN | EFFECT_SLIDE_OUT))
 	{
 		if(effects & EFFECT_SLIDE_IN)

@@ -65,7 +65,7 @@
 using namespace std;
 
 extern FreeTypeGX *fontSystem[];
-extern FreeTypeGX *fontSystem720[]; // the same sizes, made for the screen when it is 720 pixels across (screensaver, tiled video)
+extern FreeTypeGX *fontSystem720[]; // the same sizes for the other screen width: 720 on a 4:3 TV (tiled video), 640 on a wide one (the bar over a video played 640 across)
 
 // Tim's build: the light look (see claude/wiimc-design-refresh.md in the project).
 // Text on the light background, on white rows and on the pale grey bars:

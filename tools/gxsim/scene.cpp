@@ -13,10 +13,10 @@ const char *gettext(const char *m) { return m; }
 extern "C" { void sim_clear(float, float, float); void sim_save(const char *); extern float simRight, simBottom; extern int simW; }
 int screenwidth = 854, screenheight = 480;
 #ifdef NEW
-f32 gridTex = 0.75f;
+f32 gridTex = 27.0f/32.0f; int gridFb = 720; int drawPass = 0;
 #endif
 Mtx GXmodelView2D;
-GXRModeObj vm = {0, 640, 480, 480}; GXRModeObj *vmode = &vm;
+GXRModeObj vm = {0, 720, 480, 480}; GXRModeObj *vmode = &vm;
 u32 FrameTimer = 0; GuiTrigger userInput[4];
 void RequestRumble(int) {} double wiiGetTimePos() { return 72; }
 extern "C" {
@@ -168,9 +168,10 @@ int main(int argc, char **argv)
 {
 	std::string out = argc > 1 ? argv[1] : ".";
 #ifdef NEW
-	if (getenv("W43")) { gridTex = 1; screenwidth = 640; }
-	simRight = 640 / gridTex;
-	if (getenv("W720")) { vm.fbWidth = 720; simW = 720; } // the wide-screen screensaver's screen
+	simW = 720;                                                        // a wide screen: 720 across since tim49
+	if (getenv("W43")) { gridTex = 1; gridFb = 640; vm.fbWidth = 640; simW = 640; screenwidth = 640; }
+	if (getenv("W640")) { vm.fbWidth = 640; simW = 640; }             // the bar over a video that plays 640 across
+	simRight = gridFb / gridTex;
 #endif
 	guMtxIdentity(GXmodelView2D);
 	InitFreeType((u8 *)font_ttf, font_ttf_size);
