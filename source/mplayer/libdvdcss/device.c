@@ -61,6 +61,7 @@
 #    include <malloc.h>
 #    include "../../utils/mem2_manager.h"
 extern bool StartDVDMotor();
+extern bool RestartDVDMotor();
 #endif
 
 #ifdef DARWIN_DVD_IOCTL
@@ -1164,9 +1165,46 @@ static int di_seek(dvdcss_t dvdcss, int i_blocks) {
 	return dvdcss->i_pos;
 }
 
+/* Tim's build (tim48): one read from the disc, tried again when it fails.
+ * A read fails when the drive was stopped (WiiMC stops it after a minute's pause),
+ * and now and then on a marked disc. StartDVDMotor starts a stopped drive and does
+ * nothing to a running one, so the second try covers both. If that fails too, the
+ * drive is started afresh (at most once in 30 seconds) and the read tried once more.
+ * buf must be aligned to 32 bytes. */
+static int di_read_blocks(dvdcss_t dvdcss, void *buf, int blocks, int pos) {
+	int ret = DI_ReadDVD(buf, blocks, pos);
+	if (ret >= 0)
+		return ret;
+
+	print_debug(dvdcss, "DI: read of %d blocks at %d failed with %d, trying again", blocks, pos, ret);
+	if (!StartDVDMotor())
+		return ret;
+	ret = DI_ReadDVD(buf, blocks, pos);
+	if (ret >= 0)
+		return ret;
+
+	if (!RestartDVDMotor())
+		return ret;
+	return DI_ReadDVD(buf, blocks, pos);
+}
+
 static int di_read(dvdcss_t dvdcss, void *buffer, int blocks) {
 	void *bfr;
 	int ret;
+
+	if (blocks <= 0)
+		return 0;
+
+	/* straight into the caller's buffer when it is aligned for the drive: no copy */
+	if (((unsigned long)buffer & 31) == 0) {
+		ret = di_read_blocks(dvdcss, buffer, blocks, dvdcss->i_pos);
+		if (ret < 0) {
+			print_debug(dvdcss, "DI: read failed with %d", ret);
+			return -1;
+		}
+		dvdcss->i_pos += blocks;
+		return blocks;
+	}
 
 	bfr = memalign(32, blocks * DVDCSS_BLOCK_SIZE);
 	if (bfr == NULL) {
@@ -1175,7 +1213,7 @@ static int di_read(dvdcss_t dvdcss, void *buffer, int blocks) {
 		return -1;
 	}
 
-	ret = DI_ReadDVD(bfr, blocks, dvdcss->i_pos);
+	ret = di_read_blocks(dvdcss, bfr, blocks, dvdcss->i_pos);
 
 	if (ret < 0) {
 		print_debug(dvdcss, "DI: read failed with %d", ret);
@@ -1202,12 +1240,11 @@ static int di_readv(dvdcss_t dvdcss, struct iovec *iov, int iovcnt) {
 
 	bfr = memalign(32, len);
 	if (bfr == NULL) {
-		print_debug(dvdcss, "DI: can't allocate %d bytes",
-					len * DVDCSS_BLOCK_SIZE);
+		print_debug(dvdcss, "DI: can't allocate %d bytes", len);
 		return -1;
 	}
 
-	ret = DI_ReadDVD(bfr, len / DVDCSS_BLOCK_SIZE, dvdcss->i_pos);
+	ret = di_read_blocks(dvdcss, bfr, len / DVDCSS_BLOCK_SIZE, dvdcss->i_pos);
 	if (ret < 0) {
 		print_debug( dvdcss, "DI: readv failed with %d", ret);
 		free(bfr);

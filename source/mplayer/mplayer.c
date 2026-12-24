@@ -2960,7 +2960,7 @@ static void pause_loop(void)
 
   if(controlledbygui != 2 && cmd && cmd->id != MP_CMD_QUIT)
   {
-	  if((strncmp(filename, "dvd:", 4) == 0 || strncmp(filename, "dvdnav:", 7) == 0) && !dvd_device)
+	  if((strncmp(filename, "dvd:", 4) == 0 || strncmp(filename, "dvdnav:", 7) == 0) && (!dvd_device || strcmp(dvd_device, "/dev/di") == 0)) // tim48: the Wii's own drive is "/dev/di"; it used to be left stopped after a long pause
 	    StartDVDMotor();
 	  else if(strncmp(filename, "usb", 3) == 0 || (dvd_device && strncmp(dvd_device, "usb", 3) == 0))
 		WakeupUSB();
@@ -5327,7 +5327,7 @@ static void low_cache_loop(void)
 
 	mpctx->osd_function=OSD_PLAY;
 	SetBufferingStatus(0);
-	if((strncmp(filename, "dvd:", 4) == 0 || strncmp(filename, "dvdnav:", 7) == 0) && !dvd_device)
+	if((strncmp(filename, "dvd:", 4) == 0 || strncmp(filename, "dvdnav:", 7) == 0) && (!dvd_device || strcmp(dvd_device, "/dev/di") == 0)) // tim48: the Wii's own drive is "/dev/di"; it used to be left stopped after a long pause
 		StartDVDMotor();
 	else if(strncmp(filename, "usb", 3) == 0 || (dvd_device && strncmp(dvd_device, "usb", 3) == 0))
 		WakeupUSB();

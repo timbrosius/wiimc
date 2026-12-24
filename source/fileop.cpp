@@ -1067,6 +1067,24 @@ bool StartDVDMotor()
 	return false;
 }
 
+// A read failed although the drive should be running: start it afresh. At most once
+// in 30 seconds, so a scratched disc does not turn every bad spot into a restart.
+bool RestartDVDMotor()
+{
+	static u64 last = 0;
+	u64 now = gettime();
+
+	if(last && diff_sec(last, now) < 30)
+		return false;
+	last = now;
+
+	if(!dvd->isInserted(dvd))
+		return false;
+
+	dvdLastUsed = 0;
+	return StartDVDMotor();
+}
+
 bool WakeupUSB()
 {
 	if(USBStorage_IsDVD())

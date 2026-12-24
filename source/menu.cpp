@@ -5638,8 +5638,10 @@ static void MenuDVD()
 	{
 		if(WiiSettings.dvdMenu == 0)
 			sprintf(loadedFile, "dvdnav://");
+		else if(WiiSettings.dvdMenu == 1)
+			sprintf(loadedFile, "dvd://"); // the main (longest) title
 		else
-			sprintf(loadedFile, "dvd://"); // e.g. 2|start-end, not working.
+			sprintf(loadedFile, "dvd://%d", WiiSettings.dvdMenu); // tim48: the title number chosen in Settings (it was ignored for a disc)
 
 		if (device == DEVICE_DVD)
 			sprintf(loadedDevice, "/dev/di");
