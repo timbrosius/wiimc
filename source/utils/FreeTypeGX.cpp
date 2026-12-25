@@ -791,7 +791,8 @@ void FreeTypeGX::getOffset(wchar_t *text, ftgxDataOffset* offset)
  */
 void FreeTypeGX::getOffset(wchar_t const *text, ftgxDataOffset* offset)
 {
-	this->getOffset(text, offset);
+	// (this called itself, without end; nothing uses it so far)
+	this->getOffset(const_cast<wchar_t *>(text), offset);
 }
 
 /**

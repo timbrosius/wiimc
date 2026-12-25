@@ -1304,15 +1304,21 @@ static void ResumeScreensaverThread()
 		return;
 
 	// quick fade for ss
-	if(screensaverThreadHalt && vmode->fbWidth != 720) { // (this fade draws one 640 picture)
-		for(int i = 0; i <= 255; i += 25)
-		{
-			mainWindow->Draw();
-			Menu_DrawRectangle(0,0,screenwidth,screenheight,(GXColor){0, 0, 0, i},1);
-			Menu_Render();
+	if(screensaverThreadHalt) {
+		if(vmode->fbWidth != 720) { // (this fade draws one 640 picture: not on the 720 screen)
+			for(int i = 0; i <= 255; i += 25)
+			{
+				mainWindow->Draw();
+				Menu_DrawRectangle(0,0,screenwidth,screenheight,(GXColor){0, 0, 0, i},1);
+				Menu_Render();
+			}
+			for(int j=0;j < 2;++j)
+				VIDEO_ClearFrameBuffer (vmode, xfb[j], COLOR_BLACK);
 		}
-		for(int j=0;j < 2;++j)
-			VIDEO_ClearFrameBuffer (vmode, xfb[j], COLOR_BLACK);
+		// tim52: the three lines below were skipped along with the fade on the 720 screen
+		// (tim49 to tim51), so on a wide screen the screensaver never counted as showing:
+		// the pointer was drawn over it, and one started with the 1 button was treated
+		// as an automatic one (moving the remote ended it).
 		// Solution for screensaverThreadHalt not always being accurate.
 		ssIsActive = true;
 		// Avoid undefined behavior by forcing setting off.
@@ -1448,16 +1454,20 @@ static void *GuiThread (void *arg)
 			VIDEO_WaitVSync();
 		}
 		int half_ht = vmode->efbHeight; // >> 2 causes trouble, but let's not do height.
-		// The two halves: screen columns 0-367 and 368-719. The graphics chip's own
+		// The two halves: screen columns 0-367 and 352-719. The graphics chip's own
 		// canvas is 640 across, so for the second half it is moved to start at column
-		// 352 of the screen, and columns 16-367 of it are copied out. Every number is a
-		// multiple of 16, and each column of the screen is drawn and copied exactly once.
-		static const int tileAt[2] = { 0, 368 }, tileW[2] = { 368, 352 }, tileBox[2] = { 0, 352 };
+		// 352 of the screen. tim52: these are again the numbers the video player uses
+		// for its own two halves (gx_supp.c), which have run on the Wii for years; the
+		// 16 columns in the middle are drawn in both halves and the second copy wins.
+		// (tim49 to tim51 used halves that did not overlap. The reason given then, that
+		// the old ones were 8 pixels out, was a misreading: the Wii rounds the address
+		// of a copy down to 32 bytes, so "column 360" was always column 352.)
+		static const int tileAt[2] = { 0, 352 }, tileW[2] = { 368, 368 }, tileSc[2] = { 368, 376 }, tileBox[2] = { 0, 352 };
 		for (int x = 0; x < 2; x++)
 		{
 			drawPass = x; // animations and scrolling text move on in the first half only
 
-			GX_SetScissor(tileAt[x], 0, tileW[x], half_ht);
+			GX_SetScissor(tileAt[x], 0, tileSc[x], half_ht);
 			GX_SetScissorBoxOffset(tileBox[x], 0);
 			GX_SetDispCopySrc(tileAt[x] - tileBox[x], 0, tileW[x], half_ht);
 
@@ -1882,6 +1892,11 @@ extern "C" void ShutdownGui()
 
 	while(menuMode != 1)
 		usleep(100); // wait for GUI mode to switch
+
+	// tim52: the interface's threads have ended. Give the video player the screen it
+	// expects, one 640-pixel picture (since tim49 the wide interface leaves it 720 across
+	// and set up for its second half, which the player does not undo)
+	ResetVideo_Player();
 }
 
 static void ResetText()
@@ -6212,8 +6227,8 @@ static void ScreenPositionWindowUpdate(void *ptr, int x, int y)
 		WiiSettings.videoXshift += x;
 		WiiSettings.videoYshift += y;
 
-		char shift[10];
-		sprintf(shift, "%i, %i", WiiSettings.videoXshift, WiiSettings.videoYshift);
+		char shift[32]; // (was 10: two numbers of 4 digits or more ran past its end)
+		snprintf(shift, sizeof(shift), "%i, %i", WiiSettings.videoXshift, WiiSettings.videoYshift);
 		settingText->SetText(shift);
 		b->ResetState();
 	}

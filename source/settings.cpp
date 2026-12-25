@@ -1109,7 +1109,7 @@ SaveSettings (bool silent)
 			if(!dir)
 				continue;
 
-			sprintf(filepath, path[i]);
+			sprintf(filepath, "%s", path[i]);
 			closedir(dir);
 			break;
 		}

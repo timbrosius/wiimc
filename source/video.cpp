@@ -831,10 +831,55 @@ void SetInterlace()
 }
 
 #if 1
+// tim52: the video player itself has put the screen into its 720 two-halves mode. Only then
+// does SetMplTiledOff() have anything to undo: since tim49 a wide interface is 720 across
+// too, and without this the end of every song blanked the screen and set it to 640 and back.
+static bool mplTiledOn = false;
+
+/****************************************************************************
+ * ResetVideo_Player (tim52)
+ *
+ * Called when the interface has stopped and the video player takes the screen.
+ * The wide interface leaves the screen 720 across with the drawing area of its
+ * second half; the player expects one 640-pixel picture (it changes to 720
+ * itself, in SetMplTiled, for "Enhanced Resolution"). These are the steps the
+ * interface used to take when the screensaver's 720 screen ended.
+ ***************************************************************************/
+void ResetVideo_Player()
+{
+	mplTiledOn = false;
+	if(vmode->fbWidth != 720)
+		return;
+
+	// (a 720 picture read 640 across is a sheared one: black instead)
+	for(int i = 0; i < 2; i++)
+	{
+		VIDEO_WaitVSync();
+		VIDEO_ClearFrameBuffer (vmode, xfb[i], COLOR_BLACK);
+	}
+
+	vmode->fbWidth = 640;
+	GX_SetScissorBoxOffset(0, 0);
+	GX_SetViewport(1.0f/24.0f,1.0f/24.0f,vmode->fbWidth,vmode->efbHeight,0,1);
+	f32 yscale = GX_GetYScaleFactor(vmode->efbHeight,vmode->xfbHeight);
+	u32 xfbHeight = GX_SetDispCopyYScale(yscale);
+	GX_SetScissor(0,0,vmode->fbWidth,vmode->efbHeight);
+	GX_SetDispCopySrc(0,0,vmode->fbWidth,vmode->efbHeight);
+	GX_SetDispCopyDst(vmode->fbWidth,xfbHeight);
+	GX_SetFieldMode(GX_DISABLE,((vmode->viHeight==2*vmode->xfbHeight)?GX_ENABLE:GX_DISABLE));
+	GX_Flush();
+	if(WiiSettings.viWidth == 1)
+		SetVIscale();
+	else
+		SetVIscaleback();
+}
+
 void SetMplTiled()
 {
 	if(vmode->fbWidth == 720 || !wiiTiledRender)
 		return;
+
+	mplTiledOn = true;
 	
 	vmode->viWidth = VI_MAX_WIDTH_NTSC;
 	vmode->fbWidth = VI_MAX_WIDTH_NTSC;
@@ -862,8 +907,10 @@ void SetMplTiled()
 
 void SetMplTiledOff()
 {
-	if(!WiiSettings.tiledRender || !wiiTiledRender || ssIsActive)
+	if(!WiiSettings.tiledRender || !wiiTiledRender || ssIsActive || !mplTiledOn)
 		return;
+
+	mplTiledOn = false;
 	
 	// This fixes tearing when calling the menu.
 	int i = 0;

@@ -26,6 +26,7 @@ void InitVideo();
 void InitVideo2();
 void StopGX();
 void ResetVideo_Menu();
+void ResetVideo_Player(); // tim52: the screen as the video player expects it
 void Menu_Render();
 void Menu_DrawImg(f32 xpos, f32 ypos, u16 width, u16 height, u8 data[], f32 degrees, f32 scaleX, f32 scaleY, u8 alphaF, u8 format);
 void Menu_DrawImgT(f32 xpos, f32 ypos, u16 width, u16 height, u16 texWidth, u8 data[], f32 degrees, f32 scaleX, f32 scaleY, u8 alphaF, u8 format);

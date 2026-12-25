@@ -466,8 +466,8 @@ static void AddPartition(sec_t sector, int device, int type, int *devnum)
 	if(device == DEVICE_USB)
 		disc = (DISC_INTERFACE *)usb;
 
-	char mount[10];
-	sprintf(mount, "%s%i", prefix[device], *devnum+1);
+	char mount[16];
+	snprintf(mount, sizeof(mount), "%s%i", prefix[device], *devnum+1);
 	char *name;
 
 	switch(type)

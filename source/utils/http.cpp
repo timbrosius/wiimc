@@ -444,7 +444,16 @@ static u32 http_request(char *url, FILE *hfile, char *buffer, u32 maxsize, bool 
 	char *request = NULL;
 	char *r;
 
-	request = (char*) malloc(2560 + (headers ? strlen(headers) : 0));
+	// tim52: as long as the address needs (it was a fixed 2560 bytes, and a longer address
+	// would have run past the end)
+	request = (char*) malloc(1024 + strlen(http_path) + strlen(http_host) + (headers ? strlen(headers) : 0));
+	if(!request)
+	{
+		wiitls_close(s);
+		free(http_path);
+		free(http_host);
+		return 0;
+	}
 	r = request;
 
 	r += sprintf(r, "%s %s HTTP/1.1\r\n", post ? "POST" : "GET", http_path);

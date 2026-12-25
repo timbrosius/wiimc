@@ -704,8 +704,8 @@ bool InitMPlayer()
 	struct stat st;
 	char filepath[1024];
 	char monopath[1024];
-	sprintf(filepath, "%s/subfont.ttf", appPath);
-	sprintf(monopath, "%s/monospace.ttf", appPath);
+	snprintf(filepath, sizeof(filepath), "%s/subfont.ttf", appPath);
+	snprintf(monopath, sizeof(monopath), "%s/monospace.ttf", appPath);
 
 	if(stat(filepath, &st) == 0)
 		subtitleFontFound = 1;
@@ -753,10 +753,10 @@ bool InitMPlayer()
 		fclose(fp);
 	//END */
 
-	sprintf(MPLAYER_DATADIR,"%s",appPath);
-	sprintf(MPLAYER_CONFDIR,"%s",appPath);
-	sprintf(MPLAYER_LIBDIR,"%s",appPath);
-	sprintf(MPLAYER_CSSDIR,"%s/css",appPath);
+	snprintf(MPLAYER_DATADIR, sizeof(MPLAYER_DATADIR), "%s", appPath);
+	snprintf(MPLAYER_CONFDIR, sizeof(MPLAYER_CONFDIR), "%s", appPath);
+	snprintf(MPLAYER_LIBDIR, sizeof(MPLAYER_LIBDIR), "%s", appPath);
+	snprintf(MPLAYER_CSSDIR, sizeof(MPLAYER_CSSDIR), "%s/css", appPath);
 	DIR *dir = opendir(MPLAYER_CSSDIR);
 
 	if(!dir && mkdir(MPLAYER_CSSDIR, 0777) != 0)
@@ -1131,10 +1131,10 @@ void setOption(char* key, char* valuePointer){
 	unsigned int i = 0;
 	for(i=0; i<12; i++){
 		if(!strcmp("path", key)) {
-			sprintf(loadedFile, valuePointer);
+			snprintf(loadedFile, sizeof(loadedFile), "%s", valuePointer);
 			AutobootExit = true;
 		} else if(!strcmp("theme", key)) {
-			sprintf(curTheme, "%s", valuePointer);
+			snprintf(curTheme, sizeof(curTheme), "%s", valuePointer);
 			if(strcmp(curTheme, "dynamic") == 0)
 				isDynamic = true;
 		} else if(!strcmp("ios", key)) {
@@ -1156,9 +1156,9 @@ void setOption(char* key, char* valuePointer){
 			if(atoi(valuePointer) > 0)
 				forceArtVal = atoi(valuePointer);
 		} else if(!strcmp("onlinePlaylist", key)) {
-			sprintf(onlinePLS, valuePointer);
+			snprintf(onlinePLS, sizeof(onlinePLS), "%s", valuePointer);
 		} else if(!strcmp("onlineBanners", key)) {
-			sprintf(onlineBNR, valuePointer);
+			snprintf(onlineBNR, sizeof(onlineBNR), "%s", valuePointer);
 		} else if(!strcmp("hide240p", key)) {
 			if(atoi(valuePointer) == 1)
 				hide240p = true;
@@ -1228,7 +1228,7 @@ int main(int argc, char *argv[])
 	// path sent by the plugin's argument
 	if(argc > 1 && (argv[1][0] == 'u' || argv[1][0] == 's' || argv[1][0] == 'h'))
 	{
-		sprintf(loadedFile, argv[1]);
+		snprintf(loadedFile, sizeof(loadedFile), "%s", argv[1]);
 		AutobootExit = true;
 		//VIDEO_SetBlack(FALSE);
 	} else {

@@ -127,8 +127,10 @@ void GuiTooltip::SetText(const char * t)
 
 void GuiTooltip::ResetText()
 {
-	if(text)
-		text->ResetText();
+	if(!text)
+		return; // (a tip without words: the line below read through a null pointer)
+
+	text->ResetText();
 
 	int tile = ((float)text->GetTextWidth() / (float)tileImage.GetWidth()) + 1;
 
