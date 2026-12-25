@@ -14,7 +14,7 @@ extern "C" {
 void sim_clear(float r, float g, float b) { for (auto &row : fb) for (auto &p : row) { p[0] = r; p[1] = g; p[2] = b; } }
 void sim_save(const char *path) { FILE *o = fopen(path, "wb"); fprintf(o, "P6 %d 480 255\n", simW); for (auto &row : fb) for (int i = 0; i < simW; i++) for (float c : row[i]) fputc(c < 0 ? 0 : c > 255 ? 255 : (int)(c + 0.5f), o); fclose(o); }
 void sim_px(int x, int y, float *o) { for (int k = 0; k < 3; k++) o[k] = (x < 0 || x >= simW || y < 0 || y >= 480) ? -1 : fb[y][x][k]; }
-u64 gettime(void) { struct timeval tv; gettimeofday(&tv, 0); return tv.tv_sec * 1000000ull + tv.tv_usec; }
+extern int simFrame __attribute__((weak)); u64 gettime(void) { if (getenv("PCM") && &simFrame) return 1000000ull + simFrame * 16667ull; struct timeval tv; gettimeofday(&tv, 0); return tv.tv_sec * 1000000ull + tv.tv_usec; }
 u32 diff_usec(u64 a, u64 b) { return (u32)(b - a); }
 void guMtxIdentity(Mtx m) { memset(m, 0, sizeof(Mtx)); m[0][0] = m[1][1] = m[2][2] = 1; }
 void guMtxConcat(Mtx a, Mtx b, Mtx ab) { Mtx r; for (int i = 0; i < 3; i++) for (int j = 0; j < 4; j++) r[i][j] = a[i][0]*b[0][j] + a[i][1]*b[1][j] + a[i][2]*b[2][j] + (j == 3 ? a[i][3] : 0); memcpy(ab, r, sizeof r); }

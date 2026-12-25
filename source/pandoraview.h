@@ -11,6 +11,7 @@
 
 #include "libwiigui/gui.h"
 #include "pandoraui.h"
+#include "visualizer.h"
 
 enum { PV_OPENING, PV_STATIONS, PV_PLAYING };
 
@@ -57,6 +58,8 @@ class GuiPandoraView : public GuiElement
 		void DrawPlaying();
 		void DrawOpening();
 		void DrawScroll();
+		void ReadSound();
+		void DrawLevels(int x, int y, bool large);
 		void Pic(u8 *tex, bool ready, int size, int x, int y, int drawn, int alpha);
 		Slot *FindSlot(const char *token);
 		bool LoadFile(const char *path, int size, int radius, u8 *tex);
@@ -82,6 +85,14 @@ class GuiPandoraView : public GuiElement
 		int lastX, lastY;
 		u32 tick;
 
+		// the little columns of dots by the title, moving with the music (GUI thread only)
+		VisState vis;
+		short *visSamples;
+		u64 visTime;
+		float visLow[4], visHigh[4]; // the quietest and loudest each column has been lately
+		float level[4];              // 0..1
+		int titleW;                  // the big title's width as shown
+
 		Slot slot[PV_SLOTS];
 		u8 *big[2];              // the playing song's cover, and one to load the next into
 		volatile int bigShown;   // which of them, -1 = none
@@ -90,7 +101,7 @@ class GuiPandoraView : public GuiElement
 		volatile bool sideReady[2];
 		char bigFor[512], sideFor[2][512];
 
-		GuiImageData *ring, *plate, *shuffle, *badge, *track, *thumb, *up, *upOver, *down, *downOver, *cornerL, *cornerR, *antenna;
+		GuiImageData *ring, *plate, *shuffle, *badge, *track, *thumb, *up, *upOver, *down, *downOver, *cornerL, *cornerR, *antenna, *dot, *dotBig;
 		GuiText *name[PV_COLS*PV_ROWS], *when[PV_COLS*PV_ROWS], *initial[PV_COLS*PV_ROWS];
 		GuiText *barTitle, *barArtist;
 		GuiText *bigTitle, *bigArtist, *sideLabel[2], *sideName[2];

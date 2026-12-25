@@ -6,7 +6,9 @@
 #include "video.h"
 #include "wiimc.h"
 #include "filelist.h"
+#define private public
 #include "pandoraview.h"
+#undef private
 #include "settings.h"
 SWiiSettings WiiSettings; bool artSaverFullRes = false, bannerSSactive = false;
 const char *gettext(const char *m) { return m; }
@@ -36,6 +38,10 @@ void PandoraArtShow(int,bool){}
 int PandoraCoverFile(const PandoraSong*,char*o,int s){snprintf(o,s,"/tmp/pvart/8.jpg");return 1;}
 bool PandoraPrevious(PandoraSong*o,char*c,int s){memset(o,0,sizeof*o);strcpy(o->trackToken,"prev");strcpy(o->title,"O Holy Night (Live at the Royal Albert Hall)");snprintf(c,s,"/tmp/pvart/7.jpg");return true;}}
 
+// the sound playing "now": 48 kHz stereo from $PCM at frame simFrame (60 a second), else silence
+int simFrame = 0; static std::vector<short> pcm;
+extern "C" int wiiVisGetSamples(short *m, int n, int *rate) { *rate = 48000; size_t at = (size_t)simFrame * 800 * 2; if (at + n*2 > pcm.size()) return 0;
+	for (int i = 0; i < n; i++) m[i] = (pcm[at + 2*i] + pcm[at + 2*i + 1]) / 2; return n; }
 static GuiWindow *root;
 static std::vector<GuiElement *> all;
 static GuiImage *Img(const u8 *png, int x, int y, GuiElement *parent = NULL, int ah = ALIGN_LEFT, int av = ALIGN_TOP)
@@ -185,6 +191,13 @@ int main(int argc, char **argv)
 	v.SetSong(&s); char n[128]; v.SelectedName(n);
 	sim_clear(0, 0, 0); Blue(v, "Pandora", n); sim_save((out + "/stations.ppm").c_str());
 	v.SetMode(PV_PLAYING); sim_clear(0, 0, 0); Blue(v, "Classical Christmas Radio", "Pandora"); sim_save((out + "/song.ppm").c_str());
+	if (getenv("PCM")) { // the song page and the bar over some seconds of a real song
+		FILE *f = fopen(getenv("PCM"), "rb"); fseek(f, 0, SEEK_END); pcm.resize(ftell(f)/2); rewind(f); fread(&pcm[0], 2, pcm.size(), f); fclose(f);
+		int frames = atoi(getenv("FRAMES")); char nm[64];
+		for (simFrame = 0; simFrame < frames; simFrame++) { sim_clear(0, 0, 0); v.SetMode(getenv("PAGE") ? (atoi(getenv("PAGE")) ? PV_STATIONS : PV_PLAYING) : simFrame % 4 == 2 ? PV_STATIONS : PV_PLAYING); bool st = v.Mode() == PV_STATIONS;
+			if (simFrame % 2 == 0) { Blue(v, st ? "Pandora" : "Classical Christmas Radio", st ? n : "Pandora"); sprintf(nm, "/%s_%04d.ppm", st ? "fb" : "fs", simFrame); sim_save((out + nm).c_str()); } else v.Draw();
+			if (getenv("TRACE")) { for (int q = 0; q < 4; q++) fprintf(stderr, "%.3f ", v.level[q]); fprintf(stderr, "\n"); } }
+	}
 	int bad = Same("text, sizes 13 and 17", dText) + Same("tab with its icon", dTab) + Same("button with its label", dPill) + Same("list row (three pieces) with text", dRow) + Same("round button, centred icon and text", dCentre);
 	return bad ? 1 : 0;
 }

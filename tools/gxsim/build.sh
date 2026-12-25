@@ -27,6 +27,7 @@ for f in libwiigui/gui_element.cpp libwiigui/gui_image.cpp libwiigui/gui_imageda
   o=$O/$(basename $f .cpp).o; g++ $F $I -c $S/$f -o $o; OBJS="$OBJS $o"
 done
 gcc $F $I -c $S/utils/pngu.c -o $O/pngu.o
+[ -f $S/visualizer.c ] && gcc ${F/-fpermissive/} $I -c $S/visualizer.c -o $O/visualizer.o && OBJS="$OBJS $O/visualizer.o"
 g++ $F $I -c $O/gen/vdraw.cpp -o $O/vdraw.o
 g++ $F $I -c scene.cpp -o $O/scene.o
 g++ -o $O/sim $O/scene.o $O/vdraw.o $O/pngu.o $OBJS -ljpeg -lfreetype -lpng -lpthread -lm

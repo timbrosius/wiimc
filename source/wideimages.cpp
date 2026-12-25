@@ -111,6 +111,8 @@
 #include "w_pv_badge_png.h"
 #include "w_pv_corner_l_png.h"
 #include "w_pv_corner_r_png.h"
+#include "w_pv_dot_png.h"
+#include "w_pv_dot_big_png.h"
 #include "w_pv_down_png.h"
 #include "w_pv_down_over_png.h"
 #include "w_pv_minus_i_png.h"
@@ -335,6 +337,8 @@ static const struct { const u8 *plain, *wide; } list[] = {
 	{ pv_badge_png, w_pv_badge_png },
 	{ pv_corner_l_png, w_pv_corner_l_png },
 	{ pv_corner_r_png, w_pv_corner_r_png },
+	{ pv_dot_png, w_pv_dot_png },
+	{ pv_dot_big_png, w_pv_dot_big_png },
 	{ pv_down_png, w_pv_down_png },
 	{ pv_down_over_png, w_pv_down_over_png },
 	{ pv_minus_i_png, w_pv_minus_i_png },

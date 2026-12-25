@@ -264,6 +264,9 @@ add('pv_ring', 116, 116, '<rect x="2" y="2" width="112" height="112" rx="10" fil
 add('pv_plate', 108, 108, '<rect width="108" height="108" rx="8" fill="#3D5CE6"/><rect x="1" y="1" width="106" height="106" rx="7" fill="none" stroke="#fff" stroke-opacity="0.25" stroke-width="2"/>')
 add('pv_shuffle', 108, 108, '<rect width="108" height="108" rx="8" fill="#fff"/><g transform="translate(5,3) scale(0.98)" fill="none" stroke="%s" stroke-width="8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 34h13l36 34h13"/><path d="M18 68h13l9-9M56 43l11-9h13"/><path d="M72 23l11 11-11 11M72 57l11 11-11 11"/></g>' % PB)
 add('pv_badge', 32, 32, '<circle cx="16" cy="16" r="15" fill="#fff"/><g transform="translate(8,8)" fill="%s"><rect x="1" y="7" width="3.5" height="8" rx="1"/><rect x="6.25" y="2" width="3.5" height="13" rx="1"/><rect x="11.5" y="5" width="3.5" height="10" rx="1"/></g>' % PB)
+# the dots of the little sound columns by a title: centred on the wide screen's real pixels (8 units are drawn 7 pixels wide)
+add('pv_dot', 8, 8, '<circle cx="2.857" cy="3" r="1.6" fill="#fff"/>')
+add('pv_dot_big', 8, 8, '<circle cx="3.429" cy="3.5" r="2.0" fill="#fff"/>')
 add('pv_track', 32, 232, '<rect width="32" height="232" rx="10" fill="#061446" fill-opacity="0.45"/>')
 add('pv_thumb', 24, 36, '<rect width="24" height="36" rx="6" fill="#fff"/>')
 for d in ('up', 'down'):
