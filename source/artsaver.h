@@ -18,6 +18,7 @@
 
 #include "libwiigui/gui.h"
 #include "visualizer.h"
+#include "soundlevels.h"
 
 #define ARTSAVER_MAX_LINES 8
 #define ARTSAVER_MAX_SIZE 448   // covers are decoded at up to 448x448
@@ -53,6 +54,7 @@ class GuiArtSaver : public GuiElement
 		int ArtSize();
 		int Margin();
 		void DrawText(u8 alpha);
+		void DrawSource();
 		bool UseVis();
 		void DrawVis();
 		void PollStream(const char *file);
@@ -101,6 +103,13 @@ class GuiArtSaver : public GuiElement
 		int numLines;
 		int dividerX, dividerY;
 		GuiText *measure;
+
+		// tim53
+		SoundLevels levels;      // the columns of dots left of the title
+		int levelsX, levelsY;    // -1 = none (the visualizer shows the sound already)
+		bool fromPandora;        // the song on screen comes from Pandora: said at the top left
+		GuiImageData *sourceIcon;
+		GuiText *sourceName;
 };
 
 #endif

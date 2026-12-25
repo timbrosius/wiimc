@@ -52,6 +52,9 @@ void guMtxIdentity(Mtx m); void guMtxConcat(Mtx a, Mtx b, Mtx ab); void guMtxSca
 void guMtxTransApply(Mtx s, Mtx d, f32 x, f32 y, f32 z); void guMtxRotAxisDeg(Mtx m, guVector *axis, f32 deg);
 static inline void DCFlushRange(void *p, u32 n) {}
 u64 gettime(void); u32 diff_usec(u64 a, u64 b);
+#define diff_ticks(a,b) ((b)-(a))
+#define ticks_to_microsecs(t) (t)
+#define ticks_to_millisecs(t) ((t)/1000)
 static inline s32 LWP_MutexInit(mutex_t *m, int r) { return 0; } static inline s32 LWP_MutexLock(mutex_t m) { return 0; }
 static inline s32 LWP_MutexUnlock(mutex_t m) { return 0; } static inline s32 LWP_MutexDestroy(mutex_t m) { return 0; }
 #ifdef __cplusplus

@@ -22,11 +22,12 @@ I="-I$PWD/stub -I$O/gen -I$S -I$S/utils -I$S/libwiigui -I/usr/include/freetype2"
 F="-g -O1 -w -fpermissive $DEF"
 gcc -c $O/gen/data.S -o $O/data.o
 OBJS="$O/data.o $PWD/gx.o"
-for f in libwiigui/gui_element.cpp libwiigui/gui_image.cpp libwiigui/gui_imagedata.cpp libwiigui/gui_text.cpp libwiigui/gui_button.cpp libwiigui/gui_window.cpp libwiigui/gui_trigger.cpp libwiigui/gui_tooltip.cpp utils/FreeTypeGX.cpp utils/jmemsrc.cpp pandoraview.cpp wideimages.cpp; do
+for f in libwiigui/gui_element.cpp libwiigui/gui_image.cpp libwiigui/gui_imagedata.cpp libwiigui/gui_text.cpp libwiigui/gui_button.cpp libwiigui/gui_window.cpp libwiigui/gui_trigger.cpp libwiigui/gui_tooltip.cpp utils/FreeTypeGX.cpp utils/jmemsrc.cpp pandoraview.cpp soundlevels.cpp artsaver.cpp wideimages.cpp; do
   [ -f $S/$f ] || continue
   o=$O/$(basename $f .cpp).o; g++ $F $I -c $S/$f -o $o; OBJS="$OBJS $o"
 done
 gcc $F $I -c $S/utils/pngu.c -o $O/pngu.o
+gcc ${F/-fpermissive/} $I -c $S/visualizer.c -o $O/visualizer.o && OBJS="$OBJS $O/visualizer.o"
 g++ $F $I -c $O/gen/vdraw.cpp -o $O/vdraw.o
 g++ $F $I -c saver.cpp -o $O/scene.o
 g++ -o $O/sim $O/scene.o $O/vdraw.o $O/pngu.o $OBJS -ljpeg -lfreetype -lpng -lpthread -lm

@@ -196,7 +196,7 @@ int main(int argc, char **argv)
 		int frames = atoi(getenv("FRAMES")); char nm[64];
 		for (simFrame = 0; simFrame < frames; simFrame++) { sim_clear(0, 0, 0); v.SetMode(getenv("PAGE") ? (atoi(getenv("PAGE")) ? PV_STATIONS : PV_PLAYING) : simFrame % 4 == 2 ? PV_STATIONS : PV_PLAYING); bool st = v.Mode() == PV_STATIONS;
 			if (simFrame % 2 == 0) { Blue(v, st ? "Pandora" : "Classical Christmas Radio", st ? n : "Pandora"); sprintf(nm, "/%s_%04d.ppm", st ? "fb" : "fs", simFrame); sim_save((out + nm).c_str()); } else v.Draw();
-			if (getenv("TRACE")) { for (int q = 0; q < 4; q++) fprintf(stderr, "%.3f ", v.level[q]); fprintf(stderr, "\n"); } }
+			if (getenv("TRACE")) { for (int q = 0; q < 4; q++) fprintf(stderr, "%.3f ", v.levels.level[q]); fprintf(stderr, "\n"); } }
 	}
 	int bad = Same("text, sizes 13 and 17", dText) + Same("tab with its icon", dTab) + Same("button with its label", dPill) + Same("list row (three pieces) with text", dRow) + Same("round button, centred icon and text", dCentre);
 	return bad ? 1 : 0;

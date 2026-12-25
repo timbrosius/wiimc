@@ -39,8 +39,6 @@
 #define COVER_Y 412
 #define SONG_X 152
 #define SONG_W 220
-#define LEVELS_W 24     // the columns of dots before the title in the bar, with the gap after them
-#define BIGLEVELS_W 32  // ... and before the title on the song page
 #define BIGTITLE_W 384
 #define SCROLL_X (screenwidth - UI_MARGIN - 32)
 #define TRACK_Y 108
@@ -173,16 +171,7 @@ GuiPandoraView::GuiPandoraView()
 	lastX = lastY = -1000;
 	tick = 0;
 	hoverArrow = 0;
-	VisInit(&vis, 4);
-	visSamples = (short *)mem2_calloc(VIS_FFT_SIZE, sizeof(short), MEM2_BROWSER);
-	visTime = 0;
 	titleW = 0;
-	for(int i = 0; i < 4; i++)
-	{
-		visLow[i] = 0.4f;
-		visHigh[i] = 0.8f;
-		level[i] = 0;
-	}
 
 	for(int i = 0; i < PV_SLOTS; i++)
 	{
@@ -213,8 +202,6 @@ GuiPandoraView::GuiPandoraView()
 	cornerL = new GuiImageData(pv_corner_l_png);
 	cornerR = new GuiImageData(pv_corner_r_png);
 	antenna = new GuiImageData(pv_antenna_png);
-	dot = new GuiImageData(pv_dot_png);
-	dotBig = new GuiImageData(pv_dot_big_png);
 
 	for(int i = 0; i < PV_COLS*PV_ROWS; i++)
 	{
@@ -225,9 +212,9 @@ GuiPandoraView::GuiPandoraView()
 		initial[i]->SetAlignment(ALIGN_CENTRE, ALIGN_MIDDLE);
 		initial[i]->SetPosition(x + PV_TILE/2 - screenwidth/2, y + PV_TILE/2 - screenheight/2);
 	}
-	barTitle = Text(this, 13, WHITE, SONG_X + LEVELS_W, COVER_Y + 10, 0);
-	barArtist = Text(this, 12, SOFT, SONG_X + LEVELS_W, COVER_Y + 27, 0);
-	bigTitle = Text(this, 22, WHITE, BIGLEVELS_W/2, 316, BIGTITLE_W - BIGLEVELS_W, ALIGN_CENTRE);
+	barTitle = Text(this, 13, WHITE, SONG_X + SOUNDLEVELS_W, COVER_Y + 10, 0);
+	barArtist = Text(this, 12, SOFT, SONG_X + SOUNDLEVELS_W, COVER_Y + 27, 0);
+	bigTitle = Text(this, 22, WHITE, SOUNDLEVELS_BIG_W/2, 316, BIGTITLE_W - SOUNDLEVELS_BIG_W, ALIGN_CENTRE);
 	bigTitle->SetScroll(SCROLL_HORIZONTAL);
 	bigArtist = Text(this, 16, SOFTER, 0, 345, 0, ALIGN_CENTRE);
 	for(int i = 0; i < 2; i++)
@@ -256,7 +243,7 @@ GuiPandoraView::~GuiPandoraView()
 		delete sideName[i];
 	}
 	delete ring; delete plate; delete shuffle; delete badge; delete track; delete thumb;
-	delete up; delete upOver; delete down; delete downOver; delete cornerL; delete cornerR; delete antenna; delete dot; delete dotBig;
+	delete up; delete upOver; delete down; delete downOver; delete cornerL; delete cornerR; delete antenna;
 	for(int i = 0; i < PV_COLS*PV_ROWS; i++)
 	{
 		delete name[i];
@@ -266,7 +253,6 @@ GuiPandoraView::~GuiPandoraView()
 	delete barTitle; delete barArtist; delete bigTitle; delete bigArtist; delete openTitle; delete openSub;
 	if(tiles) mem2_free(tiles, MEM2_BROWSER);
 	if(badVersion) mem2_free(badVersion, MEM2_BROWSER);
-	if(visSamples) mem2_free(visSamples, MEM2_BROWSER);
 	LWP_MutexDestroy(lock);
 }
 
@@ -586,8 +572,8 @@ void GuiPandoraView::ApplyTexts()
 	Fit(barArtist, line, SONG_W);
 	bigTitle->SetText(haveSong ? song.title : NULL);
 	titleW = haveSong ? bigTitle->GetTextWidth() : 0;
-	if(titleW > BIGTITLE_W - BIGLEVELS_W)
-		titleW = BIGTITLE_W - BIGLEVELS_W;
+	if(titleW > BIGTITLE_W - SOUNDLEVELS_BIG_W)
+		titleW = BIGTITLE_W - SOUNDLEVELS_BIG_W;
 	if(haveSong)
 		snprintf(line, sizeof(line), "%s%s%s%s", song.rating ? "Liked: " : "", song.artist, song.artist[0] && song.album[0] ? ", " : "", song.album);
 	Fit(bigArtist, line, 384);
@@ -659,60 +645,6 @@ void GuiPandoraView::DrawScroll()
 	thumb->Draw(x + 4, y);
 }
 
-// How high the four columns by the title stand, from the sound playing right now (low notes at
-// the left, high ones at the right). Each column moves between the quietest and the loudest it
-// has been lately, so it keeps moving whatever the music. Paused or silent: they sink.
-void GuiPandoraView::ReadSound()
-{
-	if(!haveSong || !visSamples || (tick & 1)) // 30 times a second is plenty
-		return;
-	u64 now = gettime();
-	float dt = visTime ? diff_usec(visTime, now) / 1000000.0f : 1.0f / 30;
-	if(dt > 0.1f) dt = 0.1f;
-	visTime = now;
-	int rate = 48000;
-	int n = wiiVisGetSamples(visSamples, VIS_FFT_SIZE, &rate);
-	bool sound = false;
-	for(int i = 0; i < n && !sound; i++)
-		sound = visSamples[i] != 0;
-	VisUpdate(&vis, visSamples, sound ? n : 0, rate, dt);
-	for(int i = 0; i < 4; i++)
-	{
-		float v = vis.level[i], want = 0;
-		if(sound)
-		{
-			// the range follows a new high or low quickly and closes in again slowly
-			float mid = (visLow[i] + visHigh[i]) / 2;
-			visHigh[i] += (v > visHigh[i] ? v - visHigh[i] : mid - visHigh[i]) * (v > visHigh[i] ? 8 : 0.35f) * dt;
-			visLow[i] += (v < visLow[i] ? v - visLow[i] : mid - visLow[i]) * (v < visLow[i] ? 8 : 0.35f) * dt;
-			float range = visHigh[i] - visLow[i];
-			if(range < 0.12f) range = 0.12f;
-			want = (v - visLow[i]) / range;
-			if(want < 0) want = 0;
-			if(want > 1) want = 1;
-			want *= 0.55f + 0.45f * want; // the full height is for the loud moments
-		}
-		float k = dt * (want > level[i] ? 14 : 6);
-		level[i] += (want - level[i]) * (k > 1 ? 1 : k);
-	}
-}
-
-// four columns of four dots: lit up to the column's height, faint above it
-void GuiPandoraView::DrawLevels(int x, int y, bool large)
-{
-	GuiImageData *d = large ? dotBig : dot;
-	const int down = large ? 6 : 5;
-	const f32 left = GridSnapX(x), across = GridUnits(GridPx(down)); // steps of whole pixels
-	for(int i = 0; i < 4; i++)
-		for(int j = 0; j < 4; j++) // from the bottom, which is always lit
-		{
-			float lit = j == 0 ? 1 : (level[i] * 4 - j) * 2 + 0.5f;
-			if(lit < 0) lit = 0;
-			if(lit > 1) lit = 1;
-			d->Draw(left + i * across, y + (3 - j) * down, 64 + (int)(191 * lit));
-		}
-}
-
 void GuiPandoraView::DrawStations()
 {
 	int first = top * PV_COLS;
@@ -739,7 +671,7 @@ void GuiPandoraView::DrawStations()
 	{
 		int k = bigShown;
 		Pic(k >= 0 ? small[k] : NULL, k >= 0, PV_SMALL, COVER_X, COVER_Y, PV_SMALL, 255);
-		DrawLevels(SONG_X, COVER_Y + 8, false);
+		levels.Draw(SONG_X, COVER_Y + 8, false);
 		barTitle->Draw();
 		barArtist->Draw();
 	}
@@ -762,7 +694,7 @@ void GuiPandoraView::DrawPlaying()
 	int k = bigShown;
 	Pic(k >= 0 ? big[k] : NULL, k >= 0, PV_BIG, BIG_X, BIG_Y, PV_BIG, 255);
 	if(haveSong)
-		DrawLevels((screenwidth - titleW - BIGLEVELS_W) / 2, 318, true);
+		levels.Draw((screenwidth - titleW - SOUNDLEVELS_BIG_W) / 2, 318, true);
 	bigTitle->Draw();
 	bigArtist->Draw();
 }
@@ -787,10 +719,9 @@ void GuiPandoraView::Draw()
 	if(!this->IsVisible())
 		return;
 	if(!drawPass)
-	{
 		tick++;
-		ReadSound();
-	}
+	if(haveSong)
+		levels.Update();
 	ApplyTexts();
 	switch(mode)
 	{

@@ -22,7 +22,7 @@ I="-I$PWD/stub -I$O/gen -I$S -I$S/utils -I$S/libwiigui -I/usr/include/freetype2"
 F="-g -O1 -w -fpermissive -fsanitize=address,undefined -fno-omit-frame-pointer $DEF"
 gcc -c $O/gen/data.S -o $O/data.o
 OBJS="$O/data.o $PWD/gx_asan.o"
-for f in libwiigui/gui_element.cpp libwiigui/gui_image.cpp libwiigui/gui_imagedata.cpp libwiigui/gui_text.cpp libwiigui/gui_button.cpp libwiigui/gui_window.cpp libwiigui/gui_trigger.cpp libwiigui/gui_tooltip.cpp utils/FreeTypeGX.cpp utils/jmemsrc.cpp pandoraview.cpp wideimages.cpp; do
+for f in libwiigui/gui_element.cpp libwiigui/gui_image.cpp libwiigui/gui_imagedata.cpp libwiigui/gui_text.cpp libwiigui/gui_button.cpp libwiigui/gui_window.cpp libwiigui/gui_trigger.cpp libwiigui/gui_tooltip.cpp utils/FreeTypeGX.cpp utils/jmemsrc.cpp pandoraview.cpp soundlevels.cpp wideimages.cpp; do
   [ -f $S/$f ] || continue
   o=$O/$(basename $f .cpp).o; g++ $F $I -c $S/$f -o $o; OBJS="$OBJS $o"
 done

@@ -8,7 +8,7 @@
 #include "filelist.h"
 #include "pandoraview.h"
 #include "settings.h"
-SWiiSettings WiiSettings; bool artSaverFullRes = false, bannerSSactive = false;
+SWiiSettings WiiSettings; bool bannerSSactive = false;
 const char *gettext(const char *m) { return m; }
 extern "C" { void sim_clear(float, float, float); void sim_save(const char *); extern float simRight, simBottom; extern int simW; }
 int screenwidth = 854, screenheight = 480;
@@ -166,28 +166,38 @@ static void dCentre(int x, int y) { GuiImage *b = Img(round_png, x, y); Img(acti
 
 
 #include "utils/jmemsrc.h"
-static void Pan(const char *file, const char *title, const char *artist, const char *album, const char *year, float down)
-{
-	// GuiArtSaver's numbers: LayoutText, DrawText, DrawArt (ART_PAN)
-	static u8 art[448*448*4] __attribute__((aligned(32))); static u8 buf[1<<20]; FILE *f = fopen(file, "rb"); int len = fread(buf, 1, sizeof buf, f); fclose(f);
-	if (!DecodeJPEGSquare(buf, len, 448, 448, 448, art)) printf("no art\n");
-	float x0 = 8, dw = 854 - x0, dh = dw, y = -(dh - 480) * down; GXColor k = {0,0,0,255};
-	sim_clear(0, 0, 0); if (x0 > 0) Menu_DrawGradient(0, 0, x0, 480, k, k);
-	float v0 = -y / dh, v1 = (480 - y) / dh; Menu_DrawTexRegion(x0, 0, dw, 480, art, 448, 448, GX_TF_RGBA8, 0, v0, 1, v1, W, W);
-	Menu_DrawGradient(0, 480*0.42f, 854, 480*0.58f + 1, (GXColor){0,0,0,0}, (GXColor){0,0,0,215});
-	const GXColor light = {210,210,210,255}, grey = {178,178,178,255}, sh = {0,0,0,255}, div = {120,120,120,255};
-	auto lh = [](int z) { return z + z/4; }; int x = 52, total = 5*lh(13), ty = 480 - 44 - total;
-	auto line = [&](const char *t, int z, GXColor c, bool bold, int dy) {
-		int look = FTGX_LOOK_SMOOTH | (bold ? FTGX_LOOK_BOLD : 0);
-		GuiText *g = Txt(t, z, sh, x + 2, ty + dy + 2); g->SetLook(look); g->SetAlpha(140); g->Draw();
-		g = Txt(t, z, c, x, ty + dy); g->SetLook(look); g->Draw(); all.clear(); ty += lh(z); };
-	line(title, 13, W, true, -2); line(artist, 13, light, false, 0); Menu_DrawGradient(x, ty + 8, 34, 2, div, div); ty += lh(13);
-	line(album, 13, grey, false, 0); line(year, 13, grey, false, 0);
-}
+#define private public
+#include "artsaver.h"
+#undef private
+// the sound playing "now": 48 kHz stereo from $PCM at frame simFrame (60 a second), else silence
+int simFrame = 0; static std::vector<short> pcm;
+extern "C" int wiiVisGetSamples(short *m, int n, int *rate) { *rate = 48000; size_t at = (size_t)simFrame * 800 * 2; if (at + n*2 > pcm.size()) return 0;
+	for (int i = 0; i < n; i++) m[i] = (pcm[at + 2*i] + pcm[at + 2*i + 1]) / 2; return n; }
+static u8 *Cover(const char *file) {
+	u8 *art = (u8 *)memalign(32, 448*448*4); static u8 buf[1<<20]; FILE *f = fopen(file, "rb"); int len = fread(buf, 1, sizeof buf, f); fclose(f);
+	if (!DecodeJPEGSquare(buf, len, 448, 448, 448, art)) printf("no art\n"); return art; }
+#include "stubs_saver.inc"
 int main(int argc, char **argv)
 {
 	std::string out = argv[1]; simW = 720; simRight = gridFb / gridTex;
+	if (getenv("W43")) { gridTex = 1; gridFb = 640; vm.fbWidth = 640; simW = 640; screenwidth = 640; simRight = 640; }
 	guMtxIdentity(GXmodelView2D); InitFreeType((u8 *)font_ttf, font_ttf_size); root = new GuiWindow(screenwidth, screenheight);
-	Pan("/tmp/pvart/8.jpg", "Amid the Falling Snow", "Enya", "And Winter Came...", "2008", 0.45f); sim_save((out + "/pan.ppm").c_str());
-	Pan("/tmp/pvart/7.jpg", "O Holy Night", "Celtic Woman", "Home for Christmas", "2012", 0.6f); sim_save((out + "/pan2.ppm").c_str());
+	if (getenv("PCM")) { FILE *f = fopen(getenv("PCM"), "rb"); fseek(f, 0, SEEK_END); pcm.resize(ftell(f)/2); rewind(f); fread(&pcm[0], 2, pcm.size(), f); fclose(f); }
+	int frames = getenv("FRAMES") ? atoi(getenv("FRAMES")) : 200;
+	GuiArtSaver s(NULL);
+	struct { const char *n, *cover; int mode; bool pandora; const char *t, *a, *l, *y; } P[4] = {
+		{"pan", "/tmp/pvart/8.jpg", ART_PAN, true, "Amid the Falling Snow", "Enya", "And Winter Came...", "2008"},
+		{"pan2", getenv("PALE") ? getenv("PALE") : "/tmp/pvart/7.jpg", ART_PAN, true, "O Holy Night (Live from the Helix in Dublin, with full orchestra and choir and everybody singing along)", "Celtic Woman", "Home for Christmas", ""},
+		{"reflect", "/tmp/pvart/6.jpg", ART_REFLECT, true, "Amid the Falling Snow", "Enya", "And Winter Came...", "2008"},
+		{"local", "/tmp/pvart/2.jpg", ART_PAN, false, "Amid the Falling Snow", "Enya", "And Winter Came...", "2008"}};
+	for (auto &p : P) {
+		simPandora = p.pandora; s.Start(p.mode); s.pendingArt.data = Cover(p.cover); s.pendingArt.w = s.pendingArt.h = 448;
+		strcpy(s.pendingTitle, p.t); strcpy(s.pendingArtist, p.a); strcpy(s.pendingAlbum, p.l); strcpy(s.pendingYear, p.y); s.pendingReady = true;
+		int n0 = simFrame; char nm[64];
+		for (int i = 0; i < frames; i++, simFrame++) { sim_clear(0, 0, 0); s.Draw();
+			if (getenv("ALL") && i % 2 == 0) { sprintf(nm, "/%s_%04d.ppm", p.n, i); sim_save((out + nm).c_str()); } }
+		sim_save((out + "/" + p.n + ".ppm").c_str()); simFrame = n0;
+		s.Stop();
+		if (getenv("ALL")) break;
+	}
 }

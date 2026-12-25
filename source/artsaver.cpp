@@ -22,6 +22,7 @@
 #include "utils/mp4cover.h"
 #include "utils/http.h"
 #include "pandoraui.h"
+#include "filelist.h"
 
 bool artSaverFullRes = false; // read by DecodeJPEG: keep covers at full resolution (up to 640 px)
 
@@ -413,6 +414,13 @@ GuiArtSaver::GuiArtSaver(GuiImage *fallbackArt)
 	height = screenheight;
 	for(int i = 0; i < ARTSAVER_MAX_LINES; i++)
 		lines[i].text = NULL;
+	levelsX = levelsY = -1;
+	fromPandora = false;
+	sourceIcon = new GuiImageData(pv_t_pandora_png); // WiiMC's own icon for the Pandora section
+	sourceName = new GuiText("Pandora", 15, (GXColor){255, 255, 255, 255});
+	sourceName->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
+	sourceName->SetParent(this);
+	sourceName->SetLook(FTGX_LOOK_SMOOTH | FTGX_LOOK_BOLD);
 	VisInit(&vis, 48);
 	visTime = 0;
 	lastIcy[0] = 0;
@@ -422,6 +430,8 @@ GuiArtSaver::~GuiArtSaver()
 {
 	Stop();
 	delete measure;
+	delete sourceName;
+	delete sourceIcon;
 }
 
 void GuiArtSaver::Start(int m)
@@ -712,6 +722,7 @@ void GuiArtSaver::ClearText()
 	}
 	numLines = 0;
 	dividerX = dividerY = -1;
+	levelsX = levelsY = -1;
 }
 
 /****************************************************************************
@@ -817,10 +828,16 @@ void GuiArtSaver::LayoutText()
 	ClearText();
 	textDirty = false;
 	textTime = gettime();
+	fromPandora = !UseVis() && PandoraIsSong(loadedFile);
 	if(!title[0])
 		return;
 
 	int x = Margin();
+	if(!UseVis())
+	{
+		levelsX = x;
+		x += SOUNDLEVELS_W;
+	}
 	int maxW = (mode == ART_REFLECT && !UseVis()) ? ArtLeft() - x - 28 : screenwidth - 2*x;
 	if(maxW > 470) maxW = 470;
 
@@ -851,6 +868,7 @@ void GuiArtSaver::LayoutText()
 			lines[numLines].text = t; lines[numLines].x = x; lines[numLines].y = y; \
 			lines[numLines].bold = isBold; lines[numLines].color = col; numLines++; }
 
+	levelsY = y - 2; // the dots are centred on the title's first line
 	for(int i = 0; i < nt; i++) { ADD_LINE(tl[i], TITLE_SIZE, white, true); y += LineHeight(TITLE_SIZE); }
 	y += 2;
 	for(int i = 0; i < na; i++) { ADD_LINE(al[i], ARTIST_SIZE, light, false); y += LineHeight(ARTIST_SIZE); }
@@ -882,6 +900,25 @@ void GuiArtSaver::DrawText(u8 a)
 	}
 	if(dividerY >= 0)
 		Menu_DrawGradient(dividerX, dividerY, 34, 2, Col(120, 120, 120, a), Col(120, 120, 120, a));
+	if(levelsX >= 0)
+		levels.Draw(levelsX, levelsY, false, a);
+}
+
+// Top left: which service the music comes from (it stays put from song to song)
+void GuiArtSaver::DrawSource()
+{
+	const int x = Margin(), y = 36;
+	if(mode == ART_PAN) // over the cover, which can be pale there
+		Menu_DrawGradient(0, 0, screenwidth, 110, Col(0, 0, 0, 120), Col(0, 0, 0, 0));
+	sourceIcon->Draw(x, y, 230);
+	sourceName->SetColor((GXColor){0, 0, 0, 255});
+	sourceName->SetAlpha(140);
+	sourceName->SetPosition(x + 32, y + 5);
+	sourceName->Draw();
+	sourceName->SetColor((GXColor){255, 255, 255, 255});
+	sourceName->SetAlpha(230);
+	sourceName->SetPosition(x + 30, y + 3);
+	sourceName->Draw();
 }
 
 /****************************************************************************
@@ -1084,7 +1121,11 @@ void GuiArtSaver::Draw()
 	if(mode == ART_PAN && !useVis) // darken the bottom so the text stays readable
 		Menu_DrawGradient(0, sh * 0.42f, sw, sh * 0.58f + 1, Col(0, 0, 0, 0), Col(0, 0, 0, 215));
 
+	if(!useVis)
+		levels.Update();
 	DrawText((u8)(255 * frameTextFade));
+	if(fromPandora && !useVis)
+		DrawSource();
 
 	// fade in from black when the screensaver starts
 	float g = Clamp01(since / START_FADE_MS);
