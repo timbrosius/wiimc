@@ -49,6 +49,7 @@ extern "C" {
 #include "utils/gettext.h"
 #include "utils/wiitls.h"
 #include "pandoraui.h"
+#include "youtube/ytplay.h"
 
 #define PARSESTACK (32*1024)
 #define DEVICESTACK (32*1024)
@@ -1184,7 +1185,7 @@ bool IsOnlineMediaPath(char *path)
 
 	// Tim's build: the Pandora folder isn't in onlinemedia.xml, but it is a real
 	// Online folder (without this, the path was wiped and the click did nothing)
-	if(PandoraIsFolder(path))
+	if(PandoraIsFolder(path) || YouTubeIsFolder(path))
 		return true;
 
 	BROWSERENTRY *i;
@@ -2587,8 +2588,17 @@ int ParseOnlineMedia()
 		UpdateBrowser();
 		return browser.numEntries;
 	}
+	if(YouTubeIsFolder(browser.dir)) // yt1: the search row and the last results
+	{
+		YouTubeAddEntries();
+		UpdateBrowser();
+		return browser.numEntries;
+	}
 	if(browser.dir[0] == 0)
+	{
 		PandoraAddRootFolder();
+		YouTubeAddRootFolder();
+	}
 
 	char tmpurl[MAXPATHLEN];
 	char tmpurl2[MAXPATHLEN*3];

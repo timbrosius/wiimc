@@ -42,6 +42,7 @@ char MPLAYER_CSSDIR[512];
 #include "mplayer/input/input.h"
 #include "mplayer/osdep/gx_supp.h"
 #include "pandoraui.h"
+#include "youtube/ytplay.h"
 #include "streamlog.h"
 #include "utils/http.h"
 
@@ -512,7 +513,8 @@ extern "C" bool FindNextFile(bool load)
 		// Tim's build: work out the next video first. If there is none (an empty list -
 		// e.g. the file never opened, so no list was made) stop as if auto-play were off.
 		BROWSERENTRY *nextVideo = NULL;
-		bool noNext = !WiiSettings.autoPlayNextVideo || (!browserVideos.selIndex && WiiSettings.autoPlayNextVideo <= AUTOPLAY_ON);
+		bool noNext = !WiiSettings.autoPlayNextVideo || YouTubeIsVideo(loadedFile) || // (yt1: a YouTube video has to be got ready first)
+			 (!browserVideos.selIndex && WiiSettings.autoPlayNextVideo <= AUTOPLAY_ON);
 
 		if(!noNext)
 		{

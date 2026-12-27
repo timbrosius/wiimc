@@ -256,5 +256,5 @@ const char validSubtitleExtensions[][6] =
 
 const char validInternetProtocols[][6] =
 {
-	"http", "https", "mms", ""
+	"http", "https", "mms", "ytv", ""
 };

@@ -481,6 +481,7 @@ SRCS_COMMON = asxparser.c \
               stream/stream_file.c \
               stream/stream_mf.c \
               stream/stream_null.c \
+              stream/stream_youtube.c \
               stream/url.c \
               sub/eosd.c \
               sub/find_sub.c \

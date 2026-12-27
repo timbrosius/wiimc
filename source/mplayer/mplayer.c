@@ -215,6 +215,8 @@ static float orig_stream_cache_min_percent=-1;
 static float orig_stream_cache_seek_min_percent=-1;
 static int orig_stream_cache_size=-1;
 static bool playing_file=false;
+static int film_running=0; // yt1: a video is on the screen (see wiiFilmWait)
+int YouTubeStreamPart(void);
 static int force_frame_dropping=-1;
 #endif
 
@@ -4346,8 +4348,14 @@ if (mpctx->sh_video)
 {
 	stream_cache_min_percent=orig_stream_cache_min_percent;
 	stream_cache_seek_min_percent=orig_stream_cache_seek_min_percent;
+	film_running=1;
 
-	if(strncmp(fileplaying,"http:",5) == 0 || strncmp(fileplaying,"https:",6) == 0 || strncmp(fileplaying,"mms:",4) == 0)
+	if(strncmp(fileplaying,"ytv:",4) == 0) // yt1: 0.8 MB, about 12 s; the rest is on the card
+	{
+		stream_cache_min_percent=10;
+		stream_cache_seek_min_percent=5;
+	}
+	else if(strncmp(fileplaying,"http:",5) == 0 || strncmp(fileplaying,"https:",6) == 0 || strncmp(fileplaying,"mms:",4) == 0)
 	{
 		stream_cache_min_percent=online_stream_cache_min_percent;
 		stream_cache_seek_min_percent=5;
@@ -4857,6 +4865,7 @@ goto_next_file:  // don't jump here after ao/vo/getch initialization!
     }
 #ifdef GEKKO
 playing_file=false;
+film_running=0;
 new_load = true; // hack for avi seek
 thp_vid=false;
 loop_st_point = 0;
@@ -5048,6 +5057,7 @@ static void save_restore_point(char *_filename, char *_partitionlabel)
 		strncmp(_filename,"dvdnav:",7) == 0 || 
 		strncmp(_filename,"http:",5) == 0 ||
 		strncmp(_filename,"https:",6) == 0 ||
+		strncmp(_filename,"ytv:",4) == 0 ||
 		strncmp(_filename,"mms:",4) == 0)
 		return;
 
@@ -5346,6 +5356,55 @@ static void low_cache_loop(void)
 
 	GetRelativeTime(); // ignore time that passed during pause
 	
+}
+
+// yt1: the player needs a part of a YouTube video that is not here yet, as after a jump (called
+// again and again from cache2.c, about every 10 ms, on the player's own thread). Shows
+// "Buffering". 1 = the viewer wants to leave: the video then ends.
+static int film_wait_shown = 0;
+
+int wiiFilmWait(void)
+{
+	static unsigned int begun = 0, last = 0;
+	unsigned int now = GetTimerMS();
+	mp_cmd_t *cmd;
+	int part;
+
+	if(controlledbygui == 2) // mplayer shutdown requested!
+		return 1;
+	if(!film_running) // being opened: the menu's "Loading" box is on the screen
+		return 0;
+	if(now - last > 500)
+		begun = now;
+	last = now;
+	if(now - begun < 400)
+		return 0;
+
+	if((cmd = mp_input_get_cmd(0, 0, 1)) != NULL && cmd->id == MP_CMD_QUIT) // B or home
+	{
+		cmd = mp_input_get_cmd(0, 0, 0);
+		mp_cmd_free(cmd);
+		return 1;
+	}
+
+	part = YouTubeStreamPart();
+	SetBufferingStatus(part < 1 ? 1 : part > 99 ? 99 : part);
+	film_wait_shown = 1;
+	if(mpctx->sh_video && mpctx->video_out && vo_config_count)
+	{
+		mpctx->video_out->check_events();
+		DrawMPlayer();
+	}
+	return 0;
+}
+
+void wiiFilmWaitDone(void)
+{
+	if(!film_wait_shown)
+		return;
+	film_wait_shown = 0;
+	SetBufferingStatus(0);
+	GetRelativeTime(); // ignore the time that passed
 }
 
 void fast_pause()
@@ -5800,7 +5859,8 @@ void wiiSetCacheFill(int fill)
 	orig_stream_cache_min_percent = fill;
 
 	// only change fill for local streams
-	if(filename && strncmp(filename,"http:",5) != 0 && strncmp(filename,"https:",6) != 0 && strncmp(filename,"mms:",5) != 0)
+	if(filename && strncmp(filename,"http:",5) != 0 && strncmp(filename,"https:",6) != 0 && strncmp(filename,"mms:",5) != 0
+		&& strncmp(filename,"ytv:",4) != 0)
 		stream_cache_min_percent = fill;
 }
 

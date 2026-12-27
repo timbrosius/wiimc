@@ -31,6 +31,10 @@ int http_download_part(const char *url, FILE *f, u32 from, u32 *total, volatile 
 #ifdef __cplusplus
 extern "C"
 #endif
+int http_tls_open(const char *host); // yt1: a secure connection (not certificate-checked), or -1
+#ifdef __cplusplus
+extern "C"
+#endif
 void http_net_check(char *out, int size); // Tim's build: one line on the state of the Wii's connection (for the log)
 #ifdef __cplusplus
 extern "C"

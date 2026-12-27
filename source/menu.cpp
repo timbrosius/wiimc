@@ -43,6 +43,7 @@ extern "C" {
 #include "mplayer/stream/url.h"
 #include "utils/wiitls.h"
 #include "pandoraui.h"
+#include "youtube/ytplay.h"
 }
 #include "pandoraview.h"
 
@@ -642,6 +643,10 @@ static void BrowseTitle(int menu, bool force)
 	if(menu == MENU_BROWSE_ONLINEMEDIA && PandoraIsFolder(browser.dir))
 	{
 		SetTopTitle("Pandora", "Your stations");
+	}
+	else if(menu == MENU_BROWSE_ONLINEMEDIA && YouTubeIsFolder(browser.dir))
+	{
+		SetTopTitle("YouTube", YouTubeFolderTitle());
 	}
 	else if(len == 0)
 	{
@@ -2254,29 +2259,30 @@ ProgressWindow(char *title, char *msg)
 	dialogBoxImg.SetAlpha(220);
 	
 	int baroffset = 556/2 - progressEmpty->GetWidth()/2;
+	int bary = progressCancelCallback ? 10 : 40; // (yt1: room for the button)
 
 	GuiImage progressEmptyImg(progressEmpty);
 	progressEmptyImg.SetAlignment(ALIGN_LEFT, ALIGN_MIDDLE);
-	progressEmptyImg.SetPosition(baroffset, 40);
+	progressEmptyImg.SetPosition(baroffset, bary);
 	
 	GuiImage progressLeftImg(progressLeft);
 	progressLeftImg.SetAlignment(ALIGN_LEFT, ALIGN_MIDDLE);
-	progressLeftImg.SetPosition(baroffset, 40);
+	progressLeftImg.SetPosition(baroffset, bary);
 	progressLeftImg.SetVisible(false);
 	
 	GuiImage progressMidImg(progressMid);
 	progressMidImg.SetAlignment(ALIGN_LEFT, ALIGN_MIDDLE);
-	progressMidImg.SetPosition(baroffset+8, 40);
+	progressMidImg.SetPosition(baroffset+8, bary);
 	progressMidImg.SetTile(0);
 
 	GuiImage progressLineImg(progressLine);
 	progressLineImg.SetAlignment(ALIGN_LEFT, ALIGN_MIDDLE);
-	progressLineImg.SetPosition(baroffset+8, 40);
+	progressLineImg.SetPosition(baroffset+8, bary);
 	progressLineImg.SetVisible(false);
 
 	GuiImage progressRightImg(progressRight);
 	progressRightImg.SetAlignment(ALIGN_RIGHT, ALIGN_MIDDLE);
-	progressRightImg.SetPosition(-baroffset, 40);
+	progressRightImg.SetPosition(-baroffset, bary);
 	progressRightImg.SetVisible(false);
 
 	GuiImage throbberImg(throbber[0]);
@@ -2385,7 +2391,7 @@ ProgressWindow(char *title, char *msg)
 				tile = (maxtile+2)*(done-0.02);
 				if(tile > maxtile) tile = maxtile;
 				progressMidImg.SetTile(tile);
-				progressLineImg.SetPosition(baroffset+8 + tile*4, 40);
+				progressLineImg.SetPosition(baroffset+8 + tile*4, bary);
 				progressLineImg.SetVisible(true);
 			}
 			
@@ -2484,6 +2490,25 @@ ShowProgress (const char *msg, int done, int total)
 	LWP_ResumeThread (progressthread);
 }
 }
+// yt1: the same with a Cancel button (its callback runs on the screen thread)
+void
+ShowProgress (const char *msg, int done, int total, UpdateCallback cancelCallback)
+{
+	if(progressthread == LWP_THREAD_NULL || guiShutdown || !mainWindow || ExitRequested || total <= 0 || done < 0)
+		return;
+	if(showProgress != 1 || progressCancelCallback != cancelCallback)
+		CancelAction();
+	snprintf(progressMsg, 200, "%s", gettext(msg));
+	sprintf(progressTitle, "Please Wait");
+	progressCancelCallback = cancelCallback;
+	progressThreadHalt = 0;
+	showProgress = 1;
+	progressTotal = total;
+	progressDone = done > total ? total : done;
+
+	LWP_ResumeThread (progressthread);
+}
+
 /****************************************************************************
  * ShowAction
  *
@@ -3954,6 +3979,115 @@ static bool StartPandoraStation(const char *token, const char *name)
 	return ok;
 }
 
+/****************************************************************************
+ * YouTube (yt1): the menu's side. The work is done by a thread of its own
+ * (youtube/ytplay.cpp); these show how far it is, with a Cancel button.
+ ***************************************************************************/
+static volatile bool youtubeCancelled = false;
+
+static void YouTubeCancelCallback(void *ptr)
+{
+	GuiButton *b = (GuiButton *)ptr;
+	if(b->GetState() == STATE_CLICKED)
+	{
+		b->ResetState();
+		youtubeCancelled = true;
+	}
+}
+
+static void YouTubeBox(bool on)
+{
+	if(on)
+	{
+		youtubeCancelled = false;
+		if(!mainWindow->Find(disabled))
+			mainWindow->Append(disabled);
+		mainWindow->SetState(STATE_DISABLED);
+	}
+	else
+	{
+		CancelAction();
+		mainWindow->Remove(disabled);
+		mainWindow->SetState(STATE_DEFAULT);
+	}
+}
+
+// The network is up and the thread is free. False: cancelled, or no network
+static bool YouTubeFree()
+{
+	if(!InitializeNetwork(NOTSILENT))
+		return false;
+	YouTubeCancel(); // whatever is still going on
+	while(YouTubeBusy() || YouTubePlaying())
+	{
+		if(youtubeCancelled || ExitRequested)
+			return false;
+		ShowAction("Closing the last video...", YouTubeCancelCallback);
+		usleep(THREAD_SLEEP);
+	}
+	return true;
+}
+
+// Waits for the job; false when it failed (the reason has been shown) or was cancelled
+static bool YouTubeWait(const char *msg, const char *msg2)
+{
+	int percent, st;
+	while((st = YouTubeLook(&percent)) == YOUTUBE_WORKING && !youtubeCancelled && !ExitRequested)
+	{
+		if(percent < 0)
+			ShowAction(msg, YouTubeCancelCallback);
+		else
+			ShowProgress(msg2, percent, 100, YouTubeCancelCallback);
+		usleep(THREAD_SLEEP);
+	}
+	if(st != YOUTUBE_READY)
+		YouTubeCancel();
+	YouTubeBox(false);
+	if(st == YOUTUBE_FAILED && !youtubeCancelled)
+		ErrorPrompt(YouTubeError());
+	return st == YOUTUBE_READY;
+}
+
+static bool SearchYouTube(const char *words)
+{
+	YouTubeBox(true);
+	if(!YouTubeFree())
+	{
+		YouTubeBox(false);
+		return false;
+	}
+	YouTubeBeginSearch(words);
+	return YouTubeWait("Searching YouTube...", "");
+}
+
+// Gets the video ready and sets loadedFile. LoadNewFile then plays it.
+static bool StartYouTubeVideo(const char *file, const char *title)
+{
+	char f[64], t[128];
+	snprintf(f, sizeof(f), "%s", file); // (the list may change meanwhile)
+	snprintf(t, sizeof(t), "%s", title);
+	YouTubeBox(true);
+	if(YouTubePlaying()) // another one is open, waiting behind the menu
+	{
+		ShowAction("Closing the last video...", YouTubeCancelCallback);
+		StopMPlayerFile();
+		u64 t0 = gettime();
+		while(YouTubePlaying() && diff_sec(t0, gettime()) < 10)
+			usleep(THREAD_SLEEP);
+	}
+	if(!YouTubeFree())
+	{
+		YouTubeBox(false);
+		return false;
+	}
+	YouTubeBeginVideo(f);
+	if(!YouTubeWait("Asking YouTube for the video...", "Getting the video ready..."))
+		return false;
+	snprintf(loadedFile, 1024, "%s", f);
+	snprintf(loadedFileDisplay, 128, "%s", YouTubeTitle()[0] ? YouTubeTitle() : t);
+	return true;
+}
+
 static GuiFileBrowser *fileBrowser = NULL;
 
 void UpdateBrowser()
@@ -4308,6 +4442,10 @@ static void MenuBrowse(int menu)
 	{
 		usleep(THREAD_SLEEP);
 
+		char youtubeWhy[220];
+		if(menu == MENU_BROWSE_ONLINEMEDIA && YouTubeTakeError(youtubeWhy, sizeof(youtubeWhy))) // yt1: a video broke off
+			ErrorPrompt(youtubeWhy);
+
 		BrowseTitle(menu, false);
 		SetBarTall(menuWindow->Find(audiobar));
 
@@ -4428,6 +4566,18 @@ static void MenuBrowse(int menu)
 					if(query[0] == 0)
 						continue;
 
+					if(YouTubeIsSearch(browser.selIndex->file)) // yt1
+					{
+						if(SearchYouTube(query))
+						{
+							fileBrowser->SetState(STATE_DISABLED);
+							strcpy(browser.dir, YOUTUBE_FOLDER "/");
+							BrowserChangeFolder(false);
+							fileBrowser->ResetState();
+						}
+						continue;
+					}
+
 					strcpy(origname, browser.selIndex->file); // save original URL
 					url_escape_string(escquery, query); // escape the string for use in a URL
 
@@ -4465,6 +4615,14 @@ static void MenuBrowse(int menu)
 					char name[128];
 					GetDisplay(browser.selIndex, name, 128);
 					if(!StartPandoraStation(browser.selIndex->file + strlen(PANDORA_PREFIX), name))
+						continue;
+				}
+				bool youtubeVideo = YouTubeIsVideo(browser.selIndex->file); // yt1
+				if(youtubeVideo)
+				{
+					char name[128];
+					GetDisplay(browser.selIndex, name, 128);
+					if(!StartYouTubeVideo(browser.selIndex->file, name))
 						continue;
 				}
 
@@ -4554,7 +4712,7 @@ static void MenuBrowse(int menu)
 					}
 				}
 
-				if(numItems == 0 && !pandoraStation) // a Pandora station has set loadedFile already
+				if(numItems == 0 && !pandoraStation && !youtubeVideo) // these two have set loadedFile already
 				{
 					if(menuCurrent == MENU_BROWSE_VIDEOS) 
 					{
@@ -4586,6 +4744,11 @@ static void MenuBrowse(int menu)
 				if(pandoraStation)
 					StreamLogNote("station change: loading the first song");
 				int res = LoadNewFile();
+				if(youtubeVideo && res != 1)
+				{
+					StreamLogNote("YouTube: the player did not start the video (%d)", res);
+					YouTubeCancel();
+				}
 				if(pandoraStation)
 					StreamLogNote("station change: first song %s after %d ms", res == 2 ? "playing" : "NOT playing",
 						(int)diff_msec(loadStart, gettime()));

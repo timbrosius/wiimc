@@ -26,6 +26,7 @@
 #include "wiimc.h"
 #include "networkop.h"
 #include "pandoraui.h"
+#include "youtube/ytplay.h"
 #include "streamlog.h"
 #include "utils/http.h"
 
@@ -82,7 +83,7 @@ static void *WatchThread(void *arg)
 		if(ExitRequested)
 			break;
 
-		if(!PandoraIsSong(loadedFile) && !PandoraNetWanted()) // only while Pandora is in use
+		if(!PandoraIsSong(loadedFile) && !PandoraNetWanted() && !YouTubeActive()) // only while Pandora or YouTube is in use
 		{
 			wasActive = false;
 			fails = 0;

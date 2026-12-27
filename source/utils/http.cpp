@@ -458,7 +458,8 @@ static u32 http_request(char *url, FILE *hfile, char *buffer, u32 maxsize, bool 
 
 	r += sprintf(r, "%s %s HTTP/1.1\r\n", post ? "POST" : "GET", http_path);
 	r += sprintf(r, "Host: %s\r\n", http_host);
-	r += sprintf(r, "User-Agent: %s/%s (IOS%d)\r\n", APPNAME, APPVERSION, IOS_GetVersion());
+	if(!headers || !strstr(headers, "User-Agent:")) // (YouTube's client brings its own)
+		r += sprintf(r, "User-Agent: %s/%s (IOS%d)\r\n", APPNAME, APPVERSION, IOS_GetVersion());
 	if (post)
 	{
 		// text/plain, as pianobar sends: with a form type, Pandora's server reads the
@@ -703,6 +704,29 @@ extern "C" u32 http_post_headers(const char *url, const char *headers, const cha
 	free(u);
 	buffer[n < maxsize ? n : maxsize - 1] = 0;
 	return n;
+}
+
+// A secure connection for youtube/ytnet.c: a socket, or -1 (http_last_error() says why)
+extern "C" int http_tls_open(const char *host)
+{
+	char h[256];
+	http_stage[0] = 0;
+	if(!NetworkIsReady())
+	{
+		Stage("the Wii's network isn't ready%s", "");
+		return -1;
+	}
+	snprintf(h, sizeof(h), "%s", host);
+	int s = tcp_connect(h, 443);
+	if(s < 0)
+		return -1;
+	if(wiitls_attach(s, h, TCP_BLOCK_RECV_TIMEOUT) < 0)
+	{
+		Stage("%.90s", wiitls_last_error());
+		wiitls_close(s);
+		return -1;
+	}
+	return s;
 }
 
 /****************************************************************************

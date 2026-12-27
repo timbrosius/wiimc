@@ -80,11 +80,17 @@ extern const stream_info_t stream_info_null;
 extern const stream_info_t stream_info_mf;
 extern const stream_info_t stream_info_ffmpeg;
 extern const stream_info_t stream_info_file;
+#ifdef GEKKO
+extern const stream_info_t stream_info_youtube;
+#endif
 extern const stream_info_t stream_info_ifo;
 extern const stream_info_t stream_info_dvd;
 extern const stream_info_t stream_info_bluray;
 
 static const stream_info_t* const auto_open_streams[] = {
+#ifdef GEKKO
+  &stream_info_youtube,
+#endif
   &stream_info_bd,
 #ifdef CONFIG_VCD
   &stream_info_vcd,

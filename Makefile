@@ -21,7 +21,7 @@ MPLAYER		:=	$(CURDIR)/source/mplayer
 TARGET		:=	wiimc
 TARGETDIR	:=	executables
 BUILD		:=	build
-SOURCES		:=	source source/libwiigui source/utils source/utils/unzip source/pandora
+SOURCES		:=	source source/libwiigui source/utils source/utils/unzip source/pandora source/youtube
 DATA		:=	source/images source/images_w source/lang source/fonts
 INCLUDES	:=	source source/mplayer source/bearssl/inc
 

@@ -141,9 +141,25 @@ extern int getWeird;
 extern int waitReload;
 extern int cntReconnect;
 
+#ifdef GEKKO
+// yt1: YouTube videos (stream_youtube.c). The part the player wants may still be on its way: the
+// thread that fills this buffer never waits for it (it could not be stopped then), and the
+// player waits without the 0.8 s limit below, showing "Buffering".
+int YouTubeStreamHas(unsigned int pos);
+int wiiFilmWait(void);      // mplayer.c: 1 = the viewer wants to leave
+void wiiFilmWaitDone(void);
+static int is_film(cache_vars_t *s)
+{
+	return s->stream && s->stream->url && strncmp(s->stream->url, "ytv:", 4) == 0;
+}
+#endif
+
 static int cache_read(cache_vars_t *s, unsigned char *buf, int size)
 {
   int total=0;
+#ifdef GEKKO
+  int film_waits=0;
+#endif
   
   while(size>0 ){
     int pos,newb,len;
@@ -165,6 +181,14 @@ static int cache_read(cache_vars_t *s, unsigned char *buf, int size)
 	// eof?
 	if(s->eof) break;
 
+#ifdef GEKKO
+	if(is_film(s))
+	{
+		getWeird = 0;
+		film_waits = 1;
+		if(wiiFilmWait()) break;
+	}
+#endif
 	// waiting for buffer fill...
 	usec_sleep(READ_USLEEP_TIME); // 10ms
 	continue; // try again...
@@ -205,6 +229,9 @@ static int cache_read(cache_vars_t *s, unsigned char *buf, int size)
   
   //reset
   getWeird = 0;
+#ifdef GEKKO
+  if(film_waits) wiiFilmWaitDone();
+#endif
   
 #ifndef GEKKO
   cache_fill_status=(s->max_filepos-s->read_filepos)/(s->buffer_size / 100);
@@ -240,6 +267,14 @@ static int cache_fill(cache_vars_t *s)
         //mp_msg(MSGT_CACHE,MSGL_DBG2,"Seek done. new pos: 0x%"PRIX64"  \n",(int64_t)stream_tell(s->stream));
       }
   }
+
+#ifdef GEKKO
+  if(is_film(s) && !YouTubeStreamHas((unsigned int)s->max_filepos)) // yt1: not here yet
+  {
+      cache_fill_status=s->max_filepos>read ? (s->max_filepos-read)*100.0/s->buffer_size : 0;
+      return 0;
+  }
+#endif
 
   // calc number of back-bytes:
   back=read - s->min_filepos;
