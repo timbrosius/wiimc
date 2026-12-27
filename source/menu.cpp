@@ -4017,6 +4017,14 @@ static bool YouTubeFree()
 {
 	if(!InitializeNetwork(NOTSILENT))
 		return false;
+	if(YouTubePlaying()) // a video is open, waiting behind the menu
+	{
+		ShowAction("Closing the last video...", YouTubeCancelCallback);
+		StopMPlayerFile();
+		u64 t0 = gettime();
+		while(YouTubePlaying() && diff_sec(t0, gettime()) < 10)
+			usleep(THREAD_SLEEP);
+	}
 	YouTubeCancel(); // whatever is still going on
 	while(YouTubeBusy() || YouTubePlaying())
 	{
@@ -4067,14 +4075,6 @@ static bool StartYouTubeVideo(const char *file, const char *title)
 	snprintf(f, sizeof(f), "%s", file); // (the list may change meanwhile)
 	snprintf(t, sizeof(t), "%s", title);
 	YouTubeBox(true);
-	if(YouTubePlaying()) // another one is open, waiting behind the menu
-	{
-		ShowAction("Closing the last video...", YouTubeCancelCallback);
-		StopMPlayerFile();
-		u64 t0 = gettime();
-		while(YouTubePlaying() && diff_sec(t0, gettime()) < 10)
-			usleep(THREAD_SLEEP);
-	}
 	if(!YouTubeFree())
 	{
 		YouTubeBox(false);
@@ -4833,6 +4833,14 @@ static void MenuBrowse(int menu)
 		}
 		//timer for banner ss
 		
+
+		if(menu == MENU_BROWSE_ONLINEMEDIA && !VideoImgVisible() && mainWindow->Find(&backBtn)) // yt1: its video has been closed
+		{
+			SuspendGui();
+			mainWindow->Remove(&backBtn);
+			ResumeGui();
+			backBtn.ResetState();
+		}
 
 		if(backBtn.GetState() == STATE_CLICKED)
 		{
