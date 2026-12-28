@@ -37,7 +37,9 @@ void GX_Color4u8(u8 r, u8 g, u8 b, u8 a) { V &v = vs.back(); v.r = r; v.g = g; v
 void GX_TexCoord2f32(f32 s, f32 t) { V &v = vs.back(); v.s = s; v.t = t; }
 static inline void texel(int x, int y, float *o) {
 	if (x < 0) x = 0; if (y < 0) y = 0; if (x >= tex.w) x = tex.w - 1; if (y >= tex.h) y = tex.h - 1;
-	const u8 *d = (const u8 *)tex.data; u32 at = (((y >> 2) << 4) * tex.w) + ((x >> 2) << 6) + ((((y & 3) << 2) + (x & 3)) << 1);
+	const u8 *d = (const u8 *)tex.data;
+	if (tex.fmt == GX_TF_I8) { o[0] = o[1] = o[2] = o[3] = d[(((y >> 2) * (tex.w >> 3) + (x >> 3)) << 5) + ((y & 3) << 3) + (x & 7)]; return; }
+	u32 at = (((y >> 2) << 4) * tex.w) + ((x >> 2) << 6) + ((((y & 3) << 2) + (x & 3)) << 1);
 	o[3] = d[at]; o[0] = d[at+1]; o[1] = d[at+32]; o[2] = d[at+33]; }
 static void sample(float s, float t, float *o) {
 	float u = s * tex.w, v = t * tex.h;

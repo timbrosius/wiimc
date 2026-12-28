@@ -34,7 +34,7 @@ enum { GX_QUADS = 0x80, GX_TRIANGLEFAN = 0xA0, GX_LINESTRIP = 0xB0 };
 enum { GX_MODULATE, GX_DECAL, GX_BLEND, GX_REPLACE, GX_PASSCLR };
 enum { GX_NEAR, GX_LINEAR };
 enum { GX_CLAMP, GX_REPEAT };
-enum { GX_TF_RGBA8 = 6 };
+enum { GX_TF_I8 = 1, GX_TF_RGBA8 = 6 };
 enum { GX_TEVSTAGE0 }; enum { GX_TEXMAP0 }; enum { GX_PNMTX0 };
 #ifdef __cplusplus
 extern "C" {

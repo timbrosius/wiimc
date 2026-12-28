@@ -186,6 +186,7 @@ FreeTypeGX::FreeTypeGX(FT_UInt pixelSize, uint8_t vertexIndex, uint8_t look)
 	this->ftPointSize = pixelSize;
 	this->texScale = GridX(); // made together with ChangeFontSize, for the grid of the moment
 	this->look = look;
+	this->fine = this->texScale != 1.0f;
 	this->ftKerningEnabled = FT_HAS_KERNING(ftFace);
 }
 /**
@@ -328,14 +329,14 @@ void FreeTypeGX::unloadFont()
 {
 	if(this->fontData.size() == 0)
 		return;
-	for(std::map<wchar_t, ftgxCharData>::iterator i = this->fontData.begin(), iEnd = this->fontData.end(); i != iEnd; ++i)
+	for(std::map<uint32_t, ftgxCharData>::iterator i = this->fontData.begin(), iEnd = this->fontData.end(); i != iEnd; ++i)
 		ft_free(i->second.glyphDataTexture);
 	this->fontData.clear();
 }
 
 uint16_t FreeTypeGX::adjustTextureWidth(uint16_t textureWidth)
 {
-	uint16_t alignment = 4;
+	uint16_t alignment = 8; // I8 textures (tim56): blocks of 8 x 4
 	return textureWidth % alignment == 0 ? textureWidth : alignment + textureWidth - (textureWidth % alignment);
 }
 
@@ -354,25 +355,29 @@ uint16_t FreeTypeGX::adjustTextureHeight(uint16_t textureHeight)
  * @param charCode	The requested glyph's character code.
  * @return A pointer to the allocated font structure.
  */
-ftgxCharData *FreeTypeGX::cacheGlyphData(wchar_t charCode)
+ftgxCharData *FreeTypeGX::cacheGlyphData(wchar_t charCode, int place)
 {
+	const uint32_t key = (uint32_t)charCode * FTGX_PLACES + place;
 	FT_UInt gIndex;
 	uint16_t textureWidth = 0, textureHeight = 0;
 
 	gIndex = FT_Get_Char_Index( ftFace, charCode );
 	bool loaded;
 	FT_Pos advance;
-	if(this->look)
+	if(this->look || this->fine)
 	{
 		// tim51: smooth or bold. The outline is loaded, thickened for bold, then drawn.
-		loaded = !FT_Load_Glyph(ftFace, gIndex, (this->look & FTGX_LOOK_SMOOTH) ? FT_LOAD_TARGET_LIGHT : FT_LOAD_DEFAULT);
-		advance = ftSlot->advance.x;
+		// tim56: all text on a wide screen, and moved to its place inside the pixel.
+		loaded = !FT_Load_Glyph(ftFace, gIndex, (this->fine || (this->look & FTGX_LOOK_SMOOTH)) ? FT_LOAD_TARGET_LIGHT : FT_LOAD_DEFAULT);
+		advance = this->fine ? (FT_Pos)(ftSlot->linearHoriAdvance >> 10) : ftSlot->advance.x; // (16.16 to 26.6)
 		if(loaded && (this->look & FTGX_LOOK_BOLD) && ftSlot->format == FT_GLYPH_FORMAT_OUTLINE)
 		{
 			FT_Pos bx = this->ftPointSize * 3, by = this->ftPointSize * 11 / 4; // about 0.6 pixel at size 13
 			FT_Outline_EmboldenXY(&ftSlot->outline, bx, by);
 			advance += bx;
 		}
+		if(loaded && place && ftSlot->format == FT_GLYPH_FORMAT_OUTLINE)
+			FT_Outline_Translate(&ftSlot->outline, place * (64 / FTGX_PLACES), 0);
 		if(loaded)
 			loaded = !FT_Render_Glyph(ftSlot, FT_RENDER_MODE_NORMAL);
 	}
@@ -390,7 +395,7 @@ ftgxCharData *FreeTypeGX::cacheGlyphData(wchar_t charCode)
 			textureWidth = adjustTextureWidth(glyphBitmap->width);
 			textureHeight = adjustTextureHeight(glyphBitmap->rows);
 
-			this->fontData[charCode] = (ftgxCharData){
+			this->fontData[key] = (ftgxCharData){
 				ftSlot->bitmap_left,
 				(uint16_t)(this->texScale == 1.0f && !this->look ? advance >> 6 : (advance + 32) >> 6),
 				gIndex,
@@ -405,12 +410,28 @@ ftgxCharData *FreeTypeGX::cacheGlyphData(wchar_t charCode)
 				(int16_t)(this->texScale == 1.0f ? 0 : ftSlot->rsb_delta),
 				(int32_t)advance
 			};
-			this->loadGlyphData(glyphBitmap, &this->fontData[charCode]);
+			this->loadGlyphData(glyphBitmap, &this->fontData[key]);
 
-			return &this->fontData[charCode];
+			return &this->fontData[key];
 		}
 	}
 	return NULL;
+}
+
+// The letter, drawn now if it has not been needed before.
+ftgxCharData *FreeTypeGX::getGlyph(wchar_t charCode, int place)
+{
+	std::map<uint32_t, ftgxCharData>::iterator i = this->fontData.find((uint32_t)charCode * FTGX_PLACES + place);
+	return i != this->fontData.end() ? &i->second : this->cacheGlyphData(charCode, place);
+}
+
+// The font's own closer (or wider) spacing for a pair of letters, in 1/64 of a real pixel.
+int FreeTypeGX::pairSpace26(int left, int right)
+{
+	FT_Vector d;
+	if(!this->ftKerningEnabled || left < 0 || FT_Get_Kerning(ftFace, left, right, FT_KERNING_UNSCALED, &d))
+		return 0;
+	return (int)floorf(d.x * (this->ftPointSize * 64.0f * this->texScale) / ftFace->units_per_EM + 0.5f);
 }
 
 /**
@@ -446,7 +467,7 @@ uint16_t FreeTypeGX::cacheGlyphDataComplete()
  */
 void FreeTypeGX::loadGlyphData(FT_Bitmap *bmp, ftgxCharData *charData)
 {
-    int length = charData->textureWidth * charData->textureHeight * 4;
+    int length = charData->textureWidth * charData->textureHeight; // I8: the chip uses the one value for colour and alpha, as the four equal bytes did
 
 	uint8_t * glyphData = (uint8_t *) ft_memalign(32, length);
 	if(!glyphData)
@@ -461,11 +482,8 @@ void FreeTypeGX::loadGlyphData(FT_Bitmap *bmp, ftgxCharData *charData)
 	{
 		for (int imagePosX = 0; imagePosX < bmp->width; ++imagePosX)
 		{
-		    offset = ((((imagePosY >> 2) * (charData->textureWidth >> 2) + (imagePosX >> 2)) << 5) + ((imagePosY & 3) << 2) + (imagePosX & 3)) << 1;
+			offset = (((imagePosY >> 2) * (charData->textureWidth >> 3) + (imagePosX >> 3)) << 5) + ((imagePosY & 3) << 3) + (imagePosX & 7);
 			glyphData[offset] = *src;
-			glyphData[offset+1] = *src;
-			glyphData[offset+32] = *src;
-			glyphData[offset+33] = *src;
 			++src;
 		}
 	}
@@ -566,7 +584,6 @@ uint16_t FreeTypeGX::drawTextPx(f32 xPx, int16_t y, wchar_t *text, GXColor color
 	uint16_t printed = 0;
 	uint16_t y_offset = 0;
 	GXTexObj glyphTexture;
-	FT_Vector pairDelta;
 	ftgxDataOffset offset;
 
 	if(!text)
@@ -595,35 +612,38 @@ uint16_t FreeTypeGX::drawTextPx(f32 xPx, int16_t y, wchar_t *text, GXColor color
 	int x_pos = startPx;
 	int prevRsb = 0;
 	bool smooth = (this->look & FTGX_LOOK_SMOOTH) != 0;
-	int pen26 = 0; // smooth text: where the next letter starts, in 1/64 pixel from startPx
+	int pen26 = 0; // where the next letter starts, in 1/64 pixel from startPx (wide screens and smooth text)
+	int before = -1; // the letter before (its number in the font)
+	const int step = 64 / FTGX_PLACES;
 
 	int i = 0;
 	while (text[i])
 	{
-		ftgxCharData* glyphData = NULL;
-		if (this->fontData.find(text[i]) != this->fontData.end())
-		{
-			glyphData = &this->fontData[text[i]];
-		}
-		else
-		{
-			glyphData = this->cacheGlyphData(text[i]);
-		}
+		ftgxCharData* glyphData = this->getGlyph(text[i]);
 
 		if (glyphData != NULL)
 		{
-			if (this->ftKerningEnabled && i)
+			if(this->fine)
 			{
-				FT_Get_Kerning(ftFace, this->fontData[text[i - 1]].glyphIndex, glyphData->glyphIndex, FT_KERNING_DEFAULT, &pairDelta);
-				x_pos += pairDelta.x >> 6;
+				// tim56: each letter to the nearest quarter of a pixel
+				pen26 += this->pairSpace26(before, glyphData->glyphIndex);
+				before = glyphData->glyphIndex;
+				int at = ((pen26 + step/2) & ~(step - 1));
+				x_pos = startPx + (at >> 6);
+				if(at & 63)
+				{
+					ftgxCharData *moved = this->getGlyph(text[i], (at & 63) / step);
+					if(moved)
+						glyphData = moved;
+				}
 			}
-			if(smooth)
+			else if(smooth)
 				x_pos = startPx + ((pen26 + 32) >> 6); // each letter to the nearest pixel; the fractions carry on
 			else if(printed)
 				x_pos += spacingFix(prevRsb, glyphData);
 			prevRsb = glyphData->rsbDelta;
 
-			GX_InitTexObj(&glyphTexture, glyphData->glyphDataTexture, glyphData->textureWidth, glyphData->textureHeight, GX_TF_RGBA8, GX_CLAMP, GX_CLAMP, GX_FALSE);
+			GX_InitTexObj(&glyphTexture, glyphData->glyphDataTexture, glyphData->textureWidth, glyphData->textureHeight, GX_TF_I8, GX_CLAMP, GX_CLAMP, GX_FALSE);
 			if(exact)
 				GX_InitTexObjFilterMode(&glyphTexture, GX_NEAR, GX_NEAR); // texel for pixel
 			this->copyTextureToFramebuffer(&glyphTexture, ((glyphData->textureWidth) / this->texScale), glyphData->textureHeight, ((x_pos + glyphData->renderOffsetX) / this->texScale), y - glyphData->renderOffsetY + y_offset, color);
@@ -678,25 +698,18 @@ uint16_t FreeTypeGX::getWidth(wchar_t *text)
 // The same in real pixels.
 int FreeTypeGX::getWidthPx(wchar_t *text)
 {
-	int strWidth = 0, prevRsb = 0, n = 0, pen26 = 0;
-	FT_Vector pairDelta;
+	int strWidth = 0, prevRsb = 0, n = 0, pen26 = 0, before = -1;
 
-	int i = 0;
-	while (text[i])
+	for (int i = 0; text[i]; ++i)
 	{
-		ftgxCharData* glyphData = NULL;
-
-		if (this->fontData.find(text[i]) != this->fontData.end())
-			glyphData = &this->fontData[text[i]];
-		else
-			glyphData = this->cacheGlyphData(text[i]);
+		ftgxCharData* glyphData = this->getGlyph(text[i]);
 
 		if (glyphData != NULL)
 		{
-			if (this->ftKerningEnabled && i > 0 && this->fontData.find(text[i-1]) != this->fontData.end())
+			if(this->fine)
 			{
-				FT_Get_Kerning(ftFace, this->fontData[text[i - 1]].glyphIndex, glyphData->glyphIndex, FT_KERNING_DEFAULT, &pairDelta);
-				strWidth += pairDelta.x >> 6;
+				pen26 += this->pairSpace26(before, glyphData->glyphIndex);
+				before = glyphData->glyphIndex;
 			}
 			if(n++)
 				strWidth += spacingFix(prevRsb, glyphData);
@@ -704,9 +717,8 @@ int FreeTypeGX::getWidthPx(wchar_t *text)
 			strWidth += glyphData->glyphAdvanceX;
 			pen26 += glyphData->advance26;
 		}
-		++i;
 	}
-	if(this->look & FTGX_LOOK_SMOOTH)
+	if(this->fine || (this->look & FTGX_LOOK_SMOOTH))
 		return (pen26 + 63) >> 6;
 	return strWidth;
 }
@@ -762,15 +774,7 @@ void FreeTypeGX::getOffset(wchar_t *text, ftgxDataOffset* offset)
 	int i = 0;
 	while (text[i])
 	{
-		ftgxCharData* glyphData = NULL;
-		if (this->fontData.find(text[i]) != this->fontData.end())
-		{
-			glyphData = &this->fontData[text[i]];
-		}
-		else
-		{
-			glyphData = this->cacheGlyphData(text[i]);
-		}
+		ftgxCharData* glyphData = this->getGlyph(text[i]);
 
 		if(glyphData != NULL)
 		{
