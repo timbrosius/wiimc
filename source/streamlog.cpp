@@ -261,3 +261,13 @@ void StreamLogPoll()
 		WriteLine("play");
 	}
 }
+
+// tim55: how a video played, from mplayer.c when it ends: how many pictures came too late to be
+// shown, the most in a row, and the minute with the most of them
+extern "C" void wii_note_video(const char *file, int w, int h, float fps, int frames, int drops, int longest, int worst, int worstAt)
+{
+	const char *name = strrchr(file, '/');
+	StreamLogNote("video ended: \"%.100s\" %dx%d %.3f fps: %d of %d pictures dropped (%.1f%%), %d in a row at most; worst minute: %d, at %d:%02d; Skip Deblocking Filter %s, Frame Dropping %s",
+		name && name[1] ? name + 1 : file, w, h, fps, drops, frames, frames > 0 ? 100.0f * drops / frames : 0.0f, longest,
+		worst, worstAt / 60, worstAt % 60, WiiSettings.skipLoop ? "on" : "off", WiiSettings.frameDropping ? "on" : "off");
+}

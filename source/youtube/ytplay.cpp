@@ -36,7 +36,7 @@ extern "C" {
 #define TEST_ID "aqz-KE-bpKQ"
 #define TEST_TITLE "Test video: Big Buck Bunny (10:35)"
 #define MAX_HITS 24
-#define START_SECONDS 10        // on the card before a video starts, when the connection is fast enough
+#define START_SECONDS 20        // on the card before a video starts, when the connection is fast enough
 #define START_SECONDS_SLOW 60   // and when it is slower than even the smallest version needs
 
 enum { JOB_NONE, JOB_SEARCH, JOB_VIDEO };

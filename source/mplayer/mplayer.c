@@ -1951,6 +1951,32 @@ unsigned waitLag = 0;
 //unsigned timerRumble = 0;
 extern bool useDumbRP;
 
+// tim55: for the log (streamlog.cpp): the most pictures dropped in a row, and the worst minute
+extern void wii_note_video(const char *file, int w, int h, float fps, int frames, int drops, int longest, int worst, int worstAt);
+static int dropRunMax, dropMinute, dropMinuteAt, dropWorst, dropWorstAt;
+
+static void note_drop(int in_a_row)
+{
+	int at = mpctx->sh_video ? (int)mpctx->sh_video->pts : 0;
+	if(in_a_row > dropRunMax)
+		dropRunMax = in_a_row;
+	if(drop_frame_cnt <= 1)
+	{
+		dropRunMax = in_a_row;
+		dropWorst = 0;
+	}
+	if(drop_frame_cnt <= 1 || at < dropMinuteAt || at >= dropMinuteAt + 60)
+	{
+		dropMinute = 0;
+		dropMinuteAt = at;
+	}
+	if(++dropMinute > dropWorst)
+	{
+		dropWorst = dropMinute;
+		dropWorstAt = dropMinuteAt;
+	}
+}
+
 static int check_framedrop(double frame_time)
 {
     // check for frame-drop:
@@ -1977,6 +2003,7 @@ static int check_framedrop(double frame_time)
             mpctx->osd_function != OSD_PAUSE) {
             ++drop_frame_cnt;
             ++dropped_frames;
+            note_drop(dropped_frames);
 			//Freeze frame style of framedrop
 #if 0
 			if(dropped_frames > 0 && timerFadeBlack == 0) {
@@ -4864,6 +4891,10 @@ goto_next_file:  // don't jump here after ao/vo/getch initialization!
                    (total_time_usage > 0.5) ? (total_frame_cnt / total_time_usage) : 0);
     }
 #ifdef GEKKO
+if(mpctx->sh_video && total_frame_cnt > 0)
+	wii_note_video(fileplaying, mpctx->sh_video->disp_w, mpctx->sh_video->disp_h, mpctx->sh_video->fps, total_frame_cnt, drop_frame_cnt,
+		drop_frame_cnt ? dropRunMax : 0, drop_frame_cnt ? dropWorst : 0, drop_frame_cnt ? dropWorstAt : 0);
+total_frame_cnt = drop_frame_cnt = 0;
 playing_file=false;
 film_running=0;
 new_load = true; // hack for avi seek

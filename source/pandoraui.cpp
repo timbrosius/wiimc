@@ -793,6 +793,16 @@ static void *PrefetchThread(void *arg)
 		// in 10 minutes when Pandora answered with a refusal (it may limit how often songs are asked for)
 		bool asked = pandoraFailed == 0 || diff_sec(pandoraFailed, gettime()) >= (u32)pandoraWait;
 		LWP_MutexLock(netLock);
+		if(stationGen != gen)
+		{
+			// tim55: a station is being set up: the list of songs is still the old station's, and
+			// the slots are filling with the new one's. Going on here threw the new station's
+			// songs out of their slots (Dec 27: the switch to Eivor Radio found its first song's
+			// file gone from the table, and nothing played) and "downloaded" kept songs, which
+			// have no address any more.
+			LWP_MutexUnlock(netLock);
+			continue;
+		}
 		LWP_MutexLock(infoLock);
 		bool have = haveCurrent;
 		plan[0] = current;
@@ -903,6 +913,11 @@ static void *PrefetchThread(void *arg)
 			{
 				if(s->songState != PF_NONE)
 					continue;
+				if(!plan[i].audioUrl[0])
+				{
+					s->songState = PF_FAILED; // tim55: a kept song without its file has no address to fetch it from
+					continue;
+				}
 				snprintf(s->song, sizeof(s->song), "%s/p%d.%s", dir, ++pfCounter,
 					strcmp(plan[i].format, "mp3") == 0 ? "mp3" : "aac");
 				s->songState = PF_BUSY;
@@ -1418,18 +1433,23 @@ static void PrefetchedFile(const PandoraSong *s, char *out, size_t size, int lim
 }
 
 // For the screensaver: the cover of s on the card. 1 = ready (path in out), 0 = not yet, -1 = there is none
+// (tim55: a song without a cover, or whose cover could not be fetched, gets its station's picture)
 int PandoraCoverFile(const PandoraSong *s, char *out, int size)
 {
 	out[0] = 0;
-	if(!s || !s->coverArt[0] || pfLock == LWP_MUTEX_NULL)
+	if(!s || pfLock == LWP_MUTEX_NULL)
 		return -1;
+	if(!s->coverArt[0])
+		return PandoraArtFile(s->stationToken, out, size) ? 1 : -1;
 	LWP_MutexLock(pfLock);
 	PfSlot *slot = FindSlot(s->trackToken);
 	int st = slot ? slot->coverState : PF_NONE;
 	if(st == PF_DONE)
 		snprintf(out, size, "%s", slot->cover);
 	LWP_MutexUnlock(pfLock);
-	return st == PF_DONE ? 1 : st == PF_FAILED ? -1 : 0;
+	if(st == PF_FAILED)
+		return PandoraArtFile(s->stationToken, out, size) ? 1 : -1;
+	return st == PF_DONE ? 1 : 0;
 }
 
 // tim46: remembers where the current song's cover is, before its slot is given up
@@ -1514,6 +1534,17 @@ bool PandoraStartStation(const char *token, const char *name)
 	{
 		nKept = 0;
 		ok = FetchSongs();
+		if(!ok)
+		{
+			// tim55: no songs: the list still holds the old station's, which must not be fetched
+			// (and kept) as this station's
+			free(queue);
+			queue = NULL;
+			queueCount = queuePos = 0;
+			LWP_MutexLock(infoLock);
+			haveCurrent = false;
+			LWP_MutexUnlock(infoLock);
+		}
 	}
 	if(ok)
 	{
@@ -1539,6 +1570,8 @@ bool PandoraStartStation(const char *token, const char *name)
 		PfSlot *slot = FindSlot(first.trackToken);
 		snprintf(file, sizeof(file), "%s", slot ? slot->song : "");
 		LWP_MutexUnlock(pfLock);
+		if(!file[0]) // (should not happen since tim55)
+			StreamLogNote("station change: the first song's file is missing from the table");
 		StreamLogNote("station \"%s\": %d song%s on the card for it (kept or got ready earlier); playing the first at once",
 			stationName, nKept, nKept == 1 ? "" : "s");
 	}
@@ -2008,8 +2041,23 @@ static void GotWebStation(const char *id, double last, const char *art, void *ct
 static void ReadWebDates() // warm-up thread, no lock held
 {
 	u64 t0 = gettime();
-	webDated = webMatched = 0;
-	int n = PandoraWebStations(WiiSettings.pandoraEmail, WiiSettings.pandoraPassword, GotWebStation, NULL);
+	int n = -1;
+	for(int attempt = 0; attempt < 3 && n < 0 && !ExitRequested; attempt++)
+	{
+		if(attempt > 0)
+		{
+			// tim55: only after a broken connection (a refused sign-in is not repeated)
+			if(!strstr(PandoraWebError(), "onnect"))
+				break;
+			StreamLogNote("Pandora website: %s; trying again in 30 s", PandoraWebError());
+			for(int i = 0; i < 150 && !ExitRequested; i++)
+				usleep(200000);
+			if(ExitRequested)
+				return;
+		}
+		webDated = webMatched = 0;
+		n = PandoraWebStations(WiiSettings.pandoraEmail, WiiSettings.pandoraPassword, GotWebStation, NULL);
+	}
 	if(n < 0)
 	{
 		StreamLogNote("Pandora website: no last-played dates (%s) after %d s; using the ones from this Wii",
