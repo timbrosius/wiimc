@@ -292,6 +292,22 @@ add('step_now', 24, 24, '<circle cx="12" cy="12" r="9.500" fill="#fff" stroke="%
 add('step_wait', 24, 24, '<circle cx="12" cy="12" r="9.500" fill="#fff" stroke="#C4CAD1" stroke-width="3"/>')
 add('pv_ready', 28, 28, '<circle cx="14" cy="14" r="13" fill="#fff"/><path d="M8 14.500l4.200 4.200L20.500 10" fill="none" stroke="%s" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>' % PB)
 
+# ---- tim58: Settings in three columns (settingsview.cpp)
+sliced('row_on', box(48, 32, 10, 'chosen', lip=2))                 # the group that is open
+add('set_panel', 264, 296, box(256, 288, 14, ''))                  # what the highlighted setting does
+add('radio_on', 24, 24, '<circle cx="12" cy="12" r="10" fill="#fff" stroke="%s" stroke-width="2.5"/><circle cx="12" cy="12" r="5.5" fill="%s"/>' % (BLUE, BLUE))
+add('radio_off', 24, 24, '<circle cx="12" cy="12" r="10" fill="#fff" stroke="#AEB6BF" stroke-width="2"/>')
+def chevh(d, col): return '<g transform="translate(8,6.5) scale(0.6667)"><path d="%s" fill="none" stroke="%s" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></g>' % ('M15 5l-7 7 7 7' if d == 'left' else 'M9 5l7 7-7 7', col)
+for d in ('left', 'right'):                                        # a value's lower and higher
+    add('step_'+d, 32, 32, '<rect y="3" width="32" height="29" rx="10" fill="#B4BCC5"/><rect x="1" y="1" width="30" height="27" rx="9" fill="url(#gFace)" stroke="#AEB6BF" stroke-width="2"/><rect x="3" y="3" width="26" height="23" rx="7" fill="none" stroke="url(#gRim)" stroke-width="2"/>' + chevh(d, T))
+    add('step_'+d+'_over', 32, 32, '<rect y="3" width="32" height="29" rx="10" fill="#1E93C4" fill-opacity="0.75"/><rect x="1.500" y="1.500" width="29" height="26" rx="8.500" fill="url(#gFocus)" stroke="%s" stroke-width="3"/>' % BLUE + chevh(d, BT))
+add('set_track', 216, 16, '<rect y="3" width="216" height="11" rx="5.500" fill="#fff"/><rect y="2" width="216" height="11" rx="5.500" fill="url(#gSunk)"/><rect x="1" y="3" width="214" height="9" rx="4.500" fill="none" stroke="#5F6E7D" stroke-opacity="0.3" stroke-width="2"/>')
+# the scroll thumb in pieces, so that its length can show how much of the list is on the screen
+TH = '<rect x="1" width="22" height="48" rx="6" fill="url(#gThumb)" stroke="#1A8FC0" stroke-width="1"/>'
+add('sthumb_top', 24, 16, TH)
+add('sthumb_mid', 24, 16, '<g transform="translate(0,-16)">%s</g>' % TH)
+add('sthumb_bottom', 24, 16, '<g transform="translate(0,-32)">%s</g>' % TH)
+
 import math
 SX = 27 / 32.0
 WIDE = OUT.rstrip('/') + '_w'

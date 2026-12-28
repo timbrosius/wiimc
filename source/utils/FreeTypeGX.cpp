@@ -32,7 +32,9 @@
 #define ft_free(x) mem2_free(x,MEM2_OTHER)
 #define ft_memalign(x,y) mem2_memalign(x,y,MEM2_OTHER)
 
-static FT_Library ftLibrary = NULL;		/**< FreeType FT_Library instance. */
+static FT_Library ftLibrary = NULL;		bool ftgxPureColor = false;
+
+/**< FreeType FT_Library instance. */
 static FT_Face ftFace = NULL;			/**< FreeType reusable FT_Face typographic object. */
 static FT_GlyphSlot ftSlot = NULL;		/**< FreeType reusable FT_GlyphSlot glyph container object. */
 
@@ -819,6 +821,8 @@ void FreeTypeGX::copyTextureToFramebuffer(GXTexObj *texObj, f32 texWidth, f32 te
 	GX_InvalidateTexAll();
 
 	GX_SetTevOp (GX_TEVSTAGE0, GX_MODULATE);
+	if(ftgxPureColor) // tim58: the glyph only gives the opacity; its soft edge isn't darkened too
+		GX_SetTevColorIn (GX_TEVSTAGE0, GX_CC_ZERO, GX_CC_ZERO, GX_CC_ZERO, GX_CC_RASC);
 	GX_SetVtxDesc (GX_VA_TEX0, GX_DIRECT);
 
 	GX_Begin(GX_QUADS, this->vertexIndex, 4);

@@ -26,7 +26,8 @@ void GX_InitTexObj(GXTexObj *o, void *img, u16 w, u16 h, u8 fmt, u8, u8, u8) { o
 void GX_InitTexObjFilterMode(GXTexObj *o, u8 minf, u8) { o->near = (minf == GX_NEAR); }
 void GX_LoadTexObj(GXTexObj *o, u8) { tex = *o; }
 void GX_InvalidateTexAll(void) {}
-void GX_SetTevOp(u8, u8 mode) { tev = mode; }
+static bool pure; void GX_SetTevOp(u8, u8 mode) { tev = mode; pure = false; }
+void GX_SetTevColorIn(u8, u8, u8, u8, u8) { pure = true; } // (only used for: the colour as it is)
 void GX_SetVtxDesc(u8 attr, u8 type) { if (attr == GX_VA_TEX0) texOn = (type != GX_NONE); }
 void GX_SetVtxAttrFmt(u8, u32, u32, u32, u32) {}
 void GX_Begin(u8 p, u8, u16) { prim = p; vs.clear(); }
@@ -49,8 +50,9 @@ static void sample(float s, float t, float *o) {
 	for (int i = 0; i < 4; i++) o[i] = (a[i]*(1-fx) + b[i]*fx)*(1-fy) + (c[i]*(1-fx) + d[i]*fx)*fy; }
 static void shade(int i, int j, const V &p) {
 	float c[4] = {p.r, p.g, p.b, p.a};
-	if (texOn && tev == GX_MODULATE) { float t[4]; sample(p.s, p.t, t); for (int k = 0; k < 4; k++) c[k] = c[k] * t[k] / 255; }
+	if (texOn && tev == GX_MODULATE) { float t[4]; sample(p.s, p.t, t); for (int k = pure ? 3 : 0; k < 4; k++) c[k] = c[k] * t[k] / 255; }
 	float a = c[3] / 255; for (int k = 0; k < 3; k++) fb[j][i][k] += (c[k] - fb[j][i][k]) * a; }
+int simSkip = 0; // a frame nobody looks at: everything but the pixels
 static void tri(const V &a, const V &b, const V &c) {
 	float area = (b.x-a.x)*(c.y-a.y) - (b.y-a.y)*(c.x-a.x); if (fabsf(area) < 1e-6f) return;
 	int x0 = (int)floorf(fminf(a.x, fminf(b.x, c.x))) - 1, x1 = (int)ceilf(fmaxf(a.x, fmaxf(b.x, c.x))) + 1, y0 = (int)floorf(fminf(a.y, fminf(b.y, c.y))) - 1, y1 = (int)ceilf(fmaxf(a.y, fmaxf(b.y, c.y))) + 1;
@@ -61,7 +63,7 @@ static void tri(const V &a, const V &b, const V &c) {
 		if (w0 < 0 || w1 < 0 || w2 < 0) continue;
 		V p; float *pp = &p.x; const float *pa = &a.x, *pb = &b.x, *pc = &c.x; for (int k = 0; k < 8; k++) pp[k] = pa[k]*w0 + pb[k]*w1 + pc[k]*w2;
 		shade(i, j, p); } }
-void GX_End(void) {
+void GX_End(void) { if (simSkip) return; 
 	if (prim == GX_LINESTRIP || vs.size() < 3) return;
 	if (vs.size() == 4 && vs[0].y == vs[1].y && vs[1].x == vs[2].x && vs[2].y == vs[3].y && vs[3].x == vs[0].x) { // upright rectangle: no seam along the diagonal
 		const V &a = vs[0], &c = vs[2]; float xl = a.x, xr = c.x, yt = a.y, yb = c.y; if (xr <= xl || yb <= yt) return;
