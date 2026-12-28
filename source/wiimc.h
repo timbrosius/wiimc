@@ -13,7 +13,7 @@
 
 #define APPNAME			"WiiMC"
 #define APPVERSION		"3.0.0"
-#define APPBUILD		"yt5" // Tim's build label, shown on the Credits screen and in hbc/meta.xml
+#define APPBUILD		"yt6" // Tim's build label, shown on the Credits screen and in hbc/meta.xml
 #define APPFOLDER		"wiimc"
 
 enum {
@@ -59,6 +59,7 @@ int mplayer_main(); // in mplayer.c
 void wiiLoadFile(char *filename, char *partitionlabel);
 void wiiGotoGui();
 void wiiDash();
+void wiiSkipLoop(int on);
 void wiiElse();
 void wiiPause();
 bool wiiIsPaused();

@@ -16,7 +16,54 @@ static u64 timeprev[4];
 static u64 now[4];
 static u32 delay[4];
 
-static u8 stickTimer = 0;
+// tim60: the repeat of a held direction belongs to the whole frame. It went to whoever asked first
+// (one of the bars, often), and the list that was meant never moved.
+u32 padFrame = 1;
+static u32 heldFrame[4] = { 0, 0, 0, 0 }; // the frame of the last move by holding
+static int heldDir[4];
+static bool heldNew[4];                   // ... which was a stick just pushed over: as good as a press
+static u32 askFrame[4][4];                // the last frame with this direction down
+
+bool GuiTrigger::Repeating()
+{
+	return chan >= 0 && chan < 4 && heldFrame[chan] == padFrame && !heldNew[chan];
+}
+
+// a new press of the direction dir (0-3)
+bool GuiTrigger::NewPress(int dir)
+{
+	if(chan < 0 || chan > 3)
+		return true;
+	askFrame[chan][dir] = padFrame;
+	timeprev[chan] = gettime();
+	delay[chan] = SCROLL_DELAY_INITIAL; // reset scroll delay
+	return true;
+}
+
+bool GuiTrigger::HeldAgain(int dir)
+{
+	if(chan < 0 || chan > 3)
+		return false;
+	bool fresh = padFrame - askFrame[chan][dir] > 1; // a stick has no "pressed just now" of its own
+	askFrame[chan][dir] = padFrame;
+	if(heldFrame[chan] == padFrame)
+		return heldDir[chan] == dir;
+
+	now[chan] = gettime();
+	if(fresh)
+		delay[chan] = SCROLL_DELAY_INITIAL;
+	else if(diff_usec(timeprev[chan], now[chan]) <= delay[chan])
+		return false;
+	else if(delay[chan] == SCROLL_DELAY_INITIAL)
+		delay[chan] = SCROLL_DELAY_LOOP;
+	else if(delay[chan] >= SCROLL_DELAY_MIN + SCROLL_DELAY_DECREASE)
+		delay[chan] -= SCROLL_DELAY_DECREASE;
+	timeprev[chan] = now[chan];
+	heldFrame[chan] = padFrame;
+	heldDir[chan] = dir;
+	heldNew[chan] = fresh;
+	return true;
+}
 
 /**
  * Constructor for the GuiTrigger class.
@@ -212,23 +259,10 @@ bool GuiTrigger::Left()
 		if(wpad->btns_d & (wiibtn | WPAD_CLASSIC_BUTTON_LEFT)
 			|| pad.btns_d & PAD_BUTTON_LEFT || cpad.data.down & CTR_BUTTON_LEFT || cpad.data.down & CTR_STICK_LEFT)
 		{
-			timeprev[chan] = gettime();
-			delay[chan] = SCROLL_DELAY_INITIAL; // reset scroll delay
-			return true;
+			return this->NewPress(0);
 		}
 
-		now[chan] = gettime();
-
-		if(diff_usec(timeprev[chan], now[chan]) > delay[chan])
-		{
-			timeprev[chan] = now[chan];
-			
-			if(delay[chan] == SCROLL_DELAY_INITIAL)
-				delay[chan] = SCROLL_DELAY_LOOP;
-			else if(delay[chan] > SCROLL_DELAY_DECREASE)
-				delay[chan] -= SCROLL_DELAY_DECREASE;
-			return true;
-		}
+		return this->HeldAgain(0);
 	}
 	return false;
 }
@@ -247,23 +281,10 @@ bool GuiTrigger::Right()
 		if(wpad->btns_d & (wiibtn | WPAD_CLASSIC_BUTTON_RIGHT)
 			|| pad.btns_d & PAD_BUTTON_RIGHT || cpad.data.down & CTR_BUTTON_RIGHT || cpad.data.down & CTR_STICK_RIGHT)
 		{
-			timeprev[chan] = gettime();
-			delay[chan] = SCROLL_DELAY_INITIAL; // reset scroll delay
-			return true;
+			return this->NewPress(1);
 		}
 
-		now[chan] = gettime();
-
-		if(diff_usec(timeprev[chan], now[chan]) > delay[chan])
-		{
-			timeprev[chan] = now[chan];
-			
-			if(delay[chan] == SCROLL_DELAY_INITIAL)
-				delay[chan] = SCROLL_DELAY_LOOP;
-			else if(delay[chan] > SCROLL_DELAY_DECREASE)
-				delay[chan] -= SCROLL_DELAY_DECREASE;
-			return true;
-		}
+		return this->HeldAgain(1);
 	}
 	return false;
 }
@@ -272,40 +293,20 @@ bool GuiTrigger::Up()
 {
 	u32 wiibtn = WPAD_BUTTON_UP;
 
-	++stickTimer;
-	if(pad.stickY > PADCAL && stickTimer > 50) {
-		pad.btns_d = PAD_BUTTON_UP;
-		stickTimer = 0;
-	} else if(WPAD_StickY(0) > PADCAL && stickTimer > 50) {
-		pad.btns_d = PAD_BUTTON_UP;
-		stickTimer = 0;
-	}
-
 	if((wpad->btns_d | wpad->btns_h) & (wiibtn | WPAD_CLASSIC_BUTTON_UP)
 			|| (pad.btns_d | pad.btns_h) & PAD_BUTTON_UP
 			|| (cpad.data.down | cpad.data.held) & CTR_BUTTON_UP
-			|| (cpad.data.down | cpad.data.held) & CTR_STICK_UP)
+			|| (cpad.data.down | cpad.data.held) & CTR_STICK_UP
+			|| pad.stickY > PADCAL
+			|| WPAD_StickY(0) > PADCAL)
 	{
 		if(wpad->btns_d & (wiibtn | WPAD_CLASSIC_BUTTON_UP)
 			|| pad.btns_d & PAD_BUTTON_UP || cpad.data.down & CTR_BUTTON_UP || cpad.data.down & CTR_STICK_UP)
 		{
-			timeprev[chan] = gettime();
-			delay[chan] = SCROLL_DELAY_INITIAL; // reset scroll delay
-			return true;
+			return this->NewPress(2);
 		}
 
-		now[chan] = gettime();
-
-		if(diff_usec(timeprev[chan], now[chan]) > delay[chan])
-		{
-			timeprev[chan] = now[chan];
-			
-			if(delay[chan] == SCROLL_DELAY_INITIAL)
-				delay[chan] = SCROLL_DELAY_LOOP;
-			else if(delay[chan] > SCROLL_DELAY_DECREASE)
-				delay[chan] -= SCROLL_DELAY_DECREASE;
-			return true;
-		}
+		return this->HeldAgain(2);
 	}
 	return false;
 }
@@ -314,40 +315,20 @@ bool GuiTrigger::Down()
 {
 	u32 wiibtn = WPAD_BUTTON_DOWN;
 
-	++stickTimer;
-	if(stickTimer > 50 && pad.stickY < -PADCAL) {
-		pad.btns_d = PAD_BUTTON_DOWN;
-		stickTimer = 0;
-	} else if(WPAD_StickY(0) < -PADCAL && stickTimer > 50) {
-		pad.btns_d = PAD_BUTTON_DOWN;
-		stickTimer = 0;
-	}
-
 	if((wpad->btns_d | wpad->btns_h) & (wiibtn | WPAD_CLASSIC_BUTTON_DOWN)
 			|| (pad.btns_d | pad.btns_h) & PAD_BUTTON_DOWN
 			|| (cpad.data.down | cpad.data.held) & CTR_BUTTON_DOWN
-			|| (cpad.data.down | cpad.data.held) & CTR_STICK_DOWN)
+			|| (cpad.data.down | cpad.data.held) & CTR_STICK_DOWN
+			|| pad.stickY < -PADCAL
+			|| WPAD_StickY(0) < -PADCAL)
 	{
 		if(wpad->btns_d & (wiibtn | WPAD_CLASSIC_BUTTON_DOWN)
 			|| pad.btns_d & PAD_BUTTON_DOWN || cpad.data.down & CTR_BUTTON_DOWN || cpad.data.down & CTR_STICK_DOWN)
 		{
-			timeprev[chan] = gettime();
-			delay[chan] = SCROLL_DELAY_INITIAL; // reset scroll delay
-			return true;
+			return this->NewPress(3);
 		}
 
-		now[chan] = gettime();
-
-		if(diff_usec(timeprev[chan], now[chan]) > delay[chan])
-		{
-			timeprev[chan] = now[chan];
-			
-			if(delay[chan] == SCROLL_DELAY_INITIAL)
-				delay[chan] = SCROLL_DELAY_LOOP;
-			else if(delay[chan] > SCROLL_DELAY_DECREASE)
-				delay[chan] -= SCROLL_DELAY_DECREASE;
-			return true;
-		}
+		return this->HeldAgain(3);
 	}
 	return false;
 }

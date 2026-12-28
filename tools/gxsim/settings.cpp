@@ -8,6 +8,7 @@
 #include <vector>
 #include <functional>
 #include <thread>
+#include <chrono>
 #include <mutex>
 #include <condition_variable>
 #include "libwiigui/gui.h"
@@ -71,7 +72,7 @@ static void Pump();
 #undef usleep
 // ---- the two sides: the pages run here; the user in a thread of its own, one of them at a time
 static std::mutex mx; static std::condition_variable cv; static int frames = 0; static bool over = false;
-static WPADData wd[4]; static u32 nextDown = 0; static bool heldA = false; static std::string shot; static std::function<void()> onView; static GuiSettingsView *TheView();
+static WPADData wd[4]; static u32 nextDown = 0, heldDir = 0; static bool heldA = false; static std::string shot; static std::function<void()> onView; static GuiSettingsView *TheView();
 static void Pump()
 {
 	std::unique_lock<std::mutex> l(mx); cv.wait(l, [] { return frames > 0 || over; });
@@ -84,8 +85,8 @@ static void Pump()
 		const u8 *tabs[7] = {tab_home_png, tab_videos_png, tab_music_png, tab_pandora_png, tab_radio_png, tab_dvd_png, tab_settings_on_png}; for (int i = 0; i < 7; i++) (new GuiImageData(tabs[i]))->Draw(854 - 40 - 44 - 52*(6-i) - 4, 12); }
 	mainWindow->Draw();
 	if (draw) { sim_save(shot.c_str()); shot.clear(); }
-	for (int c = 0; c < 4; c++) { userInput[c].wpad = &wd[c]; userInput[c].chan = c; wd[c].data_present = c == 0; wd[c].btns_d = c == 0 ? nextDown : 0; wd[c].btns_h = c == 0 ? nextDown | (heldA ? WPAD_BUTTON_A : 0) : 0; }
-	nextDown = 0;
+	for (int c = 0; c < 4; c++) { userInput[c].wpad = &wd[c]; userInput[c].chan = c; wd[c].data_present = c == 0; wd[c].btns_d = c == 0 ? nextDown : 0; wd[c].btns_h = c == 0 ? nextDown | heldDir | (heldA ? WPAD_BUTTON_A : 0) : 0; }
+	nextDown = 0; padFrame++;
 	for (int c = 0; c < 4; c++) mainWindow->Update(&userInput[c]);
 	frames--; l.unlock(); cv.notify_all();
 }
@@ -94,6 +95,7 @@ static float cx = 0, cy = 0;
 static void Point(float x, float y) { cx = x; cy = y; wd[0].ir.valid = 1; wd[0].ir.x = x; wd[0].ir.y = y; Frame(); }
 static void Glide(float x, float y, int n) { float x0 = cx, y0 = cy; for (int i = 1; i <= n; i++) Point(x0 + (x - x0)*i/n, y0 + (y - y0)*i/n); }
 static void Press(u32 b) { nextDown = b; Frame(); Frame(4); }
+static void Hold(u32 b, int ms) { nextDown = heldDir = b; for (int i = 0; i < ms/10; i++) { Frame(); std::this_thread::sleep_for(std::chrono::milliseconds(10)); } heldDir = 0; Frame(2); }
 static void Settle() { Frame(70); } // enough turns of the page's loop to walk to any value
 static void Away() { wd[0].ir.valid = 0; Frame(2); }
 static GuiSettingsView *TheView() { for (u32 i = 0; i < mainWindow->GetSize(); i++) if (GuiSettingsView *v = dynamic_cast<GuiSettingsView *>(mainWindow->GetGuiElementAt(i))) return v; return NULL; }
@@ -120,6 +122,15 @@ static void User()
 	if (screenwidth <= 640) return Narrow();
 	Frame(3); GuiSettingsView *v = TheView();
 	Check(v && menuCurrent == MENU_SETTINGS_GLOBAL, "Settings opens on Global");
+	// 0. a held d-pad (tim60)
+	{
+		Group(1); Away(); v = TheView(); v->col = 1; while (v->sel) Press(WPAD_BUTTON_UP);
+		Hold(WPAD_BUTTON_DOWN, 200); Check(v->sel == 1, "a short press of Down moves one"); Hold(WPAD_BUTTON_DOWN, 4000); Check(v->sel == v->count - 1, "Down held goes to the last setting (%d of %d)", v->sel + 1, v->count);
+		Hold(WPAD_BUTTON_UP, 4000); Check(v->sel == 0, "Up held goes to the first");
+		std::string before = Value(); int n = 0; for (int i = 0; i < v->count; i++) { while (v->sel != i) Press(v->sel < i ? WPAD_BUTTON_DOWN : WPAD_BUTTON_UP); Frame(2); if (!v->Stepper()) continue; std::string was = Value(); Press(WPAD_BUTTON_LEFT); Hold(WPAD_BUTTON_RIGHT, 1200); Settle(); if (was != Value()) { Check(false, "Right held from the left column changed \"%s\"", v->options->name[v->real[i]]); } n++;
+			v->col = 2; Hold(WPAD_BUTTON_RIGHT, 900); Settle(); std::string to = Value(); v->col = 2; Hold(WPAD_BUTTON_LEFT, 2500); Settle(); if (n == 1) Check(true, "\"%s\": %s, Right held -> %s, Left held -> %s", v->options->name[v->real[i]], was.c_str(), to.c_str(), Value()); v->col = 1; }
+		Check(n > 0, "Right held from the left column changes nothing (%d settings with arrows)", n);
+	}
 	// 1. every page: does all of its text fit, is every setting explained, can every choice be reached?
 	int settings = 0, choices = 0; const char *gn[8] = {"global", "videos", "music", "dvd", "online", "network", "subtitles", "about"};
 	strcpy(WiiSettings.videosFolder, "usb1:/Videos/Movies/Horror/Universal Monsters/"); strcpy(WiiSettings.pandoraEmail, "somebody.with.a.long.name@example.com"); strcpy(WiiSettings.musicFolder, "sd1:/Music/");

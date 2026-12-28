@@ -385,7 +385,7 @@ static int screensaverThreadHalt = 0;
 static int creditsThreadHalt = 0;
 static int thumbThreadHalt = 0;
 
-static int guiHalt = 0;
+static volatile int guiHalt = 0;
 static bool guiShutdown = true;
 static int showProgress = 0;
 
@@ -686,13 +686,42 @@ static void BrowseTitle(int menu, bool force)
  * after finishing the removal/insertion of new elements, and after initial
  * GUI setup.
  ***************************************************************************/
+//
+// tim60: several threads stop the screen to change it (the page, the cover thread, the
+// screensaver, the progress window), and there was a single flag for all of them: when the cover
+// thread let the screen go on while the page was just waiting for it to stop, the page waited for
+// ever. Going from Pandora to the radio list did that (Tim, Dec 28): the playing song's cover came
+// up in the same moment as the list, and no list or menu came after it. Now each thread has its
+// own hold on the screen, and it goes on when the last one lets go.
+#define GUI_HOLDERS 10
+static lwp_t guiHolder[GUI_HOLDERS];
+static int guiHolders = 0;
+static mutex_t guiHoldLock = LWP_MUTEX_NULL;
+
+static void ResetGuiHolds() // (no screen thread is running)
+{
+	if(guiHoldLock == LWP_MUTEX_NULL)
+		LWP_MutexInit(&guiHoldLock, false);
+	guiHolders = 0;
+}
+
 static void ResumeGui()
 {
-	if(guithread == LWP_THREAD_NULL || guiShutdown)
+	if(guiHoldLock == LWP_MUTEX_NULL)
 		return;
 
-	guiHalt = 0;
-	LWP_ResumeThread (guithread);
+	LWP_MutexLock(guiHoldLock);
+	lwp_t self = LWP_GetSelf();
+	for(int i = 0; i < guiHolders; i++)
+		if(guiHolder[i] == self)
+			guiHolder[i--] = guiHolder[--guiHolders];
+
+	if(guithread != LWP_THREAD_NULL && !guiShutdown && guiHolders == 0)
+	{
+		guiHalt = 0;
+		LWP_ResumeThread (guithread);
+	}
+	LWP_MutexUnlock(guiHoldLock);
 }
 
 /****************************************************************************
@@ -705,14 +734,35 @@ static void ResumeGui()
  ***************************************************************************/
 static void SuspendGui()
 {
-	if(guithread == LWP_THREAD_NULL)
+	if(guithread == LWP_THREAD_NULL || guiHoldLock == LWP_MUTEX_NULL)
 		return;
 
-	guiHalt = 1;
+	LWP_MutexLock(guiHoldLock);
+	lwp_t self = LWP_GetSelf();
+	bool have = false;
+	for(int i = 0; i < guiHolders; i++)
+		if(guiHolder[i] == self)
+			have = true;
+	if(!have && guiHolders < GUI_HOLDERS)
+		guiHolder[guiHolders++] = self;
+	if(guiHalt != 2)
+		guiHalt = 1;
+	LWP_MutexUnlock(guiHoldLock);
 
 	// wait for thread to finish
+	u64 start = gettime();
+	bool said = false;
 	while(!LWP_ThreadIsSuspended(guithread))
+	{
 		usleep(THREAD_SLEEP);
+		if(guiHalt == 0)
+			guiHalt = 1; // (nobody should have; never wait for a screen that was told to go on)
+		if(!said && diff_sec(start, gettime()) >= 5)
+		{
+			said = true;
+			StreamLogNote("a page has waited 5 s for the screen to stop (%d waiting)", guiHolders);
+		}
+	}
 }
 
 static u64 reloadTimer = 0;
@@ -782,8 +832,8 @@ void ScreenWatchCheck()
 	if(reported == t)
 		return;
 	reported = t;
-	StreamLogNote("SCREEN STOPPED %u s ago: screen thread %s; screensaver: %s; cover thread: %s",
-		secs, guithread != LWP_THREAD_NULL && LWP_ThreadIsSuspended(guithread) ? "suspended" : "running (or busy)",
+	StreamLogNote("SCREEN STOPPED %u s ago: held by %d; screen thread %s; screensaver: %s; cover thread: %s",
+		secs, guiHolders, guithread != LWP_THREAD_NULL && LWP_ThreadIsSuspended(guithread) ? "suspended" : "running (or busy)",
 		ssStage, thumbStage);
 }
 
@@ -9764,6 +9814,7 @@ static void SetupGui()
 static void StartGuiThreads()
 {
 	showProgress = 0;
+	ResetGuiHolds();
 	guiHalt = 1;
 	progressThreadHalt = 1;
 	screensaverThreadHalt = 1;

@@ -431,7 +431,7 @@ void GuiWindow::Update(GuiTrigger * t)
 
 	this->ToggleFocus(t);
 
-	if(focus) // only send actions to this window if it's in focus
+	if(focus == 1) // only send actions to this window if it's in focus (tim60: not -1, "never": the bars had that and used up the d-pad's repeats)
 	{
 		// pad/joystick navigation
 		if(t->Right())

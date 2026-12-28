@@ -98,9 +98,12 @@ extern FreeTypeGX *fontSystem720[]; // the same sizes for the other screen width
 extern int guiBlockX, guiBlockY, guiBlockW, guiBlockH;
 extern void *guiBlockOwner; // the window whose buttons still work there
 
-#define SCROLL_DELAY_INITIAL	200000
-#define SCROLL_DELAY_LOOP		30000
-#define SCROLL_DELAY_DECREASE	300
+// (tim60: a held d-pad did not repeat in the lists, so these were never felt; 200000/30000/300 before)
+#define SCROLL_DELAY_INITIAL	350000	// held this long, it begins to repeat
+#define SCROLL_DELAY_LOOP		110000	// every so often at first
+#define SCROLL_DELAY_DECREASE	6000	// and a little faster each time
+#define SCROLL_DELAY_MIN		45000	// down to this
+extern u32 padFrame; // counts the readings of the controllers (UpdatePads)
 #define FILE_PAGESIZE 			11
 #define PAGESIZE 				11
 #define MAX_OPTIONS 			150
@@ -270,6 +273,11 @@ class GuiTrigger
 		//!\param stick Controller stick (left = 0, right = 1)
 		//!\return Stick value
 		s8 WPAD_StickY(u8 stick);
+		//!Whether a direction held down moved the selection in this frame (not a new press)
+		bool Repeating();
+		//!The held direction dir (0-3): is it time to move again? The same answer for all who ask in a frame
+		bool HeldAgain(int dir);
+		bool NewPress(int dir);
 		//!Move menu selection left (via pad/joystick). Allows scroll delay and button overriding
 		//!\return true if selection should be moved left, false otherwise
 		bool Left();

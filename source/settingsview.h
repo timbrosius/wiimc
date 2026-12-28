@@ -72,6 +72,7 @@ class GuiSettingsView : public GuiElement
 		int sel, top;                 // the highlighted setting and the first row, counting shown ones
 		int col, gsel, psel;          // which column has the focus: 0 groups, 1 settings, 2 panel; and where in it
 		bool hoverPanel;
+		bool heldStep;                // the d-pad is held on the value's arrows (tim60)
 		int hoverArrow, hoverStep;    // -1 or 1: the pointer is on the scroll arrow, the value's arrow
 		bool dragging;
 		int lastX, lastY, trailX[8], trailY[8], trailAt; // where the pointer has been

@@ -55,6 +55,7 @@ void UpdatePads()
 {
 	WPAD_ReadPending(0, NULL); // only wiimote 1
 	PAD_ScanPads();
+	padFrame++;
 
 	for(int i=3; i >= 0; i--)
 	{

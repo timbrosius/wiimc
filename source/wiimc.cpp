@@ -904,6 +904,13 @@ void ResumeMPlayerFile()
 	SuspendParseThread();
 	settingsSet = false;
 	nowPlayingSet = false;
+
+	// tim60: the switch for the deblocking filter was read when a video was opened, so a change
+	// did nothing to the one that was already open
+	char ext[7];
+	GetExt(loadedFile, ext);
+	wiiSkipLoop(WiiSettings.skipLoop == 1 || strcasecmp(ext, "dash") == 0);
+
 	controlledbygui = 0;
 }
 

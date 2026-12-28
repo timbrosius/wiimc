@@ -5514,14 +5514,22 @@ void wiiSetTiledOFF()
 	wiiTiledAuto = false;
 }
 
+extern volatile int wii_skip_loop; // vd_ffmpeg.c
+void wiiSkipLoop(int on) // tim60: from the next picture on (the option below is read when a video is opened)
+{
+	wii_skip_loop = on != 0;
+}
+
 void wiiDash()
 {
+	wiiSkipLoop(1);
 	m_config_set_option(mconfig,"lavdopts","skiploopfilter=all"); // H264 deblock skip; all, bidir, nonref, nonkey
 	//m_config_set_option(mconfig,"lavdopts","skiploopfilter=all:fast=1"); // test fast=1
 }
 
 void wiiElse()
 {
+	wiiSkipLoop(0);
 	m_config_set_option(mconfig,"lavdopts","skiploopfilter=default");
 }
 
