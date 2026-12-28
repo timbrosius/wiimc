@@ -59,6 +59,7 @@ int mplayer_main(); // in mplayer.c
 void wiiLoadFile(char *filename, char *partitionlabel);
 void wiiGotoGui();
 void wiiDash();
+void wiiSkipLoop(int on);
 void wiiElse();
 void wiiPause();
 bool wiiIsPaused();
