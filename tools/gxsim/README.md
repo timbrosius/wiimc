@@ -21,3 +21,5 @@ grid) to see and test what cannot be seen without a Wii.
 - `build_set.sh`, `settings.cpp`, `settings_extract.py` (tim58): the Settings pages. The page functions are
   taken from menu.cpp as they are; a "user" with a pointer and a d-pad opens every group, checks that every
   setting is explained and its text fits, and picks every choice. `out/sim frames` (add `43` for a 4:3 screen).
+
+`build_hold.sh <source> <out>` and `<out>/sim`: a held d-pad in the real file list, with the two bars that never take the focus (`hold.cpp`). Compile an older source with a third argument `-DOLD`.

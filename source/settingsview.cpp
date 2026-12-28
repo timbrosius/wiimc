@@ -73,6 +73,7 @@ GuiSettingsView::GuiSettingsView(int g, int m, OptionList *l)
 	psel = 0;
 	hoverPanel = dragging = false;
 	hoverArrow = hoverStep = 0;
+	heldStep = false;
 	lastX = lastY = -1000;
 	trailAt = 0;
 	for(int i = 0; i < 8; i++) trailX[i] = trailY[i] = -1000;
@@ -935,6 +936,15 @@ void GuiSettingsView::Update(GuiTrigger *t)
 	// d-pad
 	int dx = t->Right() ? 1 : t->Left() ? -1 : 0, dy = dx ? 0 : t->Down() ? 1 : t->Up() ? -1 : 0;
 	int items = PanelItems();
+	// tim60: a held direction repeats. From column to column it takes a new press, so that holding
+	// Right on the left side does not run on into a setting and change it
+	if(!t->Repeating())
+	{
+		if(dx || dy)
+			heldStep = dx && col == 2 && Stepper(); // this press began on the value's arrows
+	}
+	else if(!heldStep)
+		dx = 0;
 	if(dx || dy)
 		hoverStep = 0;
 	if(col == 0)

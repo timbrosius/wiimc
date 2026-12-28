@@ -82,7 +82,7 @@ bool foundArt = false;
 
 // device thread
 static lwp_t devicethread = LWP_THREAD_NULL;
-static int deviceHalt = 0;
+static volatile int deviceHalt = 0;
 
 /****************************************************************************
  * devicecallback
@@ -255,7 +255,11 @@ void SuspendDeviceThread()
 
 	// wait for thread to finish
 	while(!LWP_ThreadIsSuspended(devicethread))
+	{
 		usleep(THREAD_SLEEP);
+		if(deviceHalt == 0) // tim60: another thread has just finished with it and let it go on
+			deviceHalt = 1; // (this one waited for ever then)
+	}
 }
 
 /****************************************************************************
