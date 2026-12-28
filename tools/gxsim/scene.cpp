@@ -96,7 +96,7 @@ static void Light()
 	int sizes[6] = {12, 13, 14, 15, 17, 21}; int y = 150;
 	for (int i = 0; i < 6; i++) { Txt(sample, sizes[i], T, 610, y); y += sizes[i] + 9; }
 	// bottom bar
-	Img(bar_png, -1, 380);
+	Img(bar_png, 0, 380, NULL, ALIGN_CENTRE, ALIGN_TOP); // centred, as menu.cpp places it (was flush left)
 	GuiImage *vol = Img(round_png, 36, 414); Img(actionbar_volume_png, 0, 0, vol, ALIGN_CENTRE, ALIGN_MIDDLE);
 	Img(progress_track_wide_png, 87, 390);
 	int px = 300; const u8 *ic[4] = {actionbar_backward_png, actionbar_pause_png, actionbar_forward_png, actionbar_shuffle_png};
