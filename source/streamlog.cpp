@@ -12,6 +12,7 @@
 
 #include "wiimc.h"
 #include "streamlog.h"
+#include "settings.h"
 #include "utils/mem2_manager.h"
 #include "utils/wiitls.h"
 #include "pandoraui.h"
