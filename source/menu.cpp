@@ -45,6 +45,7 @@ extern "C" {
 #include "pandoraui.h"
 }
 #include "pandoraview.h"
+#include "startbox.h"
 
 u32 getipbyname(char *domain)
 {
@@ -2412,6 +2413,107 @@ ProgressWindow(char *title, char *msg)
 	ResumeGui();
 }
 
+/****************************************************************************
+ * tim57: the box for a Pandora station that is starting (startbox.cpp draws
+ * it from the state of the start; here: showing it, and its Cancel button)
+ ***************************************************************************/
+static void StationCancelCallback(void *ptr)
+{
+	GuiButton *b = (GuiButton *)ptr;
+	if(b->GetState() == STATE_CLICKED)
+	{
+		b->ResetState();
+		PandoraStartCancel();
+	}
+}
+
+static void StationStartWindow()
+{
+	GuiWindow promptWindow(STARTBOX_W, STARTBOX_H);
+	promptWindow.SetAlignment(ALIGN_CENTRE, ALIGN_MIDDLE);
+	promptWindow.SetPosition(0, -12);
+	GuiStartBox box;
+
+	GuiImageData btnOutline(button_png);
+	GuiImageData btnOutlineOver(button_over_png);
+	GuiText cancelBtnTxt("Cancel", 18, UI_TEXT);
+	GuiImage cancelBtnImg(&btnOutline);
+	GuiImage cancelBtnImgOver(&btnOutlineOver);
+	GuiButton cancelBtn(btnOutline.GetWidth(), btnOutline.GetHeight());
+	cancelBtn.SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
+	cancelBtn.SetPosition(0, STARTBOX_BUTTON_Y);
+	cancelBtn.SetLabel(&cancelBtnTxt);
+	cancelBtn.SetImage(&cancelBtnImg);
+	cancelBtn.SetImageOver(&cancelBtnImgOver);
+	cancelBtn.SetTrigger(trigA);
+	cancelBtn.SetSelectable(false);
+	cancelBtn.SetEffectGrow();
+	cancelBtn.SetUpdateCallback(StationCancelCallback);
+
+	promptWindow.Append(&box);
+	promptWindow.Append(&cancelBtn);
+
+	// Not at once: a station with songs on the card is playing before a box could be read
+	// (it waits 1.5 s for those; 0.4 s, as the other progress windows, for the rest)
+	PandoraStartInfo si;
+	PandoraStartStatus(&si);
+	int progsleep = si.kept > 0 ? 1500000 : 400000;
+	while(progsleep > 0)
+	{
+		if(showProgress != 3)
+			break;
+		usleep(THREAD_SLEEP);
+		progsleep -= THREAD_SLEEP;
+	}
+	if(showProgress != 3 || progressThreadHalt > 0)
+		return;
+
+	SuspendGui();
+	int oldState = mainWindow->GetState();
+	bool isDisabled = mainWindow->Find(disabled);
+	mainWindow->SetState(STATE_DISABLED);
+	if(!isDisabled)
+		mainWindow->Append(disabled);
+	mainWindow->Append(&promptWindow);
+	ResumeGui();
+
+	while(showProgress == 3 && progressThreadHalt == 0)
+	{
+		usleep(20000);
+		if(ssTimer != 0) // (as the other progress windows: no screensaver over it)
+		{
+			ssTimer = 0;
+			screensaverThreadHalt = 1;
+		}
+		// no Cancel for a station that is about to play
+		bool can = box.CanCancel();
+		if(can != cancelBtn.IsVisible())
+			cancelBtn.SetVisible(can);
+	}
+
+	SuspendGui();
+	mainWindow->Remove(&promptWindow);
+	if(!isDisabled)
+		mainWindow->Remove(disabled);
+	mainWindow->SetState(oldState);
+	ResumeGui();
+}
+
+static void ShowStationStart()
+{
+	if(!mainWindow || ExitRequested || progressthread == LWP_THREAD_NULL || guiShutdown)
+		return;
+	if(showProgress != 3)
+		CancelAction(); // wait for a progress window that is up to finish
+	wiiSpecialLoops(0);
+	progressThreadHalt = 0;
+	showProgress = 3;
+	progressDone = 0;
+	progressTotal = 0;
+	progressCancelCallback = NULL;
+	LWP_ResumeThread(progressthread);
+}
+
 static void *ProgressThread (void *arg)
 {
 	while(1)
@@ -2421,7 +2523,10 @@ static void *ProgressThread (void *arg)
 		if(progressThreadHalt == 2)
 			return NULL;
 
-		ProgressWindow(progressTitle, progressMsg);
+		if(showProgress == 3)
+			StationStartWindow(); // (tim57)
+		else
+			ProgressWindow(progressTitle, progressMsg);
 		usleep(THREAD_SLEEP);
 	}
 	return NULL;
@@ -3923,12 +4028,24 @@ static void HideAudioVolumeLevelBar();
 
 // Stops the song that is playing and sets loadedFile to the station's first song.
 // False when that failed (the reason has been shown). LoadNewFile then plays it.
+static void ShowStationStart(); // (with the other progress windows)
+static bool stationStartCancelled = false; // the last station start was given up by the user
+
 static bool StartPandoraStation(const char *token, const char *name)
 {
+	// tim57: the station that is playing now, to go back to if this start is cancelled
+	char before[64] = "", beforeName[96] = "";
+	bool hadBefore = wiiAudioOnly() && PandoraPlaying(before, sizeof(before)) && strcmp(before, token) != 0
+		&& PandoraStationName(before, beforeName, sizeof(beforeName));
+	stationStartCancelled = false;
+
 	if(!mainWindow->Find(disabled))
 		mainWindow->Append(disabled);
 	mainWindow->SetState(STATE_DISABLED);
-	ShowAction("Starting Pandora station...");
+	// tim57: a box that says what is happening and how long is left, with Cancel
+	// (was "Starting Pandora station..." and a turning circle)
+	PandoraStartBegin(token, name);
+	ShowStationStart();
 	// tim45: Dec 16, switching straight from Classical Christmas Radio to Eivor Radio
 	// (songs on the card for it) left the old song playing to its end and the
 	// screen not answering. The song that is playing is now stopped before the new
@@ -3946,9 +4063,22 @@ static bool StartPandoraStation(const char *token, const char *name)
 			StreamLogNote("station change: the song stopped in %d ms", (int)diff_msec(t0, gettime()));
 	}
 	bool ok = PandoraStartStation(token, name);
+	bool cancelled = !ok && PandoraStartCancelled();
 	CancelAction();
+	PandoraStartEnd();
 	mainWindow->Remove(disabled);
 	mainWindow->SetState(STATE_DEFAULT);
+	if(cancelled)
+	{
+		// back to the station that was playing, when songs of it are on the card (it starts at
+		// once, with its next song); otherwise nothing plays
+		int kept = hadBefore ? PandoraStationReady(before) : 0;
+		StreamLogNote("station change: cancelled by the user; %s", kept > 0 ? "going back to the station before" :
+			hadBefore ? "no songs on the card for the station before, so nothing plays" : "nothing was playing before");
+		bool back = kept > 0 && StartPandoraStation(before, beforeName);
+		stationStartCancelled = true;
+		return back;
+	}
 	if(!ok)
 		ErrorPrompt(PandoraError());
 	return ok;
@@ -5446,7 +5576,7 @@ static void MenuPandora()
 						break;
 					mainWindow->Remove(disabled);
 					mainWindow->SetState(STATE_DEFAULT);
-					if(res == 2 && !autoStart)
+					if(res == 2 && !autoStart && !stationStartCancelled) // (cancelled: stay with the stations)
 						view->SetMode(PV_PLAYING);
 					polled = 0;
 				}

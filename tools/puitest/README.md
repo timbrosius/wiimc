@@ -1,0 +1,8 @@
+# puitest: Pandora station starts on a PC
+
+`./build.sh && ./t` compiles `source/pandoraui.cpp` as it is, with stand-ins for the Wii's threads and clock
+(`wii.h`), for Pandora (`PandoraGetPlaylist` and friends) and for the song download, and runs station starts
+with the clock 20 times fast. It checks: a start from nothing with its progress, the tick for stations with
+songs on the card, Cancel during the download and while Pandora is asked, a slow first song that is waited
+for, a stalled one that is streamed after 90 s, and thirty switches between two stations (the Dec 27 fault).
+It writes its files under `/tmp/puih_app`. Added for tim57.

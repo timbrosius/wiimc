@@ -33,8 +33,11 @@
 #ifdef GEKKO
 extern unsigned http_post(const char *url, const char *body, char *buffer, unsigned maxsize);
 static PandoraPostFn transport = http_post;
+extern volatile int http_cancel; // tim57: the user cancelled a station that was starting
+#define CANCELLED http_cancel
 #else
 static PandoraPostFn transport = NULL;
+#define CANCELLED 0
 #endif
 static const char *(*transportError)(void) = NULL;
 static char baseUrl[256] = DEFAULT_BASE;
@@ -247,7 +250,7 @@ static cJSON *Call(const char *query, cJSON *body, int encrypt, cJSON **result)
 	for(int attempt = 0; attempt < maxTries; attempt++)
 	{
 		n = transport(url, post, reply, REPLY_MAX);
-		if(n != 0 || time(NULL) - began >= 45)
+		if(n != 0 || time(NULL) - began >= 45 || CANCELLED)
 			break;
 		if(attempt < maxTries - 1)
 			usleep(1500000);

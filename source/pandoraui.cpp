@@ -224,9 +224,11 @@ void PandoraWarmUp()
 
 // tim46: the same thread serves the Pandora page: sign in and read the stations in the
 // background. again: also when there is a list already (it stays in use meanwhile).
+static void LocksInit(); // (below)
 void PandoraListStart(bool again)
 {
 	Init();
+	LocksInit();
 	if(!WiiSettings.pandoraEmail[0] || !WiiSettings.pandoraPassword[0] || warmBusy || ExitRequested)
 		return;
 	if(listState == PANDORA_LIST_READY && !again)
@@ -434,11 +436,22 @@ static int GetSongList(PandoraSong **songs)
 	return GetSongListFor(stationToken, songs, NULL);
 }
 
+// tim57: the station that is starting, for the box that shows its progress (PandoraStartStatus)
+static volatile int startPhase = PANDORA_START_NONE, startCancel = 0, startKept = 0, startListSecs = -1, startTries = 0;
+static volatile u32 startHave = 0, startTotal = 0; // the first song's download
+static u64 startPhaseAt = 0;
+static char startName[96] = "", startTok[512] = ""; // startTok: its first song
+static void StartPhase(int phase)
+{
+	startPhaseAt = gettime();
+	startPhase = phase;
+}
+
 static bool FetchSongs()
 {
 	PandoraSong *songs = NULL;
 	int n = -1;
-	for(int attempt = 0; attempt < 3 && n < 0; attempt++)
+	for(int attempt = 0; attempt < 3 && n < 0 && !startCancel; attempt++)
 	{
 		n = GetSongList(&songs);
 		if(n < 0 && PandoraErrorCode() == 1039)
@@ -491,6 +504,15 @@ static int pfCounter = 0;
 static void SaveKept(); // (tim40, below; download thread only)
 static volatile int stationGen = -1; // (tim44) pfGen when the playing station was set; SaveKept waits for it
 static mutex_t saveLock = LWP_MUTEX_NULL; // (tim40) the station files
+
+static mutex_t readyLock = LWP_MUTEX_NULL; // (tim57) the table of stations with songs on the card
+static volatile int readyDirty = 1;        // the table is to be read again
+// (GUI thread, when the station list is first asked for: before any thread that uses them)
+static void LocksInit()
+{
+	if(saveLock == LWP_MUTEX_NULL) LWP_MutexInit(&saveLock, false);
+	if(readyLock == LWP_MUTEX_NULL) LWP_MutexInit(&readyLock, false);
+}
 static void StationFile(const char *dir, const char *token, char *out, size_t size);
 static void MigrateLegacy(const char *dir);
 static bool PrepareStation(int gen, const char *dir); // (tim44, below)
@@ -649,6 +671,98 @@ static void CleanCache()
 	}
 	closedir(d);
 	free(keep);
+	readyDirty = 1;
+}
+
+/****************************************************************************
+ * tim57: which stations have songs on the card. Those start at once, and the
+ * stations page marks them with a tick. Tim (Dec 28): "indicate how long one
+ * should expect based on ... what was already previously loaded for that
+ * specific channel vs what still needs to be loaded".
+ ***************************************************************************/
+#define READY_MAX (KEEP_STATIONS + 6)
+typedef struct { char token[64]; int n; } ReadyEntry;
+static ReadyEntry readyTab[READY_MAX];
+static int readyCount = 0;
+static void ReadyChanged(); // (below: the stations page reads its tiles again)
+
+// reads every station's list in the cache folder and looks for its songs' files (up to about
+// 150 of them): for a background thread
+static void ReadyScan()
+{
+	static ReadyEntry found[READY_MAX];
+	static char full[1400], line[3200];
+	char dir[1100];
+	if(saveLock == LWP_MUTEX_NULL || readyLock == LWP_MUTEX_NULL || !CacheDir(dir, sizeof(dir)))
+		return;
+	DIR *d = opendir(dir);
+	if(!d)
+		return;
+	int n = 0;
+	struct dirent *e;
+	while((e = readdir(d)) != NULL && n < READY_MAX)
+	{
+		if(strncmp(e->d_name, "st_", 3) != 0)
+			continue;
+		snprintf(full, sizeof(full), "%s/%s", dir, e->d_name);
+		ReadyEntry *r = &found[n];
+		r->token[0] = 0;
+		r->n = 0;
+		LWP_MutexLock(saveLock);
+		FILE *f = fopen(full, "rb");
+		while(f && fgets(line, sizeof(line), f))
+		{
+			char *end = strpbrk(line, "\r\n");
+			if(end) *end = 0;
+			if(strncmp(line, "station\t", 8) == 0)
+			{
+				snprintf(r->token, sizeof(r->token), "%s", line + 8);
+				continue;
+			}
+			if(strncmp(line, "song\t", 5) != 0)
+				continue;
+			char *song = line + 5;
+			char *tab = strchr(song, '\t');
+			if(tab) *tab = 0;
+			struct stat sb;
+			if(song[0] && stat(song, &sb) == 0 && sb.st_size >= 16*1024) // (as LoadKept)
+				r->n++;
+		}
+		if(f)
+			fclose(f);
+		LWP_MutexUnlock(saveLock);
+		if(r->token[0] && r->n > 0)
+			n++;
+	}
+	closedir(d);
+
+	LWP_MutexLock(readyLock);
+	bool changed = n != readyCount; // (only whether a station has songs matters to the page)
+	for(int i = 0; i < n && !changed; i++)
+	{
+		bool had = false;
+		for(int j = 0; j < readyCount && !had; j++)
+			had = strcmp(found[i].token, readyTab[j].token) == 0;
+		changed = !had;
+	}
+	memcpy(readyTab, found, sizeof(ReadyEntry) * n);
+	readyCount = n;
+	LWP_MutexUnlock(readyLock);
+	if(changed)
+		ReadyChanged();
+}
+
+int PandoraStationReady(const char *token)
+{
+	int n = 0;
+	if(readyLock == LWP_MUTEX_NULL || !token)
+		return 0;
+	LWP_MutexLock(readyLock);
+	for(int i = 0; i < readyCount; i++)
+		if(strcmp(readyTab[i].token, token) == 0)
+			n = readyTab[i].n;
+	LWP_MutexUnlock(readyLock);
+	return n;
 }
 
 // the song k places after the one due (k = 0: queue[queuePos]); asks Pandora for more songs
@@ -698,12 +812,16 @@ static bool FetchSong(const PandoraSong *s, const char *path, float *seconds)
 	u32 have = 0, total = 0;
 	int tries = 0;
 	bool ok = false;
+	// tim57: the box on the screen follows the download of a starting station's first song
+	bool live = pfStarting && startTok[0] && strcmp(s->trackToken, startTok) == 0;
 	// (the connection can drop for minutes at a time: a few seconds apart at first, then every 15 s)
 	while(!pfAbort && !ExitRequested && (tries == 0 || diff_sec(t0, gettime()) < 300))
 	{
 		tries++;
+		if(live)
+			startTries = tries;
 		u32 t = 0;
-		int r = http_download_part(s->audioUrl, f, have, &t, &pfAbort);
+		int r = http_download_part_live(s->audioUrl, f, have, &t, &pfAbort, live ? &startHave : NULL, live ? &startTotal : NULL);
 		if(t) total = t;
 		if(r >= 0) // (less than before when the server sent the whole file again)
 			have = r;
@@ -1099,6 +1217,7 @@ static void SaveKept()
 		fclose(f);
 	}
 	LWP_MutexUnlock(saveLock);
+	readyDirty = 1;
 }
 
 static char *Field(char **p) // next tab-separated field
@@ -1267,6 +1386,7 @@ static void AppendKept(const char *dir, const char *token, const PandoraSong *s,
 		fclose(f);
 	}
 	LWP_MutexUnlock(saveLock);
+	readyDirty = 1;
 }
 
 static void PrepareOne(int gen, const char *dir, const char *token)
@@ -1386,7 +1506,9 @@ static void PrefetchedFile(const PandoraSong *s, char *out, size_t size, int lim
 	if(pfLock == LWP_MUTEX_NULL)
 		return;
 	u64 t0 = gettime();
-	bool said = false;
+	bool said = false, longer = false;
+	u32 seen = 0;       // (tim57) how much of a first song had come in when last looked at,
+	u64 seenAt = t0;    // and when that last grew
 	while(1)
 	{
 		float secs = 0;
@@ -1415,12 +1537,31 @@ static void PrefetchedFile(const PandoraSong *s, char *out, size_t size, int lim
 		}
 		if((!first && controlledbygui == 2) || ExitRequested)
 			return;
+		if(first && startCancel)
+			return; // (tim57) the user gave up on this station
+		if(first && startHave != seen)
+		{
+			seen = startHave;
+			seenAt = gettime();
+		}
 		if((int)diff_sec(t0, gettime()) >= limit)
 		{
-			StreamLogNote("streaming this song: it was not downloaded after %d s", limit);
-			if(first)
-				pfAbort = 1; // it will stream: don't let its download compete with it
-			return;
+			// tim57: a first song that is still coming in is waited for, up to 4 minutes in all.
+			// Streaming it would begin again from nothing, and streamed songs are the ones that stutter.
+			bool coming = first && startTotal > 0 && seen > 0 && diff_sec(seenAt, gettime()) < 20 && diff_sec(t0, gettime()) < 240;
+			if(!coming)
+			{
+				StreamLogNote("streaming this song: it was not downloaded after %d s", (int)diff_sec(t0, gettime()));
+				if(first)
+					pfAbort = 1; // it will stream: don't let its download compete with it
+				return;
+			}
+			if(!longer)
+			{
+				longer = true;
+				StreamLogNote("first song: %u of %u kB after %d s and still coming in; waiting for it instead of streaming it",
+					(unsigned)(seen/1024), (unsigned)(startTotal/1024), limit);
+			}
 		}
 		if(!said)
 		{
@@ -1493,19 +1634,101 @@ bool PandoraPrevious(PandoraSong *out, char *cover, int size)
 	return is;
 }
 
+/****************************************************************************
+ * tim57: what the box on the screen shows while a station starts
+ ***************************************************************************/
+void PandoraStartBegin(const char *token, const char *name)
+{
+	startCancel = 0;
+	http_cancel = 0;
+	startKept = PandoraStationReady(token); // (PandoraStartStation counts them itself, later)
+	startListSecs = -1;
+	startHave = startTotal = 0;
+	startTries = 0;
+	snprintf(startName, sizeof(startName), "%s", name ? name : "");
+	StartPhase(PANDORA_START_STOPPING);
+}
+
+void PandoraStartEnd()
+{
+	startPhase = PANDORA_START_NONE;
+	startCancel = 0;
+	http_cancel = 0;
+}
+
+void PandoraStartCancel()
+{
+	if(startPhase == PANDORA_START_NONE || startPhase == PANDORA_START_PLAY || startKept > 0)
+		return; // nothing to give up, or the song is about to play
+	startCancel = 1;
+	http_cancel = 1; // a connection that is being opened stops at once
+}
+
+bool PandoraStartCancelled()
+{
+	return startCancel != 0;
+}
+
+// (for the GUI: it keeps the download's speed between calls, so one caller at a time while a song downloads)
+void PandoraStartStatus(PandoraStartInfo *o)
+{
+	static u64 at = 0, grewAt = 0;
+	static u32 was = 0;
+	static float rate = 0;
+	memset(o, 0, sizeof(*o));
+	o->phase = startPhase;
+	snprintf(o->name, sizeof(o->name), "%s", startName);
+	o->kept = startKept;
+	o->listSecs = startListSecs;
+	u64 now = gettime();
+	o->secs = startPhaseAt ? (int)diff_sec(startPhaseAt, now) : 0;
+	o->have = startHave;
+	o->total = startTotal;
+	o->tries = startTries;
+	o->cancelling = startCancel;
+	o->linkDown = NetWatchDownSecs();
+	if(o->phase != PANDORA_START_DOWNLOAD || o->have < was || at == 0)
+	{
+		at = grewAt = now; // not downloading, or the download began again
+		was = o->have;
+		rate = 0;
+	}
+	else if(diff_msec(at, now) >= 1000)
+	{
+		float lately = (o->have - was) * 1000.0f / diff_msec(at, now);
+		rate = rate > 0 ? rate * 0.6f + lately * 0.4f : lately;
+		if(o->have > was)
+			grewAt = now;
+		at = now;
+		was = o->have;
+	}
+	o->rate = rate;
+	o->quiet = (int)diff_sec(grewAt, now);
+}
+
 bool PandoraStartStation(const char *token, const char *name)
 {
 	Init();
+	if(startCancel)
+	{
+		// tim57: cancelled while the song before was being stopped: nothing has changed yet
+		StreamLogNote("station start: cancelled before it began");
+		return false;
+	}
 	KeepCover();
 	if(pfLock == LWP_MUTEX_NULL)
 		LWP_MutexInit(&pfLock, false);
 	if(saveLock == LWP_MUTEX_NULL)
 		LWP_MutexInit(&saveLock, false);
 	ForgetPrefetch();
+	startHave = startTotal = 0;
+	startTries = 0;
+	startTok[0] = 0;
 
 	// tim40: songs kept from the last session of this station play first, at once
 	static PandoraSong kept[PF_AHEAD + 1];
 	int nKept = appPath[0] ? LoadKept(token, kept, PF_AHEAD + 1) : 0;
+	startKept = nKept;
 
 	StartPrefetch(); // (removes the files of songs not kept)
 	NetWatchStart();
@@ -1533,7 +1756,11 @@ bool PandoraStartStation(const char *token, const char *name)
 	if(!ok)
 	{
 		nKept = 0;
+		startKept = 0;
+		StartPhase(PANDORA_START_SONGS);
 		ok = FetchSongs();
+		if(startCancel)
+			ok = false; // (tim57) given up: as when there are no songs
 		if(!ok)
 		{
 			// tim55: no songs: the list still holds the old station's, which must not be fetched
@@ -1559,6 +1786,8 @@ bool PandoraStartStation(const char *token, const char *name)
 	if(!ok)
 	{
 		netWanted--;
+		if(startCancel)
+			StreamLogNote("station \"%s\": cancelled while Pandora was being asked for its songs (%d s)", stationName, (int)diff_sec(t0, gettime()));
 		return false;
 	}
 
@@ -1583,13 +1812,37 @@ bool PandoraStartStation(const char *token, const char *name)
 		// the link drops, the link watch now has it back within about 30 s.
 		int listSecs = (int)diff_sec(t0, gettime());
 		u64 t1 = gettime();
+		startListSecs = listSecs;
+		snprintf(startTok, sizeof(startTok), "%s", first.trackToken);
+		StartPhase(PANDORA_START_DOWNLOAD);
 		pfStarting = 1;
 		PrefetchedFile(&first, file, sizeof(file), 90, true);
 		pfStarting = 0;
+		if(startCancel)
+		{
+			// tim57: given up. Nothing of this station is played: its song list is dropped, as when
+			// Pandora sends none, and the download in hand is stopped.
+			pfAbort = 1;
+			StreamLogNote("station \"%s\": cancelled after %d s, with %u of %u kB of its first song", stationName,
+				(int)diff_sec(t0, gettime()), (unsigned)(startHave/1024), (unsigned)(startTotal/1024));
+			LWP_MutexLock(netLock);
+			free(queue);
+			queue = NULL;
+			queueCount = queuePos = 0;
+			LWP_MutexLock(infoLock);
+			haveCurrent = false;
+			LWP_MutexUnlock(infoLock);
+			LWP_MutexUnlock(netLock);
+			startTok[0] = 0;
+			netWanted--;
+			return false;
+		}
 		StreamLogNote("station \"%s\": songs from Pandora in %d s, first song %s after %d s more", stationName, listSecs,
 			file[0] ? "on the card" : "NOT on the card (streaming it)", (int)diff_sec(t1, gettime()));
 	}
 
+	StartPhase(PANDORA_START_PLAY);
+	startTok[0] = 0;
 	LWP_MutexLock(netLock); // (the download thread reads the queue and the current song together)
 	SetCurrent(&first, file[0] ? file : NULL);
 	LWP_MutexUnlock(netLock);
@@ -2192,6 +2445,11 @@ static void *ArtThread(void *arg)
 			lastSaved = gettime();
 			SaveStationInfo();
 		}
+		if(readyDirty && haveStations) // (tim57) which stations have songs on the card
+		{
+			readyDirty = 0;
+			ReadyScan();
+		}
 		// (a station that is starting, or a sign-in, has the network to itself)
 		if(!haveStations || netWanted > 0 || pfStarting || !NetworkIsReady() || !ArtDir(dir, sizeof(dir)))
 			continue;
@@ -2335,7 +2593,32 @@ int PandoraTiles(PandoraTile *out, int max)
 		out[i].shuffle = st->shuffle != 0;
 	}
 	LWP_MutexUnlock(stLock);
+	for(int i = 0; i < n; i++) // (tim57; not under stLock: ReadyChanged takes that lock too)
+		out[i].ready = PandoraStationReady(out[i].token);
 	return n;
+}
+
+bool PandoraStationName(const char *token, char *out, int size)
+{
+	out[0] = 0;
+	if(stLock == LWP_MUTEX_NULL || !token)
+		return false;
+	LWP_MutexLock(stLock);
+	for(int i = 0; i < stCount && !out[0]; i++)
+		if(strcmp(stInfo[i].token, token) == 0)
+			snprintf(out, size, "%s", stInfo[i].name);
+	LWP_MutexUnlock(stLock);
+	return out[0] != 0;
+}
+
+// tim57: a station has gained or lost its songs on the card: the page reads its tiles again
+static void ReadyChanged()
+{
+	if(stLock == LWP_MUTEX_NULL)
+		return;
+	LWP_MutexLock(stLock);
+	stVersion++;
+	LWP_MutexUnlock(stLock);
 }
 
 int PandoraArtFile(const char *token, char *out, int size)

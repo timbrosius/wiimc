@@ -42,6 +42,7 @@ typedef struct
 	char name[96];
 	double last;    // last played on any device, seconds since 1970 UTC; 0 = not known
 	bool shuffle;
+	int ready;      // tim57: songs on the card for it: more than 0 and it starts at once
 } PandoraTile;
 enum { PANDORA_LIST_NONE, PANDORA_LIST_WORKING, PANDORA_LIST_READY, PANDORA_LIST_FAILED };
 void PandoraListStart(bool again);              // sign in and read the stations in the background; again: also when there is a list
@@ -52,6 +53,29 @@ void PandoraWhen(double last, char *out, int size); // "Today", "3 days ago"...
 int PandoraArtFile(const char *token, char *out, int size); // a station's picture on the card: its version, 0 = none yet
 void PandoraArtShow(int first, bool open);      // the page shows stations from first on: get their pictures first
 bool PandoraPlaying(char *token, int size);     // the station whose song is loaded
+// tim57: a station that is starting, for the box that shows its progress
+enum { PANDORA_START_NONE, PANDORA_START_STOPPING, PANDORA_START_SONGS, PANDORA_START_DOWNLOAD, PANDORA_START_PLAY };
+typedef struct
+{
+	int phase;            // one of the above
+	char name[96];        // the station
+	int kept;             // songs on the card for it: it starts at once
+	int listSecs;         // how long Pandora took to send its songs; -1 = not yet
+	int secs;             // seconds in this phase
+	unsigned have, total; // the first song's download, in bytes (total 0 = not known yet)
+	float rate;           // bytes a second lately; 0 = not known
+	int quiet;            // seconds since the download last brought anything
+	int tries;            // tries at the download so far
+	int linkDown;         // seconds the home router has not answered; 0 = it answers
+	int cancelling;       // the user pressed Cancel
+} PandoraStartInfo;
+void PandoraStartBegin(const char *token, const char *name); // before the song that is playing is stopped
+void PandoraStartEnd();                         // when PandoraStartStation has returned
+void PandoraStartStatus(PandoraStartInfo *out); // GUI thread
+void PandoraStartCancel();                      // give up on the station that is starting
+bool PandoraStartCancelled();
+int PandoraStationReady(const char *token);     // songs on the card for a station
+bool PandoraStationName(const char *token, char *out, int size);
 bool PandoraPrevious(PandoraSong *out, char *cover, int size); // the song before the current one, and its cover on the card
 
 #ifdef __cplusplus

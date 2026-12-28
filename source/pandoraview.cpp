@@ -193,6 +193,7 @@ GuiPandoraView::GuiPandoraView()
 	plate = new GuiImageData(pv_plate_png);
 	shuffle = new GuiImageData(pv_shuffle_png);
 	badge = new GuiImageData(pv_badge_png);
+	ready = new GuiImageData(pv_ready_png);
 	track = new GuiImageData(pv_track_png);
 	thumb = new GuiImageData(pv_thumb_png);
 	up = new GuiImageData(pv_up_png);
@@ -242,7 +243,7 @@ GuiPandoraView::~GuiPandoraView()
 		delete sideLabel[i];
 		delete sideName[i];
 	}
-	delete ring; delete plate; delete shuffle; delete badge; delete track; delete thumb;
+	delete ring; delete plate; delete shuffle; delete badge; delete ready; delete track; delete thumb;
 	delete up; delete upOver; delete down; delete downOver; delete cornerL; delete cornerR; delete antenna;
 	for(int i = 0; i < PV_COLS*PV_ROWS; i++)
 	{
@@ -663,6 +664,8 @@ void GuiPandoraView::DrawStations()
 			ring->Draw(x - 4, y - 4);
 		if(playing[0] && strcmp(t.token, playing) == 0)
 			badge->Draw(x + 6, y + PV_TILE - 38);
+		if(t.ready > 0) // (tim57) songs of it are on the card: it starts at once
+			ready->Draw(x + PV_TILE - 36, y + PV_TILE - 36);
 		name[i]->Draw();
 		when[i]->Draw();
 	}

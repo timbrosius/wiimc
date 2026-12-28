@@ -1,0 +1,132 @@
+// pandoraui.cpp on a PC: station starts against a stand-in Pandora and a stand-in download, with the clock run fast
+#include <gccore.h>
+#include <stdarg.h>
+#include <sys/stat.h>
+#include <string>
+#include <vector>
+#include "pandora/pandora.h"
+#include "pandoraui.h"
+#include "settings.h"
+#include "wiimc.h"
+#include "menu.h"
+#include "networkop.h"
+#include "streamlog.h"
+#include "netwatch.h"
+#include "utils/http.h"
+#include "filebrowser.h"
+double puih_speed = 20;
+bool ExitRequested = false; SWiiSettings WiiSettings; char appPath[1024], loadedFile[1024], loadedFileDisplay[1024]; int controlledbygui = 0;
+static u64 T0; static double Now() { return (gettime() - T0) / 1e9; }
+static std::vector<std::string> notes; static pthread_mutex_t nm = PTHREAD_MUTEX_INITIALIZER; static bool quietLog = false;
+void StreamLogNote(const char *f, ...) { char b[600]; va_list a; va_start(a, f); vsnprintf(b, sizeof b, f, a); va_end(a); pthread_mutex_lock(&nm); notes.push_back(b); if (!quietLog) printf("    %7.1f  log: %s\n", Now(), b); pthread_mutex_unlock(&nm); }
+static bool Noted(const char *part) { bool y = false; pthread_mutex_lock(&nm); for (auto &n : notes) y |= n.find(part) != std::string::npos; pthread_mutex_unlock(&nm); return y; }
+// ---- knobs
+static double listDelay = 0.5, rate = 1e6, stallFrom = -1; static int listCalls = 0, linkDown = 0; static const unsigned SIZE = 2300000;
+extern "C" {
+volatile int http_cancel = 0;
+int PandoraLogin(const char *, const char *) { return 0; } int PandoraLoggedIn(void) { return 1; } void PandoraLogout(void) {}
+int PandoraGetStations(PandoraStation **list) { PandoraStation *l = (PandoraStation *)calloc(3, sizeof *l); const char *n[3] = {"Alpha Radio", "Beta Radio", "Gamma Radio"}, *t[3] = {"SA", "SB", "SC"};
+	for (int i = 0; i < 3; i++) { strcpy(l[i].name, n[i]); strcpy(l[i].token, t[i]); strcpy(l[i].id, t[i]); } *list = l; return 3; }
+void PandoraSetStationDump(const char *) {} void PandoraOrderStations(PandoraStation *, int, const char *) {}
+void PandoraRememberStation(char *recent, int max, const char *token) { char o[1024]; snprintf(o, sizeof o, "%s", recent); int n = snprintf(recent, max, "%s", token);
+	char *save = NULL; for (char *k = strtok_r(o, ",", &save); k; k = strtok_r(NULL, ",", &save)) if (strcmp(k, token)) n += snprintf(recent + n, max - n, ",%s", k); }
+int PandoraGetPlaylist(const char *st, PandoraSong **songs) { static int serial = 0; listCalls++; for (double t = 0; t < listDelay; t += 0.05) usleep(50000);
+	PandoraSong *s = (PandoraSong *)calloc(4, sizeof *s); for (int i = 0; i < 4; i++) { int k = __sync_add_and_fetch(&serial, 1); snprintf(s[i].trackToken, sizeof s[i].trackToken, "%s-%d", st, k);
+		snprintf(s[i].audioUrl, sizeof s[i].audioUrl, "http://x/%d", k); strcpy(s[i].format, "mp3"); s[i].length = 180; s[i].bitrate = 128; strcpy(s[i].stationToken, st); snprintf(s[i].title, sizeof s[i].title, "Song %d", k); strcpy(s[i].artist, "Artist"); }
+	*songs = s; return 4; }
+int PandoraRate(const PandoraSong *, int) { return 0; } int PandoraGetSeedArt(const char *, char *c, int, char *a, int) { c[0] = a[0] = 0; return -1; }
+long PandoraClockOffset(void) { return 0; } void PandoraSetTries(int) {} const char *PandoraError(void) { return "stand-in error"; } int PandoraErrorCode(void) { return -1; }
+void PandoraSetTransportError(const char *(*)(void)) {} void PandoraWebForget(void) {} int PandoraWebStations(const char *, const char *, PandoraWebStationFn, void *) { return 0; } const char *PandoraWebError(void) { return ""; }
+const char *http_last_error() { return "stand-in: no data"; } void http_net_check(char *o, int n) { snprintf(o, n, "router: connected; internet: connected"); }
+int http_download_part_live(const char *url, FILE *f, u32 from, u32 *total, volatile int *abort, volatile u32 *lh, volatile u32 *lt)
+{
+	if (strncmp(url, "http://x/", 9)) { *total = 0; return -1; }
+	*total = SIZE; if (lt) *lt = SIZE; if (lh) *lh = from; fseek(f, from, SEEK_SET); static char z[32768]; u32 got = from;
+	while (got < SIZE) { if (abort && *abort) break; u32 want = SIZE - got; if (want > sizeof z) want = sizeof z;
+		if (stallFrom >= 0 && got >= stallFrom * SIZE) { for (int i = 0; i < 150 && !(abort && *abort); i++) usleep(100000); return got; } // "no data for 15 s"
+		usleep((unsigned)(want / rate * 1e6)); fwrite(z, 1, want, f); got += want; if (lh) *lh = got; }
+	return got;
+}
+int http_download_part(const char *url, FILE *f, u32 from, u32 *total, volatile int *abort) { return http_download_part_live(url, f, from, total, abort, NULL, NULL); }
+void wiitls_clear_error(void) {} void CheckMplayerNetwork() {}
+void *_mem2_calloc(u32 a, u32 b, const int, const char *, int) { return calloc(a, b); } void _mem2_free(void *p, const int, const char *, int) { free(p); } char *_mem2_strdup(const char *s, const int, const char *, int) { return strdup(s); }
+}
+void ShowAction(const char *) {} void ErrorPrompt(const char *) {} void CancelAction() {} bool SaveSettings(bool) { return true; } BROWSERENTRY *AddEntryFiles() { return NULL; } bool DeleteEntryFiles(BROWSERENTRY *) { return true; }
+void NetWatchStart() {} int NetWatchDownSecs() { return linkDown; } bool NetworkIsReady() { return true; } bool InitializeNetwork(bool) { return true; }
+
+static int fails = 0;
+static void Check(bool ok, const char *what) { printf("  %s  %s\n", ok ? "ok  " : "FAIL", what); if (!ok) fails++; }
+static bool FileOk(const char *p) { struct stat sb; return p[0] == '/' && stat(p, &sb) == 0 && sb.st_size == SIZE; }
+// what the box would say, sampled as the GUI would
+struct Seen { int phases[6]; unsigned maxHave; bool backwards; float lastRate; int samples; double cancelAt; bool cancelled; double cancelSent; };
+static volatile int polling = 0; static Seen seen;
+static void *Poll(void *) { unsigned was = 0; int last = -1; double t0 = Now();
+	while (polling) { PandoraStartInfo s; PandoraStartStatus(&s); seen.samples++; if (s.phase >= 0 && s.phase < 6) seen.phases[s.phase]++;
+		if (s.phase == PANDORA_START_DOWNLOAD) { if (s.have < was) seen.backwards = true; was = s.have; if (s.have > seen.maxHave) seen.maxHave = s.have; if (s.rate > 0) seen.lastRate = s.rate; }
+		if (s.phase != last || (s.phase == PANDORA_START_DOWNLOAD && seen.samples % 60 == 0)) { last = s.phase;
+			printf("    %7.1f  box: phase %d kept %d list %d s, %u of %u kB, %.0f kB/s, quiet %d s%s\n", Now(), s.phase, s.kept, s.listSecs, s.have/1024, s.total/1024, s.rate/1024, s.quiet, s.cancelling ? ", cancelling" : ""); }
+		if (seen.cancelAt >= 0 && !seen.cancelled && Now() - t0 >= seen.cancelAt) { seen.cancelled = true; seen.cancelSent = Now(); PandoraStartCancel(); }
+		usleep(100000); }
+	return NULL; }
+// as StartPandoraStation in menu.cpp does it
+static bool Start(const char *token, const char *name, double cancelAt, double *took, bool *wasCancelled)
+{
+	memset(&seen, 0, sizeof seen); seen.cancelAt = cancelAt; double t0 = Now();
+	PandoraStartBegin(token, name); polling = 1; pthread_t th; pthread_create(&th, NULL, Poll, NULL);
+	loadedFile[0] = 0; controlledbygui = 0; // the song before has been stopped
+	bool ok = PandoraStartStation(token, name); bool c = !ok && PandoraStartCancelled();
+	polling = 0; pthread_join(th, NULL); PandoraStartEnd(); *took = Now() - t0; if (wasCancelled) *wasCancelled = c; return ok;
+}
+static void Wait(double secs) { for (double t = 0; t < secs; t += 0.1) usleep(100000); }
+int main()
+{
+	setvbuf(stdout, NULL, _IOLBF, 0); T0 = gettime();
+	system("rm -rf /tmp/puih_app && mkdir -p /tmp/puih_app"); strcpy(appPath, "/tmp/puih_app");
+	strcpy(WiiSettings.pandoraEmail, "a@b.c"); strcpy(WiiSettings.pandoraPassword, "x");
+	PandoraListStart(false); char err[200]; for (int i = 0; i < 100 && PandoraListState(err, sizeof err) != PANDORA_LIST_READY; i++) usleep(100000);
+	Check(PandoraListState(err, sizeof err) == PANDORA_LIST_READY, "station list read"); Wait(4);
+	double took; bool canc;
+
+	printf("\n1. A station with nothing on the card (songs in 0.5 s, 1 MB/s)\n");
+	bool ok = Start("SA", "Alpha Radio", -1, &took, &canc);
+	Check(ok && FileOk(loadedFile), "it starts, and the first song is a whole file on the card");
+	Check(seen.phases[PANDORA_START_SONGS] > 0 && seen.phases[PANDORA_START_DOWNLOAD] > 0, "the box saw both steps");
+	Check(!seen.backwards && seen.maxHave > SIZE/2, "the download's progress only went up");
+	Check(seen.lastRate > 0.7e6 && seen.lastRate < 1.3e6, "the speed it worked out is the real one (1 MB/s)");
+	Check(took > 2 && took < 5, "about 3 s in all"); printf("    took %.1f s; speed seen %.0f kB/s\n", took, seen.lastRate/1024);
+	controlledbygui = 0; quietLog = true; Wait(40); quietLog = false;
+	PandoraTile tiles[8]; int nt = PandoraTiles(tiles, 8); int ra = PandoraStationReady("SA");
+	bool tick = false; for (int i = 0; i < nt; i++) if (!strcmp(tiles[i].token, "SA")) tick = tiles[i].ready > 0;
+	Check(ra > 0 && tick && PandoraStationReady("SB") == 0, "after a while: Alpha is marked ready, Beta is not"); printf("    songs on the card for Alpha: %d\n", ra);
+
+	printf("\n2. Cancel while the first song downloads (100 kB/s), then back to the station before\n");
+	rate = 1e5; ok = Start("SB", "Beta Radio", 4, &took, &canc);
+	Check(!ok && canc, "the start is given up"); Check(took - 4 < 1.0, "within a second of pressing Cancel"); printf("    returned %.1f s after Cancel\n", took - 4);
+	Check(Noted("cancelled after"), "the log says so");
+	char name[96]; Check(PandoraStationReady("SA") > 0 && PandoraStationName("SA", name, sizeof name) && !strcmp(name, "Alpha Radio"), "the station before still has songs on the card, and its name is found");
+	rate = 1e6; ok = Start("SA", "Alpha Radio", -1, &took, &canc);
+	Check(ok && FileOk(loadedFile) && took < 0.5, "going back to it starts at once from the card"); printf("    took %.2f s; box: kept phase samples %d\n", took, seen.samples);
+	quietLog = true; Wait(20); quietLog = false;
+
+	printf("\n3. Cancel while Pandora is being asked for songs (it takes 6 s to answer)\n");
+	listDelay = 6; ok = Start("SB", "Beta Radio", 1, &took, &canc); listDelay = 0.5;
+	Check(!ok && canc && took < 7.5, "given up as soon as Pandora's answer is in"); printf("    took %.1f s\n", took);
+	ok = Start("SA", "Alpha Radio", -1, &took, &canc); Check(ok && FileOk(loadedFile) && took < 0.5, "the station before starts at once again");
+	quietLog = true; Wait(20); quietLog = false;
+
+	printf("\n4. A slow first song (22 kB/s: 104 s) is waited for, not streamed\n");
+	rate = 22000; ok = Start("SB", "Beta Radio", -1, &took, &canc); rate = 1e6;
+	Check(ok && FileOk(loadedFile), "it plays from the card"); Check(took > 95 && took < 120 && Noted("still coming in"), "after about 105 s, with a note in the log"); printf("    took %.0f s\n", took);
+	quietLog = true; Wait(40); quietLog = false;
+
+	printf("\n5. A first song that stops coming in at 30%% is streamed after 90 s, as before\n");
+	stallFrom = 0.3; ok = Start("SC", "Gamma Radio", -1, &took, &canc); stallFrom = -1;
+	Check(ok && !strncmp(loadedFile, "http://x/", 9), "it is streamed"); Check(took > 88 && took < 96, "after 90 s"); printf("    took %.0f s; loaded %s\n", took, loadedFile);
+	quietLog = true; Wait(40);
+
+	printf("\n6. Thirty switches between two stations with songs on the card (the Dec 27 fault)\n");
+	int bad = 0; double worst = 0;
+	for (int i = 0; i < 30; i++) { ok = Start(i % 2 ? "SA" : "SB", i % 2 ? "Alpha Radio" : "Beta Radio", -1, &took, &canc); if (!ok || !FileOk(loadedFile)) bad++; if (took > worst) worst = took; Wait(i % 3 ? 0.3 : 3); }
+	quietLog = false; Check(bad == 0, "every one started from the card"); Check(!Noted("missing from the table"), "no first song was lost"); printf("    slowest %.2f s\n", worst);
+	printf("\n%s\n", fails ? "FAILED" : "ALL OK"); ExitRequested = true; return fails != 0;
+}

@@ -94,7 +94,7 @@ class GuiPandoraView : public GuiElement
 		volatile bool sideReady[2];
 		char bigFor[512], sideFor[2][512];
 
-		GuiImageData *ring, *plate, *shuffle, *badge, *track, *thumb, *up, *upOver, *down, *downOver, *cornerL, *cornerR, *antenna;
+		GuiImageData *ring, *plate, *shuffle, *badge, *ready, *track, *thumb, *up, *upOver, *down, *downOver, *cornerL, *cornerR, *antenna;
 		GuiText *name[PV_COLS*PV_ROWS], *when[PV_COLS*PV_ROWS], *initial[PV_COLS*PV_ROWS];
 		GuiText *barTitle, *barArtist;
 		GuiText *bigTitle, *bigArtist, *sideLabel[2], *sideName[2];

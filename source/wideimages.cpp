@@ -36,6 +36,7 @@
 #include "w_button_bottom_png.h"
 #include "w_button_bottom_over_png.h"
 #include "w_button_over_png.h"
+#include "w_dialog_tall_png.h"
 #include "w_dialogue_box_png.h"
 #include "w_dialogue_box_large_png.h"
 #include "w_home_dvd_png.h"
@@ -136,6 +137,7 @@
 #include "w_pv_prog_mid_png.h"
 #include "w_pv_prog_right_png.h"
 #include "w_pv_prog_track_png.h"
+#include "w_pv_ready_png.h"
 #include "w_pv_ring_png.h"
 #include "w_pv_round_png.h"
 #include "w_pv_round_on_png.h"
@@ -179,6 +181,9 @@
 #include "w_scrollbar_box_over_png.h"
 #include "w_scrollbar_mid_png.h"
 #include "w_scrollbar_top_png.h"
+#include "w_step_done_png.h"
+#include "w_step_now_png.h"
+#include "w_step_wait_png.h"
 #include "w_tab_dvd_png.h"
 #include "w_tab_dvd_on_png.h"
 #include "w_tab_dvd_over_png.h"
@@ -262,6 +267,7 @@ static const struct { const u8 *plain, *wide; } list[] = {
 	{ button_bottom_png, w_button_bottom_png },
 	{ button_bottom_over_png, w_button_bottom_over_png },
 	{ button_over_png, w_button_over_png },
+	{ dialog_tall_png, w_dialog_tall_png },
 	{ dialogue_box_png, w_dialogue_box_png },
 	{ dialogue_box_large_png, w_dialogue_box_large_png },
 	{ home_dvd_png, w_home_dvd_png },
@@ -362,6 +368,7 @@ static const struct { const u8 *plain, *wide; } list[] = {
 	{ pv_prog_mid_png, w_pv_prog_mid_png },
 	{ pv_prog_right_png, w_pv_prog_right_png },
 	{ pv_prog_track_png, w_pv_prog_track_png },
+	{ pv_ready_png, w_pv_ready_png },
 	{ pv_ring_png, w_pv_ring_png },
 	{ pv_round_png, w_pv_round_png },
 	{ pv_round_on_png, w_pv_round_on_png },
@@ -405,6 +412,9 @@ static const struct { const u8 *plain, *wide; } list[] = {
 	{ scrollbar_box_over_png, w_scrollbar_box_over_png },
 	{ scrollbar_mid_png, w_scrollbar_mid_png },
 	{ scrollbar_top_png, w_scrollbar_top_png },
+	{ step_done_png, w_step_done_png },
+	{ step_now_png, w_step_now_png },
+	{ step_wait_png, w_step_wait_png },
 	{ tab_dvd_png, w_tab_dvd_png },
 	{ tab_dvd_on_png, w_tab_dvd_on_png },
 	{ tab_dvd_over_png, w_tab_dvd_over_png },
