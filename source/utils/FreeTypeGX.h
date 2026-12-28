@@ -131,6 +131,9 @@ void ChangeFontSize(FT_UInt pixelSize);
 wchar_t* charToWideChar(const char* p);
 void ClearFontData();
 
+// light text on a colour: draw it without the darker edge that makes dark text a little bolder
+extern bool ftgxPureColor;
+
 /*! \class FreeTypeGX
  * \brief Wrapper class for the libFreeType library with GX rendering.
  * \author Armin Tamzarian

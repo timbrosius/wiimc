@@ -18,3 +18,6 @@ grid) to see and test what cannot be seen without a Wii.
 - The Pandora scenes read test covers from /tmp/pvart/0.jpg to 8.jpg if they are there.
 - It shows what WiiMC hands to the video output. The Wii's stretch from 640 pixels to the
   TV signal, and the TV itself, are not part of it.
+- `build_set.sh`, `settings.cpp`, `settings_extract.py` (tim58): the Settings pages. The page functions are
+  taken from menu.cpp as they are; a "user" with a pointer and a d-pad opens every group, checks that every
+  setting is explained and its text fits, and picks every choice. `out/sim frames` (add `43` for a 4:3 screen).

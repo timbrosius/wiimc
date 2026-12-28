@@ -159,11 +159,16 @@
 #include "w_pv_up_png.h"
 #include "w_pv_up_over_png.h"
 #include "w_pv_volume_png.h"
+#include "w_radio_off_png.h"
+#include "w_radio_on_png.h"
 #include "w_round_png.h"
 #include "w_round_over_png.h"
 #include "w_round_primary_png.h"
 #include "w_row_left_png.h"
 #include "w_row_mid_png.h"
+#include "w_row_on_left_png.h"
+#include "w_row_on_mid_png.h"
+#include "w_row_on_right_png.h"
 #include "w_row_over_left_png.h"
 #include "w_row_over_mid_png.h"
 #include "w_row_over_right_png.h"
@@ -181,9 +186,18 @@
 #include "w_scrollbar_box_over_png.h"
 #include "w_scrollbar_mid_png.h"
 #include "w_scrollbar_top_png.h"
+#include "w_set_panel_png.h"
+#include "w_set_track_png.h"
 #include "w_step_done_png.h"
+#include "w_step_left_png.h"
+#include "w_step_left_over_png.h"
 #include "w_step_now_png.h"
+#include "w_step_right_png.h"
+#include "w_step_right_over_png.h"
 #include "w_step_wait_png.h"
+#include "w_sthumb_bottom_png.h"
+#include "w_sthumb_mid_png.h"
+#include "w_sthumb_top_png.h"
 #include "w_tab_dvd_png.h"
 #include "w_tab_dvd_on_png.h"
 #include "w_tab_dvd_over_png.h"
@@ -390,11 +404,16 @@ static const struct { const u8 *plain, *wide; } list[] = {
 	{ pv_up_png, w_pv_up_png },
 	{ pv_up_over_png, w_pv_up_over_png },
 	{ pv_volume_png, w_pv_volume_png },
+	{ radio_off_png, w_radio_off_png },
+	{ radio_on_png, w_radio_on_png },
 	{ round_png, w_round_png },
 	{ round_over_png, w_round_over_png },
 	{ round_primary_png, w_round_primary_png },
 	{ row_left_png, w_row_left_png },
 	{ row_mid_png, w_row_mid_png },
+	{ row_on_left_png, w_row_on_left_png },
+	{ row_on_mid_png, w_row_on_mid_png },
+	{ row_on_right_png, w_row_on_right_png },
 	{ row_over_left_png, w_row_over_left_png },
 	{ row_over_mid_png, w_row_over_mid_png },
 	{ row_over_right_png, w_row_over_right_png },
@@ -412,9 +431,18 @@ static const struct { const u8 *plain, *wide; } list[] = {
 	{ scrollbar_box_over_png, w_scrollbar_box_over_png },
 	{ scrollbar_mid_png, w_scrollbar_mid_png },
 	{ scrollbar_top_png, w_scrollbar_top_png },
+	{ set_panel_png, w_set_panel_png },
+	{ set_track_png, w_set_track_png },
 	{ step_done_png, w_step_done_png },
+	{ step_left_png, w_step_left_png },
+	{ step_left_over_png, w_step_left_over_png },
 	{ step_now_png, w_step_now_png },
+	{ step_right_png, w_step_right_png },
+	{ step_right_over_png, w_step_right_over_png },
 	{ step_wait_png, w_step_wait_png },
+	{ sthumb_bottom_png, w_sthumb_bottom_png },
+	{ sthumb_mid_png, w_sthumb_mid_png },
+	{ sthumb_top_png, w_sthumb_top_png },
 	{ tab_dvd_png, w_tab_dvd_png },
 	{ tab_dvd_on_png, w_tab_dvd_on_png },
 	{ tab_dvd_over_png, w_tab_dvd_over_png },

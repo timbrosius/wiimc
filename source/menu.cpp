@@ -47,6 +47,7 @@ extern "C" {
 }
 #include "pandoraview.h"
 #include "startbox.h"
+#include "settingsview.h"
 
 u32 getipbyname(char *domain)
 {
@@ -6035,6 +6036,77 @@ static void MenuDVD()
 	}
 }
 
+/****************************************************************************
+ * tim58: the list on a Settings page. On a wide screen it is the page in
+ * three columns (settingsview.cpp); on a 4:3 screen the list as it was.
+ ***************************************************************************/
+static const int settingsGroup[SV_GROUPS] = { MENU_SETTINGS_GLOBAL, MENU_SETTINGS_VIDEOS, MENU_SETTINGS_MUSIC, MENU_SETTINGS_DVD,
+	MENU_SETTINGS_ONLINEMEDIA, MENU_SETTINGS_NETWORK, MENU_SETTINGS_SUBTITLES, MENU_SETTINGS_ABOUT };
+static int settingsLast = MENU_SETTINGS_GLOBAL; // the group that was open last
+static int settingsFrom = MENU_HOME;            // where Back goes from there
+static bool settingsChanged = false;            // something was changed: save when Settings is left
+
+static inline bool SettingsWide() { return screenwidth > 640; }
+
+class SettingsList
+{
+	public:
+		SettingsList(int menu, int rows, OptionList *l)
+		{
+			plain = NULL;
+			view = NULL;
+			if(SettingsWide())
+			{
+				int main = (menu == MENU_SETTINGS_NETWORK_SMB || menu == MENU_SETTINGS_NETWORK_FTP) ? MENU_SETTINGS_NETWORK : menu, g = 0;
+				for(int i = 0; i < SV_GROUPS; i++)
+					if(settingsGroup[i] == main)
+						g = i;
+				settingsLast = main;
+				view = new GuiSettingsView(g, menu, l);
+			}
+			else
+			{
+				plain = new GuiOptionBrowser(screenwidth, rows, l);
+				plain->SetPosition(0, UI_LIST_Y);
+			}
+			El()->SetAlignment(ALIGN_LEFT, ALIGN_TOP);
+		}
+		~SettingsList() { delete plain; delete view; }
+		GuiElement *El() { return view ? (GuiElement *)view : (GuiElement *)plain; }
+		void SetCol1Position(int x) { if(plain) plain->SetCol1Position(x); }
+		void TriggerUpdate() { if(view) view->TriggerUpdate(); else plain->TriggerUpdate(); }
+		void SetFullText(int option, char *text, bool canClear) { if(view) view->SetFullText(option, text, canClear); }
+		int GetClickedOption()
+		{
+			int ret;
+			if(view)
+			{
+				int g = view->TakeGroup();
+				if(g >= 0)
+					ChangeMenuNoHistory(settingsGroup[g]);
+				ret = view->GetClickedOption();
+			}
+			else
+				ret = plain->GetClickedOption();
+			if(ret >= 0)
+				settingsChanged = true;
+			return ret;
+		}
+	private:
+		GuiOptionBrowser *plain;
+		GuiSettingsView *view;
+		SettingsList(const SettingsList &);
+};
+
+// Back from a group: on a wide screen to where Settings was opened from
+static void SettingsBack()
+{
+	if(SettingsWide())
+		ChangeMenu(settingsFrom == MENU_DVD && WiiSettings.dvdDisabled ? (int)MENU_HOME : settingsFrom); // (DVD may just have been switched off)
+	else
+		ChangeMenuNoHistory(MENU_SETTINGS);
+}
+
 static void MenuSettingsGlobal()
 {
 	int ret;
@@ -6080,21 +6152,21 @@ static void MenuSettingsGlobal()
 		options.icon[i] = 0;
 	}
 
-	GuiText titleTxt("Settings - Global", 21, UI_TEXT);
+	GuiText titleTxt(SettingsWide() ? "Settings" : "Settings - Global", 21, UI_TEXT);
 	titleTxt.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 	titleTxt.SetPosition(UI_TITLE_X, UI_TOP_Y+9);
 	titleTxt.SetMaxWidth(UI_TITLE_W);
 
 	UI_BACK_BUTTON();
 
-	GuiOptionBrowser optionBrowser(screenwidth, 7, &options);
-	optionBrowser.SetPosition(0, UI_LIST_Y);
-	optionBrowser.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
+	SettingsList optionBrowser(MENU_SETTINGS_GLOBAL, 7, &options);
+	optionBrowser.SetFullText(11, WiiSettings.artworkFolder, true);
+	optionBrowser.SetFullText(13, WiiSettings.bannerFolder, true);
 
 	SuspendGui();
 	GuiWindow w(screenwidth, screenheight);
 	w.Append(&backBtn);
-	mainWindow->Append(&optionBrowser);
+	mainWindow->Append(optionBrowser.El());
 	mainWindow->Append(&w);
 	mainWindow->Append(&titleTxt);
 	ResumeGui();
@@ -6385,13 +6457,13 @@ static void MenuSettingsGlobal()
 
 		if(backBtn.GetState() == STATE_CLICKED)
 		{
-			ChangeMenuNoHistory(MENU_SETTINGS);
+			SettingsBack();
 		}
 	}
 	ChangeLanguage();
 	SuspendGui();
 	SetSleepTimer();
-	mainWindow->Remove(&optionBrowser);
+	mainWindow->Remove(optionBrowser.El());
 	mainWindow->Remove(&w);
 	mainWindow->Remove(&titleTxt);
 }
@@ -6603,8 +6675,8 @@ static void ScreenPositionWindow()
 	screenPositionImg.SetAlignment(ALIGN_CENTRE, ALIGN_MIDDLE);
 
 	settingText = new GuiText(NULL, 20, (GXColor){0, 0, 0, 255});
-	char shift[10];
-	sprintf(shift, "%i, %i", WiiSettings.videoXshift, WiiSettings.videoYshift);
+	char shift[32]; // (was 10)
+	snprintf(shift, sizeof(shift), "%i, %i", WiiSettings.videoXshift, WiiSettings.videoYshift);
 	settingText->SetText(shift);
 
 	int currentX = WiiSettings.videoXshift;
@@ -6770,21 +6842,20 @@ static void MenuSettingsVideos()
 		options.icon[i] = 0;
 	}
 
-	GuiText titleTxt("Settings - Videos", 21, UI_TEXT);
+	GuiText titleTxt(SettingsWide() ? "Settings" : "Settings - Videos", 21, UI_TEXT);
 	titleTxt.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 	titleTxt.SetPosition(UI_TITLE_X, UI_TOP_Y+9);
 	titleTxt.SetMaxWidth(UI_TITLE_W);
 
 	UI_BACK_BUTTON();
 
-	GuiOptionBrowser optionBrowser(screenwidth, 7, &options);
-	optionBrowser.SetPosition(0, UI_LIST_Y);
-	optionBrowser.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
+	SettingsList optionBrowser(MENU_SETTINGS_VIDEOS, 7, &options);
+	optionBrowser.SetFullText(11, WiiSettings.videosFolder, true);
 
 	SuspendGui();
 	GuiWindow w(screenwidth, screenheight);
 	w.Append(&backBtn);
-	mainWindow->Append(&optionBrowser);
+	mainWindow->Append(optionBrowser.El());
 	mainWindow->Append(&w);
 	mainWindow->Append(&titleTxt);
 	ResumeGui();
@@ -6966,7 +7037,7 @@ static void MenuSettingsVideos()
 			sprintf (options.value[10], "%d %s", WiiSettings.skipForward, gettext("sec"));
 			snprintf(options.value[11], 60, "%s", WiiSettings.videosFolder);
 			sprintf (options.value[12], "%s", WiiSettings.videoFull ? "On" : "Off");
-			sprintf (options.value[13], "%d%", WiiSettings.audioNorm);
+			sprintf (options.value[13], "%d", WiiSettings.audioNorm);
 			sprintf (options.value[14], "%s", WiiSettings.videoDf ? "On" : "Off");
 			sprintf (options.value[15], "%s", WiiSettings.viWidth ? "On" : "Off");
 			sprintf (options.value[16], "%s", WiiSettings.skipLoop ? "On" : "Off");
@@ -6977,11 +7048,11 @@ static void MenuSettingsVideos()
 
 		if(backBtn.GetState() == STATE_CLICKED)
 		{
-			ChangeMenuNoHistory(MENU_SETTINGS);
+			SettingsBack();
 		}
 	}
 	SuspendGui();
-	mainWindow->Remove(&optionBrowser);
+	mainWindow->Remove(optionBrowser.El());
 	mainWindow->Remove(&w);
 	mainWindow->Remove(&titleTxt);
 }
@@ -7006,21 +7077,20 @@ static void MenuSettingsMusic()
 		options.icon[i] = 0;
 	}
 
-	GuiText titleTxt("Settings - Music", 21, UI_TEXT);
+	GuiText titleTxt(SettingsWide() ? "Settings" : "Settings - Music", 21, UI_TEXT);
 	titleTxt.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 	titleTxt.SetPosition(UI_TITLE_X, UI_TOP_Y+9);
 	titleTxt.SetMaxWidth(UI_TITLE_W);
 
 	UI_BACK_BUTTON();
 
-	GuiOptionBrowser optionBrowser(screenwidth, 7, &options);
-	optionBrowser.SetPosition(0, UI_LIST_Y);
-	optionBrowser.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
+	SettingsList optionBrowser(MENU_SETTINGS_MUSIC, 7, &options);
+	optionBrowser.SetFullText(3, WiiSettings.musicFolder, true);
 
 	SuspendGui();
 	GuiWindow w(screenwidth, screenheight);
 	w.Append(&backBtn);
-	mainWindow->Append(&optionBrowser);
+	mainWindow->Append(optionBrowser.El());
 	mainWindow->Append(&w);
 	mainWindow->Append(&titleTxt);
 	ResumeGui();
@@ -7096,11 +7166,11 @@ static void MenuSettingsMusic()
 
 		if(backBtn.GetState() == STATE_CLICKED)
 		{
-			ChangeMenuNoHistory(MENU_SETTINGS);
+			SettingsBack();
 		}
 	}
 	SuspendGui();
-	mainWindow->Remove(&optionBrowser);
+	mainWindow->Remove(optionBrowser.El());
 	mainWindow->Remove(&w);
 	mainWindow->Remove(&titleTxt);
 }
@@ -7128,21 +7198,19 @@ static void MenuSettingsDVD()
 		options.icon[i] = 0;
 	}
 
-	GuiText titleTxt("Settings - DVD", 21, UI_TEXT);
+	GuiText titleTxt(SettingsWide() ? "Settings" : "Settings - DVD", 21, UI_TEXT);
 	titleTxt.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 	titleTxt.SetPosition(UI_TITLE_X, UI_TOP_Y+9);
 	titleTxt.SetMaxWidth(UI_TITLE_W);
 
 	UI_BACK_BUTTON();
 
-	GuiOptionBrowser optionBrowser(screenwidth, 7, &options);
-	optionBrowser.SetPosition(0, UI_LIST_Y);
-	optionBrowser.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
+	SettingsList optionBrowser(MENU_SETTINGS_DVD, 7, &options);
 
 	SuspendGui();
 	GuiWindow w(screenwidth, screenheight);
 	w.Append(&backBtn);
-	mainWindow->Append(&optionBrowser);
+	mainWindow->Append(optionBrowser.El());
 	mainWindow->Append(&w);
 	mainWindow->Append(&titleTxt);
 	ResumeGui();
@@ -7232,11 +7300,11 @@ static void MenuSettingsDVD()
 
 		if(backBtn.GetState() == STATE_CLICKED)
 		{
-			ChangeMenuNoHistory(MENU_SETTINGS);
+			SettingsBack();
 		}
 	}
 	SuspendGui();
-	mainWindow->Remove(&optionBrowser);
+	mainWindow->Remove(optionBrowser.El());
 	mainWindow->Remove(&w);
 	mainWindow->Remove(&titleTxt);
 
@@ -7278,21 +7346,21 @@ static void MenuSettingsOnlineMedia()
 		options.icon[i] = 0;
 	}
 
-	GuiText titleTxt("Settings - Online Media", 21, UI_TEXT);
+	GuiText titleTxt(SettingsWide() ? "Settings" : "Settings - Online Media", 21, UI_TEXT);
 	titleTxt.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 	titleTxt.SetPosition(UI_TITLE_X, UI_TOP_Y+9);
 	titleTxt.SetMaxWidth(UI_TITLE_W);
 
 	UI_BACK_BUTTON();
 
-	GuiOptionBrowser optionBrowser(screenwidth, 7, &options);
-	optionBrowser.SetPosition(0, UI_LIST_Y);
-	optionBrowser.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
+	SettingsList optionBrowser(MENU_SETTINGS_ONLINEMEDIA, 7, &options);
+	optionBrowser.SetFullText(1, WiiSettings.onlinemediaFolder, true);
+	optionBrowser.SetFullText(5, WiiSettings.pandoraEmail, false);
 
 	SuspendGui();
 	GuiWindow w(screenwidth, screenheight);
 	w.Append(&backBtn);
-	mainWindow->Append(&optionBrowser);
+	mainWindow->Append(optionBrowser.El());
 	mainWindow->Append(&w);
 	mainWindow->Append(&titleTxt);
 	ResumeGui();
@@ -7424,11 +7492,11 @@ static void MenuSettingsOnlineMedia()
 
 		if(backBtn.GetState() == STATE_CLICKED)
 		{
-			ChangeMenuNoHistory(MENU_SETTINGS);
+			SettingsBack();
 		}
 	}
 	SuspendGui();
-	mainWindow->Remove(&optionBrowser);
+	mainWindow->Remove(optionBrowser.El());
 	mainWindow->Remove(&w);
 	mainWindow->Remove(&titleTxt);
 }
@@ -7473,9 +7541,21 @@ static void MenuSettingsNetwork()
 		}
 	}
 
+	if(SettingsWide())
+	{
+		static const char *add[2] = { "Add SMB Share", "Add FTP Site" };
+		for(int j=0; j < 2; j++, i++)
+		{
+			sprintf(options.name[i], "%s", add[j]);
+			options.value[i][0] = 0;
+			options.icon[i] = 0;
+			map[i] = -1 - j;
+		}
+	}
+
 	options.length = i;
 
-	GuiText titleTxt("Settings - Network", 21, UI_TEXT);
+	GuiText titleTxt(SettingsWide() ? "Settings" : "Settings - Network", 21, UI_TEXT);
 	titleTxt.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 	titleTxt.SetPosition(UI_TITLE_X, UI_TOP_Y+9);
 	titleTxt.SetMaxWidth(UI_TITLE_W);
@@ -7513,19 +7593,20 @@ static void MenuSettingsNetwork()
 	addftpBtn.SetTrigger(trigA);
 	addftpBtn.SetEffectGrow();
 
-	GuiOptionBrowser optionBrowser(screenwidth, 6, &options);
-	optionBrowser.SetPosition(0, UI_LIST_Y);
+	SettingsList optionBrowser(MENU_SETTINGS_NETWORK, 6, &options);
 	optionBrowser.SetCol1Position(30);
-	optionBrowser.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 	optionBrowser.TriggerUpdate();
 
 	SuspendGui();
 	GuiWindow w(screenwidth, screenheight);
 	w.Append(&backBtn);
-	w.Append(&addsmbBtn);
-	w.Append(&addftpBtn);
+	if(!SettingsWide())
+	{
+		w.Append(&addsmbBtn);
+		w.Append(&addftpBtn);
+	}
 	if(options.length > 0)
-		mainWindow->Append(&optionBrowser);
+		mainWindow->Append(optionBrowser.El());
 	mainWindow->Append(&w);
 	mainWindow->Append(&titleTxt);
 	ResumeGui();
@@ -7536,7 +7617,12 @@ static void MenuSettingsNetwork()
 
 		ret = optionBrowser.GetClickedOption();
 
-		if((ret >= 0 && map[ret] < MAX_SHARES) || addsmbBtn.GetState() == STATE_CLICKED)
+		if(ret >= 0 && map[ret] < 0)
+		{
+			netEditIndex = -1;
+			ChangeMenuNoHistory(map[ret] == -1 ? MENU_SETTINGS_NETWORK_SMB : MENU_SETTINGS_NETWORK_FTP);
+		}
+		else if((ret >= 0 && map[ret] < MAX_SHARES) || addsmbBtn.GetState() == STATE_CLICKED)
 		{
 			if(ret >= 0) netEditIndex = map[ret];
 			else netEditIndex = -1;
@@ -7551,11 +7637,11 @@ static void MenuSettingsNetwork()
 
 		if(backBtn.GetState() == STATE_CLICKED)
 		{
-			ChangeMenuNoHistory(MENU_SETTINGS);
+			SettingsBack();
 		}
 	}
 	SuspendGui();
-	mainWindow->Remove(&optionBrowser);
+	mainWindow->Remove(optionBrowser.El());
 	mainWindow->Remove(&w);
 	mainWindow->Remove(&titleTxt);
 }
@@ -7576,6 +7662,9 @@ static void MenuSettingsNetworkSMB()
 	sprintf(options.name[i++], "Username");
 	sprintf(options.name[i++], "Password");
 
+	if(SettingsWide() && netEditIndex >= 0) // (on a 4:3 screen a button under the list)
+		sprintf(options.name[i++], "Delete this share");
+
 	options.length = i;
 	
 	for(i=0; i < options.length; i++)
@@ -7591,7 +7680,10 @@ static void MenuSettingsNetworkSMB()
 	else
 		sprintf(shareName, "%s", WiiSettings.smbConf[netEditIndex].share);
 
-	swprintf(titleStr, 100, L"%s - %s", gettext("Settings - Network"), gettext(shareName));
+	if(SettingsWide()) // (there is less room beside the tabs)
+		swprintf(titleStr, 100, L"%s", gettext(netEditIndex < 0 ? "New SMB Share" : "SMB Share"));
+	else
+		swprintf(titleStr, 100, L"%s - %s", gettext("Settings - Network"), gettext(shareName));
 
 	GuiText titleTxt(NULL, 21, UI_TEXT);
 	titleTxt.SetWText(titleStr);
@@ -7616,9 +7708,7 @@ static void MenuSettingsNetworkSMB()
 	deleteBtn.SetTrigger(trigA);
 	deleteBtn.SetEffectGrow();
 
-	GuiOptionBrowser optionBrowser(screenwidth, 6, &options);
-	optionBrowser.SetPosition(0, UI_LIST_Y);
-	optionBrowser.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
+	SettingsList optionBrowser(MENU_SETTINGS_NETWORK_SMB, 6, &options);
 
 	SuspendGui();
 	GuiWindow w(screenwidth, screenheight);
@@ -7638,10 +7728,15 @@ static void MenuSettingsNetworkSMB()
 	}
 	else
 	{
-		w.Append(&deleteBtn);
+		if(!SettingsWide())
+			w.Append(&deleteBtn);
 	}
 	
-	mainWindow->Append(&optionBrowser);
+	optionBrowser.SetFullText(0, WiiSettings.smbConf[netEditIndex].displayname, false);
+	optionBrowser.SetFullText(1, WiiSettings.smbConf[netEditIndex].ip, false);
+	optionBrowser.SetFullText(2, WiiSettings.smbConf[netEditIndex].share, false);
+	optionBrowser.SetFullText(3, WiiSettings.smbConf[netEditIndex].user, false);
+	mainWindow->Append(optionBrowser.El());
 	mainWindow->Append(&w);
 	mainWindow->Append(&titleTxt);
 	ResumeGui();
@@ -7723,7 +7818,7 @@ static void MenuSettingsNetworkSMB()
 		{
 			ChangeMenuNoHistory(MENU_SETTINGS_NETWORK);
 		}
-		if(deleteBtn.GetState() == STATE_CLICKED)
+		if(deleteBtn.GetState() == STATE_CLICKED || ret == 5)
 		{
 			deleteBtn.ResetState();
 			if (WindowPrompt("Delete Share", gettext("Are you sure that you want to delete this share?"), "OK", "Cancel"))
@@ -7738,7 +7833,7 @@ static void MenuSettingsNetworkSMB()
 		}
 	}
 	SuspendGui();
-	mainWindow->Remove(&optionBrowser);
+	mainWindow->Remove(optionBrowser.El());
 	mainWindow->Remove(&w);
 	mainWindow->Remove(&titleTxt);
 	CloseShare(netEditIndex+1);
@@ -7771,6 +7866,9 @@ static void MenuSettingsNetworkFTP()
 	sprintf(options.name[i++], "Port");
 	sprintf(options.name[i++], "Mode");
 
+	if(SettingsWide() && netEditIndex >= 0) // (on a 4:3 screen a button under the list)
+		sprintf(options.name[i++], "Delete this site");
+
 	options.length = i;
 		
 	for(i=0; i < options.length; i++)
@@ -7790,7 +7888,10 @@ static void MenuSettingsNetworkFTP()
 		WiiSettings.ftpConf[netEditIndex].port,
 		WiiSettings.ftpConf[netEditIndex].folder);
 
-	swprintf(titleStr, 100, L"%s - %s", gettext("Settings - Network"), gettext(siteName));
+	if(SettingsWide())
+		swprintf(titleStr, 100, L"%s", gettext(netEditIndex < 0 ? "New FTP Site" : "FTP Site"));
+	else
+		swprintf(titleStr, 100, L"%s - %s", gettext("Settings - Network"), gettext(siteName));
 
 	GuiText titleTxt(NULL, 21, UI_TEXT);
 	titleTxt.SetWText(titleStr);
@@ -7820,9 +7921,7 @@ static void MenuSettingsNetworkFTP()
 	if(netEditIndex >= 0)
 		size = 6;
 
-	GuiOptionBrowser optionBrowser(screenwidth, size, &options);
-	optionBrowser.SetPosition(0, UI_LIST_Y);
-	optionBrowser.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
+	SettingsList optionBrowser(MENU_SETTINGS_NETWORK_FTP, size, &options);
 
 	SuspendGui();
 	GuiWindow w(screenwidth, screenheight);
@@ -7842,9 +7941,14 @@ static void MenuSettingsNetworkFTP()
 	}
 	else
 	{
-		w.Append(&deleteBtn);
+		if(!SettingsWide())
+			w.Append(&deleteBtn);
 	}
-	mainWindow->Append(&optionBrowser);
+	optionBrowser.SetFullText(0, WiiSettings.ftpConf[netEditIndex].displayname, false);
+	optionBrowser.SetFullText(1, WiiSettings.ftpConf[netEditIndex].ip, false);
+	optionBrowser.SetFullText(2, WiiSettings.ftpConf[netEditIndex].folder, false);
+	optionBrowser.SetFullText(3, WiiSettings.ftpConf[netEditIndex].user, false);
+	mainWindow->Append(optionBrowser.El());
 	mainWindow->Append(&w);
 	mainWindow->Append(&titleTxt);
 	ResumeGui();
@@ -7916,7 +8020,7 @@ static void MenuSettingsNetworkFTP()
 		{
 			ChangeMenuNoHistory(MENU_SETTINGS_NETWORK);
 		}
-		if(deleteBtn.GetState() == STATE_CLICKED)
+		if(deleteBtn.GetState() == STATE_CLICKED || ret == 7)
 		{
 			deleteBtn.ResetState();
 			if (WindowPrompt("Delete Site", gettext("Are you sure that you want to delete this site?"), "OK", "Cancel"))
@@ -7933,7 +8037,7 @@ static void MenuSettingsNetworkFTP()
 		}
 	}
 	SuspendGui();
-	mainWindow->Remove(&optionBrowser);
+	mainWindow->Remove(optionBrowser.El());
 	mainWindow->Remove(&w);
 	mainWindow->Remove(&titleTxt);
 	CloseFTP(netEditIndex+1);
@@ -8072,21 +8176,19 @@ static void MenuSettingsSubtitles()
 		options.icon[i] = 0;
 	}
 
-	GuiText titleTxt("Settings - Subtitles", 21, UI_TEXT);
+	GuiText titleTxt(SettingsWide() ? "Settings" : "Settings - Subtitles", 21, UI_TEXT);
 	titleTxt.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
 	titleTxt.SetPosition(UI_TITLE_X, UI_TOP_Y+9);
 	titleTxt.SetMaxWidth(UI_TITLE_W);
 
 	UI_BACK_BUTTON();
 
-	GuiOptionBrowser optionBrowser(screenwidth, 7, &options);
-	optionBrowser.SetPosition(0, UI_LIST_Y);
-	optionBrowser.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
+	SettingsList optionBrowser(MENU_SETTINGS_SUBTITLES, 7, &options);
 
 	SuspendGui();
 	GuiWindow w(screenwidth, screenheight);
 	w.Append(&backBtn);
-	mainWindow->Append(&optionBrowser);
+	mainWindow->Append(optionBrowser.El());
 	mainWindow->Append(&w);
 	mainWindow->Append(&titleTxt);
 	ResumeGui();
@@ -8183,11 +8285,63 @@ static void MenuSettingsSubtitles()
 
 		if(backBtn.GetState() == STATE_CLICKED)
 		{
-			ChangeMenuNoHistory(MENU_SETTINGS);
+			SettingsBack();
 		}
 	}
 	SuspendGui();
-	mainWindow->Remove(&optionBrowser);
+	mainWindow->Remove(optionBrowser.El());
+	mainWindow->Remove(&w);
+	mainWindow->Remove(&titleTxt);
+}
+
+/****************************************************************************
+ * tim58: "About WiiMC" (wide screens): the build, and the credits
+ ***************************************************************************/
+static void MenuSettingsAbout()
+{
+	OptionList options;
+	int i = 0;
+	sprintf(options.name[i++], "Version");
+	sprintf(options.name[i++], "System");
+	sprintf(options.name[i++], "Credits");
+	options.length = i;
+	for(i=0; i < options.length; i++)
+		options.icon[i] = 0;
+	snprintf(options.value[0], 60, "%s-%s", APPVERSION, APPBUILD);
+	snprintf(options.value[1], 60, "IOS %d", (int)IOS_GetVersion());
+	options.value[2][0] = 0;
+
+	GuiText titleTxt("Settings", 21, UI_TEXT);
+	titleTxt.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
+	titleTxt.SetPosition(UI_TITLE_X, UI_TOP_Y+9);
+	titleTxt.SetMaxWidth(UI_TITLE_W);
+
+	UI_BACK_BUTTON();
+
+	SettingsList optionBrowser(MENU_SETTINGS_ABOUT, 7, &options);
+
+	SuspendGui();
+	GuiWindow w(screenwidth, screenheight);
+	w.Append(&backBtn);
+	mainWindow->Append(optionBrowser.El());
+	mainWindow->Append(&w);
+	mainWindow->Append(&titleTxt);
+	ResumeGui();
+
+	bool changed = settingsChanged;
+	while(menuCurrent == MENU_SETTINGS_ABOUT && !guiShutdown)
+	{
+		usleep(THREAD_SLEEP);
+
+		if(optionBrowser.GetClickedOption() == 2)
+			ResumeCreditsThread();
+		settingsChanged = changed; // (nothing here changes a setting)
+
+		if(backBtn.GetState() == STATE_CLICKED)
+			SettingsBack();
+	}
+	SuspendGui();
+	mainWindow->Remove(optionBrowser.El());
 	mainWindow->Remove(&w);
 	mainWindow->Remove(&titleTxt);
 }
@@ -8197,6 +8351,19 @@ static void MenuSettingsSubtitles()
  ***************************************************************************/
 static void MenuSettings()
 {
+	if(SettingsWide())
+	{
+		// tim58: the groups are always there beside their settings, so there is no page of its own
+		// for them: on to the group that was open last. (The Settings tab brings us here from a
+		// group too; Back must still go to where Settings was opened from.)
+		if(menuPrevious < MENU_SETTINGS || menuPrevious == MENU_HOME)
+			settingsFrom = menuPrevious;
+		if(settingsFrom == MENU_DVD && WiiSettings.dvdDisabled)
+			settingsFrom = MENU_HOME;
+		menuCurrent = settingsLast;
+		return;
+	}
+
 	int ret;
 	int i = 0;
 	
@@ -10007,6 +10174,9 @@ void WiiMenu()
 			case MENU_SETTINGS_SUBTITLES:
 				MenuSettingsSubtitles();
 				break;
+			case MENU_SETTINGS_ABOUT:
+				MenuSettingsAbout();
+				break;
 			default: // unrecognized menu
 				MenuBrowse(MENU_BROWSE_VIDEOS);
 				break;
@@ -10019,6 +10189,9 @@ void WiiMenu()
 			ResumeGui();
 			if(WiiSettings.saveExit == 0)
 				SaveSettings(NOTSILENT);
+			else if(SettingsWide() && settingsChanged)
+				SaveSettings(SILENT); // tim58: the page says so; it was only on a clean exit from WiiMC
+			settingsChanged = false;
 			SuspendGui();
 		}
 

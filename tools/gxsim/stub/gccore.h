@@ -45,13 +45,13 @@ void GX_Color4u8(u8 r, u8 g, u8 b, u8 a); void GX_TexCoord2f32(f32 s, f32 t);
 void GX_InitTexObj(GXTexObj *o, void *img, u16 w, u16 h, u8 fmt, u8 ws, u8 wt, u8 mip);
 void GX_InitTexObjFilterMode(GXTexObj *o, u8 minf, u8 magf);
 void GX_LoadTexObj(GXTexObj *o, u8 map); void GX_InvalidateTexAll(void);
-void GX_SetTevOp(u8 stage, u8 mode); void GX_SetVtxDesc(u8 attr, u8 type);
+void GX_SetTevOp(u8 stage, u8 mode); void GX_SetTevColorIn(u8 stage, u8 a, u8 b, u8 c, u8 d); enum { GX_CC_RASC = 10, GX_CC_ZERO = 15 }; void GX_SetVtxDesc(u8 attr, u8 type);
 void GX_SetVtxAttrFmt(u8 fmt, u32 attr, u32 comptype, u32 compsize, u32 frac);
 void GX_LoadPosMtxImm(Mtx m, u32 id);
 void guMtxIdentity(Mtx m); void guMtxConcat(Mtx a, Mtx b, Mtx ab); void guMtxScaleApply(Mtx s, Mtx d, f32 x, f32 y, f32 z);
 void guMtxTransApply(Mtx s, Mtx d, f32 x, f32 y, f32 z); void guMtxRotAxisDeg(Mtx m, guVector *axis, f32 deg);
 static inline void DCFlushRange(void *p, u32 n) {}
-u64 gettime(void); u32 diff_usec(u64 a, u64 b);
+u64 gettime(void); u32 diff_usec(u64 a, u64 b); static inline u32 diff_msec(u64 a, u64 b) { return diff_usec(a, b) / 1000; }
 #define diff_ticks(a,b) ((b)-(a))
 #define ticks_to_microsecs(t) (t)
 #define ticks_to_millisecs(t) ((t)/1000)
