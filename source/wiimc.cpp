@@ -479,6 +479,8 @@ extern "C" bool FindNextFile(bool load)
 		int tries = 1;
 		while(!PandoraAdvance())
 		{
+			if(controlledbygui == 2 || ExitRequested) // tim59: something else is wanted: don't check the network first
+				return false;
 			char reason[160];
 			snprintf(reason, sizeof(reason), "%s", PandoraError());
 			http_net_check(net, sizeof(net));
@@ -499,6 +501,8 @@ extern "C" bool FindNextFile(bool load)
 		if(tries > 1)
 			StreamLogNote("got the next song after %d tries, %d s", tries, (int)diff_sec(t0, gettime()));
 		nowPlayingSet = false; // the now-playing bar may have caught the old song meanwhile
+		if(controlledbygui == 2)
+			return false;
 		if(load)
 			wiiLoadFile(loadedFile, NULL);
 		return true;

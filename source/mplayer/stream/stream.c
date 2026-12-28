@@ -336,6 +336,13 @@ int stream_read_internal(stream_t *s, void *buf, int len)
     len= s->fill_buffer ? s->fill_buffer(s, buf, len) : 0;
   }
 #ifdef GEKKO
+  // Tim's build (tim59): the end of the file, not an error: don't connect again to look for more
+  if(len==0 && s->type==STREAMTYPE_STREAM && s->end_pos && s->pos>=s->end_pos)
+  {
+    s->eof=1;
+    s->buf_pos=s->buf_len=0;
+    return 0;
+  }
   if(len==0)
   {
   	 printf("stream error len==0, try: %i\n",_try);
@@ -599,7 +606,7 @@ void free_stream(stream_t *s){
   }
 
   if(s->close) s->close(s);
-  if(s->fd>0){
+  if(s->fd>0 || (s->fd==0 && s->type==STREAMTYPE_STREAM)){
     /* on unix we define closesocket to close
        on windows however we have to distinguish between
        network socket and file */

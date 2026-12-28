@@ -22,6 +22,10 @@ extern float cache_fill_status;     // player's buffer, percent full; -1 when th
 extern int wii_low_cache_events;    // times the player paused to refill its buffer
 extern int wii_cache_giveups;       // times the player stopped waiting for data and ended the stream
 extern int wii_cache_empty_reads;   // reads from the network that brought nothing
+extern volatile int wii_player_busy, wii_player_opens; // mplayer.c
+const char *wiiPlayerStep(void);
+extern const char * volatile wii_net_step;
+char wii_cache_state(void);
 int wii_cache_ahead_kb(void);       // data read ahead of the player (kB); -1 = no buffer in use
 bool wiiAudioOnly();
 bool wiiIsPaused();
@@ -161,6 +165,32 @@ static void WriteLine(const char *tag)
 	baseEmpty = wii_cache_empty_reads;
 }
 
+// tim59: a file that takes long to open or to close: where is the player? (Dec 23 and Dec 28: it
+// went into opening a song from the internet and never came back, and the log did not say where.)
+static void WatchPlayer(u64 now)
+{
+	static int lastBusy = 0, lastOpens = -1, told = 0;
+	static u64 since = 0;
+	int busy = wii_player_busy, opens = wii_player_opens;
+	if(busy != lastBusy || opens != lastOpens)
+	{
+		if(told && !busy)
+			StreamLogNote("player: it got past that after %d s", (int)diff_sec(since, now));
+		lastBusy = busy;
+		lastOpens = opens;
+		since = now;
+		told = 0;
+		return;
+	}
+	static const int when[4] = { 30, 120, 600, 3600 };
+	if(!busy || told >= 4 || (int)diff_sec(since, now) < when[told])
+		return;
+	told++;
+	StreamLogNote("player: still %s \"%.80s\" after %d s: step %s, network: %s, buffer thread: %c, %d kB ahead%s",
+		busy == 1 ? "opening" : "closing", loadedFile, (int)diff_sec(since, now), wiiPlayerStep(), wii_net_step,
+		wii_cache_state(), wii_cache_ahead_kb(), controlledbygui == 2 ? "; it has been told to stop" : "");
+}
+
 void StreamLogPoll()
 {
 	u64 now = gettime();
@@ -171,6 +201,7 @@ void StreamLogPoll()
 	if(diff_msec(lastSecond, now) < 1000)
 		return;
 	lastSecond = now;
+	WatchPlayer(now);
 
 	bool streaming = wiiAudioOnly() && (wiitls_is_http_url(loadedFile) || PandoraIsSong(loadedFile)); // tim33: Pandora songs play from the card too
 

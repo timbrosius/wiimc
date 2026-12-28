@@ -18,6 +18,7 @@ typedef pthread_t *lwp_t;
 #define LWP_THREAD_NULL ((lwp_t)0)
 static inline int LWP_MutexInit(mutex_t *m, int rec) { pthread_mutexattr_t a; pthread_mutexattr_init(&a); pthread_mutexattr_settype(&a, PTHREAD_MUTEX_RECURSIVE); *m = (mutex_t)malloc(sizeof(pthread_mutex_t)); return pthread_mutex_init(*m, &a); }
 static inline int LWP_MutexLock(mutex_t m) { return pthread_mutex_lock(m); }
+static inline int LWP_MutexTryLock(mutex_t m) { return pthread_mutex_trylock(m); }
 static inline int LWP_MutexUnlock(mutex_t m) { return pthread_mutex_unlock(m); }
 static inline int LWP_CreateThread(lwp_t *t, void *(*fn)(void *), void *arg, void *stack, unsigned size, int prio) { *t = (lwp_t)malloc(sizeof(pthread_t)); return pthread_create(*t, NULL, fn, arg); }
 static inline int LWP_JoinThread(lwp_t t, void **r) { return pthread_join(*t, r); }

@@ -57,6 +57,9 @@ void wiitls_resolve_forget(const char *host);
 // Counters since start-up, for the stream log: bytes received by the player, bytes received
 // over https by everything else, milliseconds the player waited for data, waits that timed out.
 void wiitls_stats(unsigned *player_bytes, unsigned *other_bytes, unsigned *wait_ms, unsigned *timeouts);
+// tim59: the player is being told to stop, or is closing a stream: its reads and connections end at once
+extern volatile int wiitls_player_stop;
+int wiitls_player_stopping(void);
 int wiitls_timed_count(void); // player sockets open (or left over) right now
 
 /* Short description of the last TLS failure, "" if none. */

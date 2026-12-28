@@ -119,6 +119,11 @@ float cache_fill_status=0;
 
 #ifdef GEKKO
 // Tim's build: figures for streamlog.txt
+char wii_cache_state(void) // tim59: the buffer thread: s = asleep, r = running, e = running, at the end of its file
+{
+	cache_vars_t *s = (cache_vars_t*)cachearg;
+	return CacheThreadSuspended() ? 's' : s && s->eof ? 'e' : 'r';
+}
 int wii_cache_giveups = 0;     // times the player stopped waiting for data and ended the stream
 int wii_cache_empty_reads = 0; // reads from the network that brought nothing
 int wii_cache_ahead_kb(void)   // data read ahead of the player, in kB; -1 when no buffer is in use
@@ -140,6 +145,12 @@ extern int getMESS;
 extern int getWeird;
 extern int waitReload;
 extern int cntReconnect;
+#ifdef GEKKO
+extern int controlledbygui;
+extern volatile int wiitls_player_stop; // utils/wiitls.c
+void StreamLogNote(const char *fmt, ...);
+const char * volatile wii_net_step = ""; // what the player is doing on the network, for the log
+#endif
 
 static int cache_read(cache_vars_t *s, unsigned char *buf, int size)
 {
@@ -482,24 +493,34 @@ void cache_uninit(stream_t *s) {
   
 #if defined(GEKKO)
   if(!s->cache_pid) return; 
+  // Tim's build (tim59): the buffer thread is always waited for, and its network reads are cut
+  // short, so this takes a moment. When the player had given up on a stream it used to leave
+  // here at once: the stream was then freed under the thread, which went on reading, and the
+  // next stream had to wait for it.
   if(!CacheThreadSuspended())
   {
-    cache_do_control(s, -2, NULL);
+    unsigned int t0 = GetTimerMS();
     stop_cache_thread = 1;
+    wiitls_player_stop = 1;
     while(!CacheThreadSuspended()) {
-  	  usleep(50);
-	  if(getMESS != 0) { //significant loop
-		//if(getWeird == 8)
-			//getWeird = 9;
-		getMESS = 0;
-		waitReload = 1; //this flag allows a reload after some time has passed to reconnect stream
-		++cntReconnect;
-		//s->eof = 1; //does not make a diff
-		return;
-		//break; //frequent dsi crash
-	  }
-	}
+      usleep(500);
+      if(GetTimerMS() - t0 > 60000) { // (a drive that does not answer): nothing is freed under it
+        wiitls_player_stop = 0;
+        StreamLogNote("player: the buffer thread did not stop in 60 s (%s)", wii_net_step);
+        s->fd = -1; // the thread's own to close
+        getMESS = 0;
+        return;
+      }
+    }
+    wiitls_player_stop = 0;
   }
+  if(getMESS != 0) { // the player had given up waiting for data
+    getMESS = 0;
+    waitReload = 1; //this flag allows a reload after some time has passed to reconnect stream
+    ++cntReconnect;
+  }
+  if(c && c->stream && s->type == STREAMTYPE_STREAM)
+    s->fd = c->stream->fd; // the thread has its own copy of the stream, and may have connected again since
   s->cache_pid = 0;
   cachearg = NULL;
 #else  
@@ -641,6 +662,12 @@ int stream_enable_cache(stream_t *stream,int size,int min,int seek_limit){
 		ShowProgress("Buffering...", (int)(100.0*(float)(s->max_filepos)/(float)(min)), 100);
 #endif
 	if(s->eof) break; // file is smaller than prefill size
+#ifdef GEKKO
+	if(controlledbygui == 2) { // tim59: something else is to play
+	  res = 0;
+	  goto err_out;
+	}
+#endif
 	if(stream_check_interrupt(PREFILL_SLEEP_TIME)) {
 	  res = 0;
 	  goto err_out;

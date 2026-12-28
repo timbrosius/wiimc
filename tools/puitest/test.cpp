@@ -4,6 +4,7 @@
 #include <sys/stat.h>
 #include <string>
 #include <vector>
+#include <algorithm>
 #include "pandora/pandora.h"
 #include "pandoraui.h"
 #include "settings.h"
@@ -21,7 +22,7 @@ static std::vector<std::string> notes; static pthread_mutex_t nm = PTHREAD_MUTEX
 void StreamLogNote(const char *f, ...) { char b[600]; va_list a; va_start(a, f); vsnprintf(b, sizeof b, f, a); va_end(a); pthread_mutex_lock(&nm); notes.push_back(b); if (!quietLog) printf("    %7.1f  log: %s\n", Now(), b); pthread_mutex_unlock(&nm); }
 static bool Noted(const char *part) { bool y = false; pthread_mutex_lock(&nm); for (auto &n : notes) y |= n.find(part) != std::string::npos; pthread_mutex_unlock(&nm); return y; }
 // ---- knobs
-static double listDelay = 0.5, rate = 1e6, stallFrom = -1; static int listCalls = 0, linkDown = 0; static const unsigned SIZE = 2300000;
+static double listDelay = 0.5, rate = 1e6, stallFrom = -1; static int listCalls = 0, linkDown = 0; static volatile bool dead = false; static volatile double deadList = 25; static const unsigned SIZE = 2300000;
 extern "C" {
 volatile int http_cancel = 0;
 int PandoraLogin(const char *, const char *) { return 0; } int PandoraLoggedIn(void) { return 1; } void PandoraLogout(void) {}
@@ -30,7 +31,7 @@ int PandoraGetStations(PandoraStation **list) { PandoraStation *l = (PandoraStat
 void PandoraSetStationDump(const char *) {} void PandoraOrderStations(PandoraStation *, int, const char *) {}
 void PandoraRememberStation(char *recent, int max, const char *token) { char o[1024]; snprintf(o, sizeof o, "%s", recent); int n = snprintf(recent, max, "%s", token);
 	char *save = NULL; for (char *k = strtok_r(o, ",", &save); k; k = strtok_r(NULL, ",", &save)) if (strcmp(k, token)) n += snprintf(recent + n, max - n, ",%s", k); }
-int PandoraGetPlaylist(const char *st, PandoraSong **songs) { static int serial = 0; listCalls++; for (double t = 0; t < listDelay; t += 0.05) usleep(50000);
+int PandoraGetPlaylist(const char *st, PandoraSong **songs) { static int serial = 0; listCalls++; if (dead) { for (double t = 0; t < deadList; t += 0.1) usleep(100000); return -1; } for (double t = 0; t < listDelay; t += 0.05) usleep(50000);
 	PandoraSong *s = (PandoraSong *)calloc(4, sizeof *s); for (int i = 0; i < 4; i++) { int k = __sync_add_and_fetch(&serial, 1); snprintf(s[i].trackToken, sizeof s[i].trackToken, "%s-%d", st, k);
 		snprintf(s[i].audioUrl, sizeof s[i].audioUrl, "http://x/%d", k); strcpy(s[i].format, "mp3"); s[i].length = 180; s[i].bitrate = 128; strcpy(s[i].stationToken, st); snprintf(s[i].title, sizeof s[i].title, "Song %d", k); strcpy(s[i].artist, "Artist"); }
 	*songs = s; return 4; }
@@ -41,8 +42,9 @@ const char *http_last_error() { return "stand-in: no data"; } void http_net_chec
 int http_download_part_live(const char *url, FILE *f, u32 from, u32 *total, volatile int *abort, volatile u32 *lh, volatile u32 *lt)
 {
 	if (strncmp(url, "http://x/", 9)) { *total = 0; return -1; }
+	if (dead) { *total = 0; for (int i = 0; i < 80 && !(abort && *abort); i++) usleep(100000); return -1; }
 	*total = SIZE; if (lt) *lt = SIZE; if (lh) *lh = from; fseek(f, from, SEEK_SET); static char z[32768]; u32 got = from;
-	while (got < SIZE) { if (abort && *abort) break; u32 want = SIZE - got; if (want > sizeof z) want = sizeof z;
+	while (got < SIZE) { if (abort && *abort) break; if (dead) { for (int i = 0; i < 150 && !(abort && *abort); i++) usleep(100000); return got; } u32 want = SIZE - got; if (want > sizeof z) want = sizeof z;
 		if (stallFrom >= 0 && got >= stallFrom * SIZE) { for (int i = 0; i < 150 && !(abort && *abort); i++) usleep(100000); return got; } // "no data for 15 s"
 		usleep((unsigned)(want / rate * 1e6)); fwrite(z, 1, want, f); got += want; if (lh) *lh = got; }
 	return got;
@@ -116,17 +118,29 @@ int main()
 
 	printf("\n4. A slow first song (22 kB/s: 104 s) is waited for, not streamed\n");
 	rate = 22000; ok = Start("SB", "Beta Radio", -1, &took, &canc); rate = 1e6;
-	Check(ok && FileOk(loadedFile), "it plays from the card"); Check(took > 95 && took < 120 && Noted("still coming in"), "after about 105 s, with a note in the log"); printf("    took %.0f s\n", took);
+	Check(ok && FileOk(loadedFile), "it plays from the card"); Check(took > 95 && took < 120 && Noted("still waiting for it"), "after about 105 s, with a note in the log"); printf("    took %.0f s\n", took);
 	quietLog = true; Wait(40); quietLog = false;
 
-	printf("\n5. A first song that stops coming in at 30%% is streamed after 90 s, as before\n");
+	printf("\n5. A first song that stops coming in at 30%% is not streamed: the start is given up after 4 minutes\n");
 	stallFrom = 0.3; ok = Start("SC", "Gamma Radio", -1, &took, &canc); stallFrom = -1;
-	Check(ok && !strncmp(loadedFile, "http://x/", 9), "it is streamed"); Check(took > 88 && took < 96, "after 90 s"); printf("    took %.0f s; loaded %s\n", took, loadedFile);
+	Check(!ok && !canc && strstr(PandoraStartProblem(), "too slow"), "it is given up, and says why"); Check(took > 235 && took < 265, "after 4 minutes"); printf("    took %.0f s\n", took);
+	stallFrom = 0.3; ok = Start("SC", "Gamma Radio", 100, &took, &canc); stallFrom = -1; Check(!ok && canc && took < 101, "Cancel works in the middle of it");
 	quietLog = true; Wait(40);
 
 	printf("\n6. Thirty switches between two stations with songs on the card (the Dec 27 fault)\n");
 	int bad = 0; double worst = 0;
 	for (int i = 0; i < 30; i++) { ok = Start(i % 2 ? "SA" : "SB", i % 2 ? "Alpha Radio" : "Beta Radio", -1, &took, &canc); if (!ok || !FileOk(loadedFile)) bad++; if (took > worst) worst = took; Wait(i % 3 ? 0.3 : 3); }
 	quietLog = false; Check(bad == 0, "every one started from the card"); Check(!Noted("missing from the table"), "no first song was lost"); printf("    slowest %.2f s\n", worst);
+	extern bool PandoraAdvance(); // as the player calls it, when a song has ended
+	printf("\n7. The link goes dead for good with a few songs on the card (Dec 23 and Dec 28: silence)\n");
+	rate = 3e5; ok = Start("SC", "Gamma Radio", -1, &took, &canc); quietLog = true; std::vector<std::string> order, titles; double longest = 0; bool streamed = false, missing = false;
+	for (int i = 0; i < 3; i++) { Wait(100); double t = Now(); if (!PandoraAdvance()) missing = true; longest = std::max(longest, Now() - t); if (!FileOk(loadedFile)) missing = true; order.push_back(loadedFile); }
+	dead = true; quietLog = false; int fresh = PandoraStationReady("SC"); printf("    dead now; %d songs ahead on the card\n", fresh); int again = 0; std::string last = loadedFile; bool twice = false;
+	for (int i = 0; i < 40; i++) { Wait(100); double t = Now(); quietLog = i > 18; bool y = PandoraAdvance(); double d = Now() - t; longest = std::max(longest, d); if (!y || !FileOk(loadedFile)) { missing = true; printf("    song %d: %s\n", i, y ? loadedFile : "NONE"); } if (!strncmp(loadedFile, "http", 4)) streamed = true;
+		for (auto &o : order) if (o == loadedFile) { again++; break; } if (last == loadedFile) twice = true; last = loadedFile; order.push_back(loadedFile); }
+	quietLog = false; Check(!missing, "40 songs on, each one was a whole file on the card"); Check(!streamed, "none was streamed"); Check(again > 20, "old songs were played again"); Check(!twice, "never the same one twice in a row"); Check(longest < 14, "no gap was longer than 14 s"); printf("    longest gap %.1f s; %d of 40 played again\n", longest, again);
+	PandoraSong ps; PandoraSongInfo(loadedFile, &ps); std::string bad1 = loadedFile; PandoraRateCurrent(false); bool back = false; quietLog = true; for (int i = 0; i < 25; i++) { Wait(70); PandoraAdvance(); if (bad1 == loadedFile) back = true; } quietLog = false; Check(!back, "a song that got a thumbs down is not played again");
+	dead = false; rate = 1e6; Wait(120); int newOnes = 0; quietLog = true; for (int i = 0; i < 6; i++) { PandoraAdvance(); bool old = false; for (auto &o : order) old |= o == loadedFile; if (!old) newOnes++; order.push_back(loadedFile); Wait(70); } quietLog = false; Check(newOnes >= 5, "the link is back: new songs play again"); printf("    %d of 6 were new\n", newOnes);
+	printf("\n8. A song given up half way goes on from there\n"); stallFrom = 0.3; ok = Start("SA", "Alpha Radio", -1, &took, &canc); quietLog = true; for (int i = 0; i < 6; i++) { Wait(100); PandoraAdvance(); } stallFrom = -1; Wait(60); quietLog = false; Check(Noted("going on from"), "the log shows it");
 	printf("\n%s\n", fails ? "FAILED" : "ALL OK"); ExitRequested = true; return fails != 0;
 }

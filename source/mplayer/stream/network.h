@@ -46,6 +46,8 @@ int wiitls_attach(int fd, const char *host, int timeout_ms);
 int wiitls_send(int fd, const void *buf, int len, unsigned int flags);
 int wiitls_recv(int fd, void *buf, int len, unsigned int flags);
 int wiitls_close(int fd);
+int wiitls_player_stopping(void);
+extern const char * volatile wii_net_step; // cache2.c
 int wiitls_socket(int domain, int type, int protocol);
 int wiitls_set_timeout(int fd, int ms);
 int wiitls_resolve(const char *host, unsigned int *addr);
