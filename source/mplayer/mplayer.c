@@ -402,6 +402,13 @@ int subcc_enabled;
 int suboverlap_enabled = 1;
 
 char *current_module; // for debugging
+#ifdef GEKKO
+// Tim's build (tim59): 1 = a file is being opened, 2 = being closed, 0 = neither. Neither should take
+// long: streamlog.cpp notes where the player is when one does.
+volatile int wii_player_busy = 0;
+volatile int wii_player_opens = 0; // files opened so far
+const char *wiiPlayerStep(void) { const char *m = current_module; return m ? m : "-"; }
+#endif
 
 #ifdef CONFIG_MENU
 static const vf_info_t *const libmenu_vfs[] = {
@@ -3612,6 +3619,7 @@ if (!common_init())
 play_next_file:
 
 #ifdef GEKKO
+wii_player_busy = 0;
 usleep(100);
 if(filename)
 {
@@ -3838,6 +3846,10 @@ audio_delay=0;
     mpctx->sh_video = NULL;
 
     current_module = "open_stream";
+#ifdef GEKKO
+    wii_player_opens++;
+    wii_player_busy = 1;
+#endif
 #ifdef GEKKO
   if(strncmp(filename,"dvdnav:",7) == 0)
   	stream_cache_size=-1;
@@ -4347,6 +4359,9 @@ stream_cache_min_percent=0.2;
             mp_input_set_section("dvdnav");
 
 //==================== START PLAYING =======================
+#ifdef GEKKO
+    wii_player_busy = 0;
+#endif
 
         if (mpctx->loop_times > 1)
             mpctx->loop_times--;
@@ -4863,6 +4878,9 @@ total_time_usage_start=GetTimer();
     }
 
 goto_next_file:  // don't jump here after ao/vo/getch initialization!
+#ifdef GEKKO
+    wii_player_busy = 2;
+#endif
 
     mp_msg(MSGT_CPLAYER, MSGL_INFO, "\n");
 

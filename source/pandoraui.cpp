@@ -46,6 +46,27 @@ static char curCover[1100];           // the current song's cover on the card, o
 static char prevCover[1100];
 static char playingToken[64];         // the station of the current song
 
+/****************************************************************************
+ * tim59: the songs already played on this station, still on the card. When the
+ * connection is so bad that nothing new is ready, they are played again.
+ * Until tim58 such a song was streamed from the internet instead, over the
+ * same bad connection: on Dec 23 and Dec 28 the player went into that and
+ * never came back (no sound, and no other song or station would load).
+ ***************************************************************************/
+#define PLAYED_MAX 12
+typedef struct
+{
+	PandoraSong song;
+	char file[1100], cover[1100];
+	u64 at;       // when it was last started; 0 = entry free
+	bool skipped; // it was not listened to: only played again when there is nothing else
+} PlayedSong;
+static PlayedSong *played = NULL;     // guarded by infoLock
+static char playedStation[64] = "";
+static int owedSteps = 0;             // guarded by infoLock: songs the player has moved on that the queue has not (Settle)
+static volatile bool holdPlace = false;        // player only: an old song is playing; the due song is still due
+static char startProblem[160] = "";   // why the last station start failed, when it isn't Pandora's own message
+
 static void PutStations(const PandoraStation *list, int n); // (tim46, below)
 static void NotePlayed(const char *token);
 static void NoteSongCovers(const char *token, const PandoraSong *songs, int n);
@@ -373,10 +394,110 @@ static u64 curStart = 0;                  // when the current song was set
 // sets loadedFile too: to file (the song downloaded to the card) or, when file is NULL, the song's address
 static void KeepCover(); // (below)
 
+static void NoteCurrentPlayed(const PandoraSong *s, const char *file) // call with infoLock held
+{
+	if(!played)
+		played = (PlayedSong *)mem2_calloc(PLAYED_MAX, sizeof(PlayedSong), MEM2_OTHER);
+	if(!played)
+		return;
+	u64 now = gettime();
+	int slot = -1, oldest = 0;
+	for(int i = 0; i < PLAYED_MAX; i++)
+	{
+		// the song before: its cover, and was it listened to?
+		if(played[i].at && haveCurrent && strcmp(played[i].song.trackToken, current.trackToken) == 0
+			&& strcmp(current.trackToken, s->trackToken) != 0)
+		{
+			if(curCover[0])
+				snprintf(played[i].cover, sizeof(played[i].cover), "%s", curCover);
+			int half = current.length > 0 && current.length < 120 ? current.length / 2 : 60;
+			played[i].skipped = (int)diff_sec(curStart, now) < half;
+		}
+		if(played[i].at && strcmp(played[i].song.trackToken, s->trackToken) == 0)
+			slot = i;
+		if(played[i].at < played[oldest].at)
+			oldest = i; // (a free entry has 0)
+	}
+	if(!file || !file[0] || !s->trackToken[0])
+		return;
+	if(slot < 0)
+	{
+		slot = oldest;
+		memset(&played[slot], 0, sizeof(PlayedSong));
+		played[slot].song = *s;
+		snprintf(played[slot].file, sizeof(played[slot].file), "%s", file);
+	}
+	played[slot].at = now;
+}
+
+static void ForgetPlayed(const char *station)
+{
+	LWP_MutexLock(infoLock);
+	if(played && strcmp(playedStation, station) != 0)
+		memset(played, 0, sizeof(PlayedSong) * PLAYED_MAX);
+	snprintf(playedStation, sizeof(playedStation), "%s", station);
+	owedSteps = 0;
+	LWP_MutexUnlock(infoLock);
+}
+
+// the cover of a song that was played before, "" if none is known
+static void PlayedCover(const char *token, char *out, int size)
+{
+	out[0] = 0;
+	LWP_MutexLock(infoLock);
+	for(int i = 0; played && token[0] && i < PLAYED_MAX; i++)
+		if(played[i].at && strcmp(played[i].song.trackToken, token) == 0)
+			snprintf(out, size, "%s", played[i].cover);
+	LWP_MutexUnlock(infoLock);
+}
+
+// a song to play again: the one heard longest ago; skipped ones, and the one that has just
+// ended, only when there is no other
+static bool PlayAgain(PandoraSong *s, char *file, int size, int *minutes)
+{
+	bool found = false;
+	while(!found)
+	{
+		LWP_MutexLock(infoLock);
+		int best = -1, bestRank = 0;
+		for(int i = 0; played && i < PLAYED_MAX; i++)
+		{
+			if(!played[i].at)
+				continue;
+			int rank = strcmp(played[i].song.trackToken, current.trackToken) == 0 ? 2 : played[i].skipped ? 1 : 0;
+			if(best < 0 || rank < bestRank || (rank == bestRank && played[i].at < played[best].at))
+			{
+				best = i;
+				bestRank = rank;
+			}
+		}
+		if(best < 0)
+		{
+			LWP_MutexUnlock(infoLock);
+			return false;
+		}
+		*s = played[best].song;
+		snprintf(file, size, "%s", played[best].file);
+		*minutes = (int)(diff_sec(played[best].at, gettime()) / 60);
+		LWP_MutexUnlock(infoLock);
+		struct stat st;
+		found = stat(file, &st) == 0 && st.st_size > 0;
+		if(!found)
+		{
+			LWP_MutexLock(infoLock);
+			if(strcmp(played[best].file, file) == 0)
+				played[best].at = 0;
+			LWP_MutexUnlock(infoLock);
+		}
+	}
+	return true;
+}
+
 static void SetCurrent(const PandoraSong *s, const char *file)
 {
 	KeepCover();
 	LWP_MutexLock(infoLock);
+	NoteCurrentPlayed(s, file);
 	if(current.trackToken[0] && strcmp(current.trackToken, s->trackToken) != 0)
 	{
 		previous = current; // tim46: "Just played" on the Pandora page
@@ -447,6 +568,20 @@ static void StartPhase(int phase)
 	startPhase = phase;
 }
 
+// tim59: moves the queue on by the songs the player has moved on. The player does not wait for
+// netLock, which the download thread holds while it asks Pandora for songs (over a bad
+// connection that takes a minute and more). Call with netLock held.
+static void Settle()
+{
+	LWP_MutexLock(infoLock);
+	int n = owedSteps;
+	owedSteps = 0;
+	LWP_MutexUnlock(infoLock);
+	queuePos += n;
+	if(queuePos > queueCount)
+		queuePos = queueCount;
+}
+
 static bool FetchSongs()
 {
 	PandoraSong *songs = NULL;
@@ -490,6 +625,7 @@ typedef struct
 	char cover[1100];  // its cover on the card
 	int songState, coverState;
 	int songRounds;    // rounds of trying to download the song that failed
+	u32 partial;       // (tim59) how much of it those rounds brought: the next one goes on from there
 	float seconds;     // how long the song's download took
 } PfSlot;
 
@@ -576,6 +712,13 @@ static void CleanCache()
 	LWP_MutexLock(infoLock);
 	keep[nKeep++] = FileNum(curCover);  // tim46: shown on the Pandora page
 	keep[nKeep++] = FileNum(prevCover);
+	for(int i = 0; played && i < PLAYED_MAX; i++) // tim59: may be played again
+	{
+		if(!played[i].at)
+			continue;
+		keep[nKeep++] = FileNum(played[i].file);
+		keep[nKeep++] = FileNum(played[i].cover);
+	}
 	LWP_MutexUnlock(infoLock);
 
 	// the stations whose lists are kept
@@ -769,6 +912,7 @@ int PandoraStationReady(const char *token)
 // when the queue is too short. Call with netLock held.
 static bool PeekAhead(int k, PandoraSong *out)
 {
+	Settle();
 	if(!queue || queueCount <= 0)
 		return false;
 	if(queuePos + k >= queueCount)
@@ -800,18 +944,28 @@ static bool PeekAhead(int k, PandoraSong *out)
 }
 
 // downloads s into path, trying for up to 5 minutes; each try carries on where the last stopped
-static bool FetchSong(const PandoraSong *s, const char *path, float *seconds)
+// tim59: *part is how much of the file is there already, from an earlier round (0 = none), and
+// on failure how much there is now. A second round used to begin again from nothing: on Dec 28 a
+// song given up at 3098 of 3305 kB started over.
+static bool FetchSong(const PandoraSong *s, const char *path, float *seconds, u32 *part)
 {
-	FILE *f = fopen(path, "wb");
+	FILE *f = *part ? fopen(path, "r+b") : NULL;
+	if(!f)
+	{
+		*part = 0;
+		f = fopen(path, "wb");
+	}
 	if(!f)
 	{
 		StreamLogNote("download: couldn't create %s on the card", path);
 		return false;
 	}
 	u64 t0 = gettime();
-	u32 have = 0, total = 0;
+	u32 have = *part, total = 0;
 	int tries = 0;
 	bool ok = false;
+	if(have)
+		StreamLogNote("download: going on from %u kB: \"%s - %s\"", have/1024, s->artist, s->title);
 	// tim57: the box on the screen follows the download of a starting station's first song
 	bool live = pfStarting && startTok[0] && strcmp(s->trackToken, startTok) == 0;
 	// (the connection can drop for minutes at a time: a few seconds apart at first, then every 15 s)
@@ -849,8 +1003,13 @@ static bool FetchSong(const PandoraSong *s, const char *path, float *seconds)
 	{
 		StreamLogNote("download: gave up after %.1f s, %u of %u kB%s: \"%s - %s\"", *seconds,
 			have/1024, total/1024, (pfAbort || ExitRequested) ? " (no longer needed)" : "", s->artist, s->title);
-		remove(path);
+		if(pfAbort || ExitRequested)
+		{
+			remove(path);
+			have = 0;
+		}
 	}
+	*part = have;
 	return ok;
 }
 
@@ -938,19 +1097,21 @@ static void *PrefetchThread(void *arg)
 		{
 			have = true;
 			int ahead = (settled && asked) ? PF_AHEAD : 0;
+			Settle();
 			for(int k = 0; k <= ahead; k++)
 			{
+				if(!asked && queuePos + k >= queueCount)
+					break; // (tim59) even the due song may have to be asked for, while an old one plays
 				if(!PeekAhead(k, &plan[n]))
 				{
-					if(k > 0)
+					if(k > 0 || queuePos >= queueCount)
 					{
 						pandoraFailed = gettime();
 						pandoraWait = PandoraErrorCode() >= 0 ? 600 : 30;
 					}
 					break;
 				}
-				if(k > 0)
-					pandoraFailed = 0;
+				pandoraFailed = 0;
 				n++;
 			}
 		}
@@ -963,6 +1124,7 @@ static void *PrefetchThread(void *arg)
 		// pick the next thing to download, most urgent first
 		int job = -1;
 		bool jobCover = false;
+		u32 part = 0;
 		PfSlot *slot = NULL;
 		LWP_MutexLock(pfLock);
 		if(gen != pfGen)
@@ -1019,6 +1181,16 @@ static void *PrefetchThread(void *arg)
 			{
 				if(s->coverState != PF_NONE || (!isPlaying && s->songState != PF_DONE))
 					continue;
+				if(isPlaying)
+				{
+					// tim59: a song played again: its cover is on the card already
+					PlayedCover(plan[i].trackToken, s->cover, sizeof(s->cover));
+					if(s->cover[0])
+					{
+						s->coverState = PF_DONE;
+						continue;
+					}
+				}
 				if(!plan[i].coverArt[0])
 				{
 					s->coverState = PF_FAILED; // Pandora sent no cover for this song
@@ -1036,8 +1208,13 @@ static void *PrefetchThread(void *arg)
 					s->songState = PF_FAILED; // tim55: a kept song without its file has no address to fetch it from
 					continue;
 				}
-				snprintf(s->song, sizeof(s->song), "%s/p%d.%s", dir, ++pfCounter,
-					strcmp(plan[i].format, "mp3") == 0 ? "mp3" : "aac");
+				if(!s->partial || !s->song[0])
+				{
+					s->partial = 0;
+					snprintf(s->song, sizeof(s->song), "%s/p%d.%s", dir, ++pfCounter,
+						strcmp(plan[i].format, "mp3") == 0 ? "mp3" : "aac");
+				}
+				part = s->partial;
 				s->songState = PF_BUSY;
 			}
 			job = i;
@@ -1065,7 +1242,7 @@ static void *PrefetchThread(void *arg)
 		}
 
 		float seconds = 0;
-		bool ok = jobCover ? FetchCover(&plan[job], path) : FetchSong(&plan[job], path, &seconds);
+		bool ok = jobCover ? FetchCover(&plan[job], path) : FetchSong(&plan[job], path, &seconds, &part);
 
 		bool pause = false;
 		bool saveNow = false;
@@ -1083,8 +1260,9 @@ static void *PrefetchThread(void *arg)
 			}
 			else
 			{
-				// one more round later; after two failed rounds the song is streamed or passed over
+				// one more round later; after two failed rounds the song is passed over
 				slot->songRounds++;
+				slot->partial = part;
 				slot->songState = slot->songRounds >= 2 ? PF_FAILED : PF_NONE;
 				pause = !aborted;
 			}
@@ -1171,7 +1349,9 @@ static void SaveKept()
 	LWP_MutexLock(netLock);
 	snprintf(station, sizeof(station), "%s", stationToken);
 	int sg = stationGen;
-	for(int k = 1; queue && queuePos + k < queueCount && n < PF_AHEAD + 2; k++)
+	Settle();
+	// (tim59: while an old song plays again, the due song has not been played either)
+	for(int k = holdPlace ? 0 : 1; queue && queuePos + k < queueCount && n < PF_AHEAD + 2; k++)
 		ahead[n++] = queue[queuePos + k];
 	LWP_MutexUnlock(netLock);
 	LWP_MutexLock(pfLock);
@@ -1413,7 +1593,8 @@ static void PrepareOne(int gen, const char *dir, const char *token)
 			snprintf(s->stationToken, sizeof(s->stationToken), "%s", token);
 		float secs = 0;
 		snprintf(song, sizeof(song), "%s/p%d.%s", dir, ++pfCounter, strcmp(s->format, "mp3") == 0 ? "mp3" : "aac");
-		if(!FetchSong(s, song, &secs))
+		u32 part = 0;
+		if(!FetchSong(s, song, &secs, &part))
 			continue; // (FetchSong removes a failed download)
 		cover[0] = 0;
 		if(s->coverArt[0])
@@ -1497,19 +1678,20 @@ static void ForgetPrefetch()
 	LWP_MutexUnlock(pfLock);
 }
 
-// the file to play for s: its download, waited for up to limit seconds (in an outage streaming
-// would not work either). "" = stream it (its download failed for good, or never came).
-// first: called for a station's first song, from the GUI thread.
-static void PrefetchedFile(const PandoraSong *s, char *out, size_t size, int limit, bool first)
+// A station's first song, from the GUI thread: its file on the card, once it is there. "" = it
+// didn't come (cancelled, or no part of it for a minute after the first four).
+// tim59: it is never streamed any more. Until tim56 it was after 90 s, and until tim58 when it
+// had stopped coming in by then.
+static void WaitForFirst(const PandoraSong *s, char *out, size_t size)
 {
 	out[0] = 0;
 	if(pfLock == LWP_MUTEX_NULL)
 		return;
 	u64 t0 = gettime();
-	bool said = false, longer = false;
-	u32 seen = 0;       // (tim57) how much of a first song had come in when last looked at,
+	bool said = false;
+	u32 seen = 0;       // how much of it had come in when last looked at,
 	u64 seenAt = t0;    // and when that last grew
-	while(1)
+	while(!startCancel && !ExitRequested)
 	{
 		float secs = 0;
 		LWP_MutexLock(pfLock);
@@ -1521,53 +1703,26 @@ static void PrefetchedFile(const PandoraSong *s, char *out, size_t size, int lim
 			secs = slot->seconds;
 		}
 		LWP_MutexUnlock(pfLock);
-
+		int waited = (int)diff_sec(t0, gettime());
 		if(st == PF_DONE)
 		{
-			if(said)
-				StreamLogNote("playing from the card (downloaded in %.1f s; waited %d s for it)", secs, (int)diff_sec(t0, gettime()));
-			else
-				StreamLogNote("playing from the card (downloaded in %.1f s)", secs);
+			StreamLogNote("playing from the card (downloaded in %.1f s)", secs);
 			return;
 		}
-		if(st == PF_FAILED)
-		{
-			StreamLogNote("streaming this song: its download failed");
-			return;
-		}
-		if((!first && controlledbygui == 2) || ExitRequested)
-			return;
-		if(first && startCancel)
-			return; // (tim57) the user gave up on this station
-		if(first && startHave != seen)
+		if(startHave != seen)
 		{
 			seen = startHave;
 			seenAt = gettime();
 		}
-		if((int)diff_sec(t0, gettime()) >= limit)
+		if(st == PF_FAILED || (waited >= 240 && diff_sec(seenAt, gettime()) >= 60))
 		{
-			// tim57: a first song that is still coming in is waited for, up to 4 minutes in all.
-			// Streaming it would begin again from nothing, and streamed songs are the ones that stutter.
-			bool coming = first && startTotal > 0 && seen > 0 && diff_sec(seenAt, gettime()) < 20 && diff_sec(t0, gettime()) < 240;
-			if(!coming)
-			{
-				StreamLogNote("streaming this song: it was not downloaded after %d s", (int)diff_sec(t0, gettime()));
-				if(first)
-					pfAbort = 1; // it will stream: don't let its download compete with it
-				return;
-			}
-			if(!longer)
-			{
-				longer = true;
-				StreamLogNote("first song: %u of %u kB after %d s and still coming in; waiting for it instead of streaming it",
-					(unsigned)(seen/1024), (unsigned)(startTotal/1024), limit);
-			}
+			StreamLogNote("first song: given up after %d s, with %u of %u kB", waited, (unsigned)(seen/1024), (unsigned)(startTotal/1024));
+			return;
 		}
-		if(!said)
+		if(!said && waited >= 90)
 		{
 			said = true;
-			if(!first)
-				StreamLogNote("waiting for this song's download");
+			StreamLogNote("first song: %u of %u kB after %d s; still waiting for it", (unsigned)(seen/1024), (unsigned)(startTotal/1024), waited);
 		}
 		usleep(250000);
 	}
@@ -1588,6 +1743,12 @@ int PandoraCoverFile(const PandoraSong *s, char *out, int size)
 	if(st == PF_DONE)
 		snprintf(out, size, "%s", slot->cover);
 	LWP_MutexUnlock(pfLock);
+	if(st != PF_DONE)
+	{
+		PlayedCover(s->trackToken, out, size); // tim59: a song played again
+		if(out[0])
+			return 1;
+	}
 	if(st == PF_FAILED)
 		return PandoraArtFile(s->stationToken, out, size) ? 1 : -1;
 	return st == PF_DONE ? 1 : 0;
@@ -1664,6 +1825,11 @@ void PandoraStartCancel()
 	http_cancel = 1; // a connection that is being opened stops at once
 }
 
+const char *PandoraStartProblem()
+{
+	return startProblem[0] ? startProblem : PandoraError();
+}
+
 bool PandoraStartCancelled()
 {
 	return startCancel != 0;
@@ -1721,6 +1887,9 @@ bool PandoraStartStation(const char *token, const char *name)
 	if(saveLock == LWP_MUTEX_NULL)
 		LWP_MutexInit(&saveLock, false);
 	ForgetPrefetch();
+	ForgetPlayed(token); // (tim59)
+	holdPlace = false;
+	startProblem[0] = 0;
 	startHave = startTotal = 0;
 	startTries = 0;
 	startTok[0] = 0;
@@ -1806,25 +1975,22 @@ bool PandoraStartStation(const char *token, const char *name)
 	}
 	else
 	{
-		// tim36: the first song is downloaded before it plays, like every other song. If it is
-		// not on the card after 90 s (was 40) it is streamed after all. tim39's log: the
-		// connection was down at the start, the song streamed after 40 s and died at once; when
-		// the link drops, the link watch now has it back within about 30 s.
+		// tim36: the first song is downloaded before it plays, like every other song
 		int listSecs = (int)diff_sec(t0, gettime());
 		u64 t1 = gettime();
 		startListSecs = listSecs;
 		snprintf(startTok, sizeof(startTok), "%s", first.trackToken);
 		StartPhase(PANDORA_START_DOWNLOAD);
 		pfStarting = 1;
-		PrefetchedFile(&first, file, sizeof(file), 90, true);
+		WaitForFirst(&first, file, sizeof(file));
 		pfStarting = 0;
-		if(startCancel)
+		if(startCancel || !file[0])
 		{
 			// tim57: given up. Nothing of this station is played: its song list is dropped, as when
 			// Pandora sends none, and the download in hand is stopped.
 			pfAbort = 1;
-			StreamLogNote("station \"%s\": cancelled after %d s, with %u of %u kB of its first song", stationName,
-				(int)diff_sec(t0, gettime()), (unsigned)(startHave/1024), (unsigned)(startTotal/1024));
+			StreamLogNote("station \"%s\": %s after %d s, with %u of %u kB of its first song", stationName,
+				startCancel ? "cancelled" : "NOT started", (int)diff_sec(t0, gettime()), (unsigned)(startHave/1024), (unsigned)(startTotal/1024));
 			LWP_MutexLock(netLock);
 			free(queue);
 			queue = NULL;
@@ -1835,16 +2001,18 @@ bool PandoraStartStation(const char *token, const char *name)
 			LWP_MutexUnlock(netLock);
 			startTok[0] = 0;
 			netWanted--;
+			if(!startCancel)
+				snprintf(startProblem, sizeof(startProblem), "The connection is too slow or keeps dropping: the first song did not arrive.");
 			return false;
 		}
-		StreamLogNote("station \"%s\": songs from Pandora in %d s, first song %s after %d s more", stationName, listSecs,
-			file[0] ? "on the card" : "NOT on the card (streaming it)", (int)diff_sec(t1, gettime()));
+		StreamLogNote("station \"%s\": songs from Pandora in %d s, first song on the card after %d s more", stationName, listSecs,
+			(int)diff_sec(t1, gettime()));
 	}
 
 	StartPhase(PANDORA_START_PLAY);
 	startTok[0] = 0;
 	LWP_MutexLock(netLock); // (the download thread reads the queue and the current song together)
-	SetCurrent(&first, file[0] ? file : NULL);
+	SetCurrent(&first, file[0] ? file : NULL); // (without a file: only if a kept song's file is missing, which cannot be since tim55)
 	LWP_MutexUnlock(netLock);
 	netWanted--;
 	saveWanted = 1; // the song now playing is no longer among the kept ones
@@ -1858,34 +2026,42 @@ bool PandoraStartStation(const char *token, const char *name)
 // tim38: which song to play next. The due song when it is on the card. When it is not, and a
 // later song is, the songs in between are passed over (after 15 s if the due song is still
 // downloading): in an outage the due song cannot arrive, and streaming it cannot work either.
-// Otherwise wait for the due song, up to 5 minutes, and then stream it as before.
-// Returns the song in *s and its file in file ("" = stream it). Call without any lock held.
-static void ChooseNext(PandoraSong *s, char *file, int size)
+// tim59: when none is on the card, a song that was played before is played again, after
+// `patience` seconds; new ones are looked for again when it ends. Nothing is streamed any more.
+// Call without any lock held.
+enum { NEXT_NONE, NEXT_NEW, NEXT_AGAIN };
+static int ChooseNext(PandoraSong *s, char *file, int size, int patience)
 {
-	static PandoraSong look[PF_AHEAD + 2]; // static: only the MPlayer thread comes here
+	static PandoraSong look[PF_AHEAD + 2]; // static: one caller at a time (the player, or the GUI while the player is idle)
 	u64 t0 = gettime();
 	bool said = false;
+	int n = 0;
 	file[0] = 0;
-	while(1)
+	while(controlledbygui != 2 && !ExitRequested)
 	{
-		LWP_MutexLock(netLock);
-		int n = 0;
-		for(int k = 0; queue && queuePos + k < queueCount && n < PF_AHEAD + 2; k++)
-			look[n++] = queue[queuePos + k];
-		LWP_MutexUnlock(netLock);
-		if(n == 0)
-			return;
-		*s = look[0];
+		// (the lock is not waited for: see Settle)
+		bool looked = LWP_MutexTryLock(netLock) == 0;
+		if(looked)
+		{
+			Settle();
+			n = 0;
+			for(int k = 0; queue && queuePos + k < queueCount && n < PF_AHEAD + 2; k++)
+				look[n++] = queue[queuePos + k];
+			LWP_MutexUnlock(netLock);
+		}
+		int waited = (int)diff_sec(t0, gettime());
 
-		int dueState = PF_NONE, ready = -1;
+		int dueState = PF_NONE, ready = -1, failed = 0;
 		float secs = 0;
 		LWP_MutexLock(pfLock);
-		for(int k = 0; k < n; k++)
+		for(int k = 0; looked && k < n; k++)
 		{
 			PfSlot *slot = FindSlot(look[k].trackToken);
 			int st = slot ? slot->songState : PF_NONE;
 			if(k == 0)
 				dueState = st;
+			if(st == PF_FAILED)
+				failed++;
 			if(st == PF_DONE)
 			{
 				ready = k;
@@ -1894,7 +2070,16 @@ static void ChooseNext(PandoraSong *s, char *file, int size)
 				break;
 			}
 		}
-		int waited = (int)diff_sec(t0, gettime());
+		if(ready < 0 && n > 0 && failed == n) // every one was given up: try them all again
+			for(int k = 0; k < n; k++)
+			{
+				PfSlot *slot = FindSlot(look[k].trackToken);
+				if(slot && look[k].audioUrl[0])
+				{
+					slot->songState = PF_NONE;
+					slot->songRounds = 0;
+				}
+			}
 		bool skip = ready > 0 && (dueState != PF_BUSY || waited >= 15);
 		if(skip)
 		{
@@ -1910,11 +2095,12 @@ static void ChooseNext(PandoraSong *s, char *file, int size)
 
 		if(ready == 0)
 		{
+			*s = look[0];
 			if(said)
 				StreamLogNote("playing from the card (downloaded in %.1f s; waited %d s for it)", secs, waited);
 			else
 				StreamLogNote("playing from the card (downloaded in %.1f s)", secs);
-			return;
+			return NEXT_NEW;
 		}
 		if(skip)
 		{
@@ -1929,21 +2115,18 @@ static void ChooseNext(PandoraSong *s, char *file, int size)
 			LWP_MutexUnlock(netLock);
 			StreamLogNote("passed over %d song%s not on the card (first: \"%s - %s\"); playing the next one that is",
 				ready, ready == 1 ? "" : "s", look[0].artist, look[0].title);
-			return;
+			return NEXT_NEW;
 		}
 		file[0] = 0;
-		if(dueState == PF_FAILED)
+		int minutes = 0;
+		if(waited >= patience && PlayAgain(s, file, size, &minutes))
 		{
-			StreamLogNote("streaming this song: its download failed and no later song is on the card");
-			return;
+			StreamLogNote("nothing new is on the card yet (the song due: %s): playing one again from %d min ago",
+				n == 0 ? "Pandora has not sent any" : dueState == PF_BUSY ? "downloading" : dueState == PF_FAILED ? "its download failed" : "not begun", minutes);
+			return NEXT_AGAIN;
 		}
-		if(controlledbygui == 2 || ExitRequested)
-			return;
 		if(waited >= 300)
-		{
-			StreamLogNote("streaming this song: it was not downloaded after 300 s");
-			return;
-		}
+			return NEXT_NONE; // nothing to play again either: the caller tries again
 		if(!said)
 		{
 			said = true;
@@ -1951,31 +2134,45 @@ static void ChooseNext(PandoraSong *s, char *file, int size)
 		}
 		usleep(250000);
 	}
+	return NEXT_NONE;
 }
 
 bool PandoraAdvance()
 {
 	Init();
-	LWP_MutexLock(netLock);
-	bool ok = true;
-	if(queuePos + 1 < queueCount)
-		queuePos++;
-	else
-		ok = FetchSongs(); // the song addresses expire, so fetch only when needed
-	LWP_MutexUnlock(netLock);
-	if(!ok)
+	// one song on, unless the one that has ended was an old one
+	bool more = false;
+	int patience = holdPlace ? 3 : 12; // in an outage: no long gap before every song
+	LWP_MutexLock(infoLock);
+	if(!holdPlace)
+		owedSteps++;
+	for(int i = 0; played && i < PLAYED_MAX; i++)
+		more |= played[i].at != 0;
+	LWP_MutexUnlock(infoLock);
+	holdPlace = true; // until a new song plays
+	if(!more)
 	{
-		LWP_MutexLock(infoLock);
-		haveCurrent = false;
-		LWP_MutexUnlock(infoLock);
-		return false;
+		// nothing to fall back on: Pandora is asked here and now when it has sent no more songs
+		LWP_MutexLock(netLock);
+		Settle();
+		bool ok = queuePos < queueCount || FetchSongs();
+		LWP_MutexUnlock(netLock);
+		if(!ok)
+		{
+			LWP_MutexLock(infoLock);
+			haveCurrent = false;
+			LWP_MutexUnlock(infoLock);
+			return false;
+		}
 	}
-	static PandoraSong s; // static: only the MPlayer thread comes here
+	static PandoraSong s; // static: one caller at a time, as in ChooseNext
 	static char file[1100];
-	ChooseNext(&s, file, sizeof(file));
-	LWP_MutexLock(netLock); // (the download thread reads the queue and the current song together)
-	SetCurrent(&s, file[0] ? file : NULL);
-	LWP_MutexUnlock(netLock);
+	int what = ChooseNext(&s, file, sizeof(file), patience);
+	if(what == NEXT_NONE)
+		return false;
+	if(what == NEXT_NEW)
+		holdPlace = false;
+	SetCurrent(&s, file);
 	saveWanted = 1; // the song now playing is no longer among the kept ones
 	return true;
 }
@@ -2010,6 +2207,14 @@ int PandoraRateCurrent(bool love)
 	LWP_MutexLock(netLock);
 	int r = SignIn() ? PandoraRate(&s, love ? 1 : 0) : -1;
 	LWP_MutexUnlock(netLock);
+	if(!love)
+	{
+		LWP_MutexLock(infoLock); // tim59: never played again
+		for(int i = 0; played && i < PLAYED_MAX; i++)
+			if(strcmp(played[i].song.trackToken, s.trackToken) == 0)
+				played[i].at = 0;
+		LWP_MutexUnlock(infoLock);
+	}
 	if(r == 0 && love)
 	{
 		LWP_MutexLock(infoLock);

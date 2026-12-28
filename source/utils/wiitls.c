@@ -309,6 +309,19 @@ typedef struct { int used; int fd; int ms; unsigned gen; } timed_socket;
 static timed_socket timed[MAX_TIMED];
 static unsigned timed_gen = 0;
 
+volatile int wiitls_player_stop = 0;
+#ifndef WIITLS_NO_PLAYER
+extern int controlledbygui; // 2 = the player is to stop (mplayer.c)
+#endif
+int wiitls_player_stopping(void)
+{
+#ifndef WIITLS_NO_PLAYER
+	if(controlledbygui == 2)
+		return 1;
+#endif
+	return wiitls_player_stop;
+}
+
 int wiitls_timed_count(void) // sockets with a time limit right now (stream log)
 {
 	int i, n = 0;
@@ -505,7 +518,8 @@ static int sock_read(void *ctx, unsigned char *buf, size_t len)
 		int r = PLAT_RECV(s->fd, buf, (int)len);
 		if(r > 0)
 			return r;
-		if(PLAT_WOULDBLOCK(r) && !s->dead && now_ms() - start < (unsigned)s->timeout_ms)
+		if(PLAT_WOULDBLOCK(r) && !s->dead && now_ms() - start < (unsigned)s->timeout_ms
+			&& !(wiitls_player_stopping() && timed_get(s->fd, NULL) > 0))
 		{
 			usleep(5000);
 			continue;
@@ -717,7 +731,7 @@ int wiitls_send(int fd, const void *buf, int len, unsigned int flags)
 					start = now_ms();
 					continue;
 				}
-				if((r == 0 || PLAT_WOULDBLOCK(r)) && now_ms() - start < (unsigned)ms
+				if((r == 0 || PLAT_WOULDBLOCK(r)) && now_ms() - start < (unsigned)ms && !wiitls_player_stopping()
 					&& timed_get(fd, &g2) > 0 && g2 == gen)
 				{
 					usleep(5000);
@@ -757,6 +771,8 @@ int wiitls_recv(int fd, void *buf, int len, unsigned int flags)
 	tls_session *s;
 	int r, err;
 
+	if(fd < 0)
+		return -1;
 	s = acquire(fd);
 
 	if(!s)
@@ -785,6 +801,8 @@ int wiitls_recv(int fd, void *buf, int len, unsigned int flags)
 				}
 				if(timed_get(fd, &g2) <= 0 || g2 != gen)
 					return -1; // closed by another thread while waiting
+				if(wiitls_player_stopping())
+					return -1; // (only the player's connections have a time limit)
 				usleep(10000);
 			}
 		}

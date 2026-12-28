@@ -4106,7 +4106,12 @@ static bool StartPandoraStation(const char *token, const char *name)
 		return back;
 	}
 	if(!ok)
-		ErrorPrompt(PandoraError());
+	{
+		ErrorPrompt(PandoraStartProblem());
+		// tim59: the music goes on with the station before, when songs of it are on the card
+		if(hadBefore && PandoraStationReady(before) > 0)
+			return StartPandoraStation(before, beforeName);
+	}
 	return ok;
 }
 

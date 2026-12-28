@@ -73,6 +73,7 @@ void PandoraStartBegin(const char *token, const char *name); // before the song 
 void PandoraStartEnd();                         // when PandoraStartStation has returned
 void PandoraStartStatus(PandoraStartInfo *out); // GUI thread
 void PandoraStartCancel();                      // give up on the station that is starting
+const char *PandoraStartProblem();              // tim59: why a station did not start, for the user
 bool PandoraStartCancelled();
 int PandoraStationReady(const char *token);     // songs on the card for a station
 bool PandoraStationName(const char *token, char *out, int size);

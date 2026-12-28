@@ -4,5 +4,5 @@
 (`wii.h`), for Pandora (`PandoraGetPlaylist` and friends) and for the song download, and runs station starts
 with the clock 20 times fast. It checks: a start from nothing with its progress, the tick for stations with
 songs on the card, Cancel during the download and while Pandora is asked, a slow first song that is waited
-for, a stalled one that is streamed after 90 s, and thirty switches between two stations (the Dec 27 fault).
+for, a stalled one that is given up after 4 minutes (never streamed, since tim59), thirty switches between two stations (the Dec 27 fault), and a link that goes dead for good: songs on the card are played again until it is back.
 It writes its files under `/tmp/puih_app`. Added for tim57.

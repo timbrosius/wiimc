@@ -283,6 +283,9 @@ http_send_request( URL_t *url, off_t pos ) {
 	}
 	mp_msg(MSGT_NETWORK,MSGL_DBG2,"Request: [%s]\n", http_hdr->buffer );
 
+#ifdef GEKKO
+	wii_net_step = "sending the request";
+#endif
 	ret = send( fd, http_hdr->buffer, http_hdr->buffer_size, DEFAULT_SEND_FLAGS );
 	if( ret!=(int)http_hdr->buffer_size ) {
 		mp_msg(MSGT_NETWORK,MSGL_ERR,MSGTR_MPDEMUX_NW_ErrSendingHTTPRequest);
@@ -293,7 +296,7 @@ http_send_request( URL_t *url, off_t pos ) {
 
 	return fd;
 err_out:
-	if (fd > 0) closesocket(fd);
+	if (fd >= 0) closesocket(fd);
 	http_free(http_hdr);
 	if (proxy && server_url)
 		url_free(server_url);
@@ -311,6 +314,9 @@ http_read_response( int fd ) {
 		return NULL;
 	}
 
+#ifdef GEKKO
+	wii_net_step = "waiting for the server's answer";
+#endif
 	do {
 		i = recv( fd, response, BUFFER_SIZE, 0 );
 		if( i<0 ) {
@@ -385,13 +391,23 @@ http_seek( stream_t *stream, off_t pos ) {
 	int fd;
 	if( stream==NULL ) return 0;
 
-	if( stream->fd>0 ) closesocket(stream->fd); // need to reconnect to seek in http-stream
+#ifdef GEKKO
+	if( wiitls_player_stopping() ) return 0;
+#endif
+	if( stream->fd>=0 ) closesocket(stream->fd); // need to reconnect to seek in http-stream
+	// Tim's build (tim59): the number of the closed connection was kept when the new one failed.
+	// The system gives it to the next connection anybody opens - a song download, the link
+	// check - and the player then read from that one, and closed it.
+	stream->fd = -1;
 	fd = http_send_request( stream->streaming_ctrl->url, pos );
 	if( fd<0 ) return 0;
 
 	http_hdr = http_read_response( fd );
 
-	if( http_hdr==NULL ) return 0;
+	if( http_hdr==NULL ) {
+		closesocket( fd ); // (was left open)
+		return 0;
+	}
 
 	if( mp_msg_test(MSGT_NETWORK,MSGL_V) )
 		http_debug_hdr( http_hdr );
@@ -462,6 +478,9 @@ nop_streaming_read( int fd, char *buffer, int size, streaming_ctrl_t *stream_ctr
 
 	if( len<size ) {
 		int ret;
+#ifdef GEKKO
+		wii_net_step = "reading";
+#endif
 		ret = recv( fd, buffer+len, size-len, 0 );
 		if( ret<0 ) {
 			mp_msg(MSGT_NETWORK,MSGL_ERR,"nop_streaming_read error : %s\n",strerror(errno));

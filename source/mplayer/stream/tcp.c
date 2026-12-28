@@ -161,6 +161,7 @@ connect2Server_with_af(char *host, int port, int af,int verb) {
 		// Tim's build: net_gethostbyname() is not safe to call from two threads at once
 		// (player, cache thread, downloads); wiitls_resolve() takes turns and retries.
 		(void)hp;
+		wii_net_step = "looking up the server's address";
 		if( wiitls_resolve( host, (unsigned int *)our_s_addr ) < 0 ) {
 			if(verb) mp_msg(MSGT_NETWORK,MSGL_ERR,MSGTR_MPDEMUX_NW_CantResolv, af2String(af), host);
 			return TCP_ERROR_FATAL;
@@ -221,10 +222,12 @@ connect2Server_with_af(char *host, int port, int af,int verb) {
 	net_fcntl(socket_server_fd, F_SETFL, net_fcntl(socket_server_fd, F_GETFL, 0) | IOS_O_NONBLOCK);
 	u64 t1,t2;
 	t1=ticks_to_millisecs(gettime());
+	wii_net_step = "connecting";
 	do {
 		ret = net_connect(socket_server_fd,(struct sockaddr*)&server_address,server_address_size);
 		t2=ticks_to_millisecs(gettime());
 		if(t2-t1 > 8000) break; // 8 secs to try to connect
+		if(wiitls_player_stopping()) break; // tim59
 		usleep(500);
 	}while(ret != -EISCONN);
 	if(ret != -EISCONN)

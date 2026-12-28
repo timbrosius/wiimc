@@ -263,7 +263,7 @@ static int nop_streaming_start( stream_t *stream ) {
 		fd = http_send_request( stream->streaming_ctrl->url, 0 );
 		if( fd<0 ) return -1;
 		http_hdr = http_read_response( fd );
-		if( http_hdr==NULL ) return -1;
+		if( http_hdr==NULL ) { closesocket( fd ); return -1; }
 
 		switch( http_hdr->status_code ) {
 			case 200: // OK
@@ -768,7 +768,7 @@ static int http_streaming_start(stream_t *stream, int* file_format) {
 	do
 	{
 		redirect = 0;
-		if (fd > 0) closesocket(fd);
+		if (fd >= 0) closesocket(fd); // (0 is a valid number on the Wii)
 		fd = http_send_request( url, 0 );
 		if( fd<0 ) {
 			goto err_out;
@@ -900,7 +900,7 @@ static int http_streaming_start(stream_t *stream, int* file_format) {
 	} while( redirect );
 
 err_out:
-	if (fd > 0) closesocket( fd );
+	if (fd >= 0) closesocket( fd );
 	fd = -1;
 	http_free( http_hdr );
 	http_hdr = NULL;
