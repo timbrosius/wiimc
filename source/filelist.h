@@ -160,6 +160,11 @@
 // the Pandora pages (tim46)
 #include "pv_antenna_png.h"
 #include "pv_badge_png.h"
+#include "pv_ready_png.h"
+#include "dialog_tall_png.h"
+#include "step_done_png.h"
+#include "step_now_png.h"
+#include "step_wait_png.h"
 #include "pv_dot_png.h"
 #include "pv_dot_big_png.h"
 #include "pv_corner_l_png.h"

@@ -101,6 +101,8 @@ bool NetworkIsReady(); // networkop.cpp
 // Tim's build: where the last request failed, in plain words ("" if it didn't).
 // There is no log to read on the Wii, so error prompts show this.
 static char http_stage[96] = "";
+// tim57: set while the user has cancelled a Pandora station that is starting: connection attempts stop at once
+extern "C" { volatile int http_cancel = 0; }
 static void Stage(const char *fmt, const char *a = "", int n = 0)
 {
 	snprintf(http_stage, sizeof(http_stage), fmt, a, n);
@@ -180,7 +182,7 @@ static s32 tcp_connect(char *host, const u16 port)
 	{
 		res = net_connect(s,(struct sockaddr*) &sa, sizeof (sa));
 		if(ticks_to_secs(gettime())-t1 > TCP_CONNECT_TIMEOUT) break; 
-		if(ExitRequested) break; // quitting: don't hold it up
+		if(ExitRequested || http_cancel) break; // quitting, or cancelled: don't hold it up
 		usleep(500);
 	} while(res != -EISCONN);
 
@@ -739,7 +741,14 @@ extern "C" int http_tls_open(const char *host)
  * data, or as soon as *abort becomes non-zero. http_last_error() says why it
  * stopped.
  ***************************************************************************/
+extern "C" int http_download_part_live(const char *url, FILE *f, u32 from, u32 *total, volatile int *abort, volatile u32 *liveHave, volatile u32 *liveTotal);
 extern "C" int http_download_part(const char *url, FILE *f, u32 from, u32 *total, volatile int *abort)
+{
+	return http_download_part_live(url, f, from, total, abort, NULL, NULL);
+}
+// tim57: the same, and while it runs *liveHave is how much of the file is on the card and *liveTotal its size
+// (either may be NULL), for a progress bar
+extern "C" int http_download_part_live(const char *url, FILE *f, u32 from, u32 *total, volatile int *abort, volatile u32 *liveHave, volatile u32 *liveTotal)
 {
 	char cur[1024];
 	snprintf(cur, sizeof(cur), "%s", url);
@@ -859,6 +868,8 @@ extern "C" int http_download_part(const char *url, FILE *f, u32 from, u32 *total
 			return -1;
 		}
 
+		if(liveTotal) *liveTotal = *total;
+		if(liveHave) *liveHave = from;
 		fseek(f, from, SEEK_SET);
 		const u32 bufSize = 32 * 1024;
 		u8 *buf = (u8 *)http_malloc(bufSize);
@@ -901,6 +912,7 @@ extern "C" int http_download_part(const char *url, FILE *f, u32 from, u32 *total
 				break;
 			}
 			got += r;
+			if(liveHave) *liveHave = got;
 			lastData = gettime();
 		}
 		http_free(buf);

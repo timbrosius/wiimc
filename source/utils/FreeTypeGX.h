@@ -83,6 +83,12 @@ typedef struct ftgxDataOffset_ ftgxDataOffset;
 #define FTGX_LOOK_BOLD			2
 #define FTGX_LOOKS				4
 
+// tim56: on a wide screen every letter of any look is placed to a quarter of a pixel: a letter
+// is drawn (and kept) once for each of the four places it can start at inside a pixel, and the
+// font's own spacing of letter pairs is used. Before, each letter started on a whole pixel and
+// the gaps between letters came out uneven. A 4:3 screen keeps the old way.
+#define FTGX_PLACES				4
+
 #define FTGX_NULL				0x0000
 #define FTGX_JUSTIFY_LEFT		0x0001
 #define FTGX_JUSTIFY_CENTER		0x0002
@@ -140,10 +146,11 @@ class FreeTypeGX {
 		FT_UInt ftPointSize;	/**< Requested size of the rendered font. */
 		bool ftKerningEnabled;	/**< Flag indicating the availability of font kerning data. */
 		uint8_t vertexIndex;	/**< Vertex format descriptor index. */
+		bool fine;				/**< Letters are placed to a quarter of a pixel (tim56). */
 		uint8_t look;			/**< FTGX_LOOK_* : how the letters are shaped. */
 		f32 texScale;			/**< Texels per layout unit, across, that these letters were made for (see video.h). */
 		uint32_t compatibilityMode;	/**< Compatibility mode for default tev operations and vertex descriptors. */
-		std::map<wchar_t, ftgxCharData> fontData; /**< Map which holds the glyph data structures for the corresponding characters. */
+		std::map<uint32_t, ftgxCharData> fontData; /**< Letters by code * FTGX_PLACES + place inside the pixel. */
 
 		static uint16_t adjustTextureWidth(uint16_t textureWidth);
 		static uint16_t adjustTextureHeight(uint16_t textureHeight);
@@ -152,7 +159,9 @@ class FreeTypeGX {
 		static int16_t getStyleOffsetHeight(ftgxDataOffset *offset, uint16_t format);
 
 		void unloadFont();
-		ftgxCharData *cacheGlyphData(wchar_t charCode);
+		ftgxCharData *cacheGlyphData(wchar_t charCode, int place = 0);
+		ftgxCharData *getGlyph(wchar_t charCode, int place = 0);
+		int pairSpace26(int left, int right);
 		uint16_t cacheGlyphDataComplete();
 		void loadGlyphData(FT_Bitmap *bmp, ftgxCharData *charData);
 

@@ -4,4 +4,6 @@
 
 void NetWatchStart(); // starts the watch thread (once); it works only while a Pandora song is loaded
 
+int NetWatchDownSecs(); // tim57: seconds the home router has not answered; 0 = it answers
+
 #endif

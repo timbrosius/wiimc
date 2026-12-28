@@ -60,6 +60,16 @@ static void LinkStatus(char *out, int size)
 		buf[0], buf[1], buf[2], buf[3], buf[4], buf[5], buf[6], buf[7], buf[8], buf[9], buf[10], buf[11]);
 }
 
+static volatile u32 watchDownAt = 0; // tim57: the second the router stopped answering; 0 = it answers
+int NetWatchDownSecs()
+{
+	u32 at = watchDownAt;
+	if(!at)
+		return 0;
+	int d = (int)(ticks_to_secs(gettime()) - at);
+	return d < 1 ? 1 : d;
+}
+
 static void Nap(int tenths)
 {
 	for(int i = 0; i < tenths && !ExitRequested; i++)
@@ -88,6 +98,7 @@ static void *WatchThread(void *arg)
 			wasActive = false;
 			fails = 0;
 			downSince = 0;
+			watchDownAt = 0;
 			notReadySince = 0;
 			continue;
 		}
@@ -141,6 +152,7 @@ static void *WatchThread(void *arg)
 			}
 			fails = 0;
 			downSince = 0;
+			watchDownAt = 0;
 			lastRestart = 0;
 			restarts = 0;
 		}
@@ -152,6 +164,7 @@ static void *WatchThread(void *arg)
 			if(fails == 2)
 			{
 				downSince = firstFail;
+				watchDownAt = (u32)ticks_to_secs(firstFail);
 				LinkStatus(link, sizeof(link));
 				StreamLogNote("link watch: the router has stopped answering (%s); Wii link status %s", why, link);
 			}

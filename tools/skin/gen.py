@@ -285,6 +285,13 @@ add('pv_corner_r', 28, 28, '<path d="M28 28A28 28 0 0 0 0 0v28z" fill="#0A1768"/
 # w_<name>.png, padded on the right with clear columns to a multiple of 4 (textures need
 # that), and WiiMC draws them texel for pixel.
 # =====================================================================================
+# ---- tim57: the box that shows a Pandora station starting, and the tick on stations that start at once
+add('dialog_tall', 556, 300, '<rect x="10" y="12" width="536" height="278" rx="18" fill="#000" opacity="0.22" filter="url(#s)"/><rect x="8" y="6" width="540" height="282" rx="16" fill="#fff" stroke="%s" stroke-width="1.5"/>' % OL)
+add('step_done', 24, 24, '<circle cx="12" cy="12" r="11" fill="%s"/><path d="M6.500 12.500l3.700 3.700L17.500 8.500" fill="none" stroke="#fff" stroke-width="2.600" stroke-linecap="round" stroke-linejoin="round"/>' % BLUE)
+add('step_now', 24, 24, '<circle cx="12" cy="12" r="9.500" fill="#fff" stroke="%s" stroke-width="3"/><circle cx="12" cy="12" r="4" fill="%s"/>' % (BLUE, BLUE))
+add('step_wait', 24, 24, '<circle cx="12" cy="12" r="9.500" fill="#fff" stroke="#C4CAD1" stroke-width="3"/>')
+add('pv_ready', 28, 28, '<circle cx="14" cy="14" r="13" fill="#fff"/><path d="M8 14.500l4.200 4.200L20.500 10" fill="none" stroke="%s" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>' % PB)
+
 import math
 SX = 27 / 32.0
 WIDE = OUT.rstrip('/') + '_w'

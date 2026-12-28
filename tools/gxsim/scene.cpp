@@ -10,6 +10,7 @@
 #include "pandoraview.h"
 #undef private
 #include "settings.h"
+#include "startbox.h"
 SWiiSettings WiiSettings; bool artSaverFullRes = false, bannerSSactive = false;
 const char *gettext(const char *m) { return m; }
 extern "C" { void sim_clear(float, float, float); void sim_save(const char *); extern float simRight, simBottom; extern int simW; }
@@ -31,7 +32,7 @@ char *_mem2_strdup(const char *s, const int, const char *, int) { return strdup(
 // ---- pandoraui stand-ins (as in the tim46 simulator)
 static const char*N[]={"Enya Radio","Cannons + more","Classical Christmas Radio","Calm Meditation Radio","Christmas Canon (2003 Version) Radio","Faouzia + more","Dua Lipa Radio","AURORA + more","Medieval Tavern Radio","Ace Of Base Radio","Shuffle","\xC3\x89""dith Piaf Radio","Blackmore's Night Radio","Eiv\xC3\xB8r Radio","A-Ha Radio","Barenaked Ladies + more","BLACKPINK Radio"};
 extern "C"{int nst=17;
-int PandoraTiles(PandoraTile*o,int m){int n=nst<m?nst:m;for(int i=0;i<n;i++){memset(&o[i],0,sizeof o[i]);sprintf(o[i].token,"T%d",i);strcpy(o[i].name,N[i%17]);o[i].last=i<13?i:0;o[i].shuffle=i==10;}return n;}
+int PandoraTiles(PandoraTile*o,int m){int n=nst<m?nst:m;for(int i=0;i<n;i++){memset(&o[i],0,sizeof o[i]);sprintf(o[i].token,"T%d",i);strcpy(o[i].name,N[i%17]);o[i].last=i<13?i:0;o[i].shuffle=i==10;o[i].ready=getenv("READY")&&(i<2||i==3||i==4||i==5||i==8);}return n;}
 void PandoraWhen(double l,char*o,int s){static const char*W[]={"2 days ago","Today","","Yesterday","2 days ago","5 days ago","9 days ago","10 days ago","11 days ago","13 days ago","","2 months ago","1 year ago"};snprintf(o,s,"%s",l>=0&&l<13?W[(int)l]:"");}
 int artv=1;int PandoraArtFile(const char*t,char*o,int s){int i=atoi(t+1);if(i%8==5)return 0;snprintf(o,s,"/tmp/pvart/%d.jpg",i%9);return artv;}
 void PandoraArtShow(int,bool){}
@@ -42,6 +43,8 @@ bool PandoraPrevious(PandoraSong*o,char*c,int s){memset(o,0,sizeof*o);strcpy(o->
 int simFrame = 0; static std::vector<short> pcm;
 extern "C" int wiiVisGetSamples(short *m, int n, int *rate) { *rate = 48000; size_t at = (size_t)simFrame * 800 * 2; if (at + n*2 > pcm.size()) return 0;
 	for (int i = 0; i < n; i++) m[i] = (pcm[at + 2*i] + pcm[at + 2*i + 1]) / 2; return n; }
+// tim57: the state of a station start that the box is to show
+static PandoraStartInfo simStart; void PandoraStartStatus(PandoraStartInfo *o) { *o = simStart; }
 static GuiWindow *root;
 static std::vector<GuiElement *> all;
 static GuiImage *Img(const u8 *png, int x, int y, GuiElement *parent = NULL, int ah = ALIGN_LEFT, int av = ALIGN_TOP)
@@ -170,6 +173,16 @@ static void dPill(int x, int y) { GuiImage *s = Img(pill_one_png, x, y); Txt("Sc
 static void dRow(int x, int y) { GuiImage *l = Img(row_left_png, x, y); GuiImage *m = Img(row_mid_png, x + 20, y); m->SetTile(2); Img(row_right_png, x + 52, y); Txt("Abc", 17, T, 6, 0, l, ALIGN_LEFT, ALIGN_MIDDLE); DrawAll(); }
 static void dCentre(int x, int y) { GuiImage *b = Img(round_png, x, y); Img(actionbar_pause_png, 0, 0, b, ALIGN_CENTRE, ALIGN_MIDDLE); Txt("OK", 15, T, 0, 0, b, ALIGN_CENTRE, ALIGN_MIDDLE); DrawAll(); }
 
+// tim57: the box for a station that is starting, over the stations page, as menu.cpp puts it up
+static void StartBox(GuiPandoraView &v, const char *file, int phase, int kept, int secs, int listSecs, unsigned have, unsigned total, float rate, int quiet, int linkDown, int cancelling)
+{
+	memset(&simStart, 0, sizeof simStart); strcpy(simStart.name, "Blackmore's Night Radio"); simStart.phase = phase; simStart.kept = kept; simStart.secs = secs; simStart.listSecs = listSecs;
+	simStart.have = have; simStart.total = total; simStart.rate = rate; simStart.quiet = quiet; simStart.linkDown = linkDown; simStart.cancelling = cancelling; simStart.tries = 1;
+	sim_clear(0, 0, 0); Blue(v, "Pandora", "Blackmore's Night Radio");
+	GuiStartBox box; box.SetParent(root); box.SetAlignment(ALIGN_CENTRE, ALIGN_MIDDLE); box.SetPosition(0, -12); box.Draw();
+	if (box.CanCancel()) { GuiImage *b = Img(button_png, 0, STARTBOX_BUTTON_Y, &box, ALIGN_CENTRE, ALIGN_TOP); Txt("Cancel", 18, T, 0, 0, b, ALIGN_CENTRE, ALIGN_MIDDLE); DrawAll(); }
+	sim_save(file);
+}
 int main(int argc, char **argv)
 {
 	std::string out = argc > 1 ? argv[1] : ".";
@@ -190,6 +203,14 @@ int main(int argc, char **argv)
 	PandoraSong s; memset(&s, 0, sizeof s); strcpy(s.trackToken, "cur"); strcpy(s.title, "Gruber / Orch. Batchelar: Douce nuit"); strcpy(s.artist, "Roberto Alagna");
 	v.SetSong(&s); char n[128]; v.SelectedName(n);
 	sim_clear(0, 0, 0); Blue(v, "Pandora", n); sim_save((out + "/stations.ppm").c_str());
+	if (getenv("READY")) { // tim57: the box in its states
+		StartBox(v, (out + "/start1.ppm").c_str(), PANDORA_START_SONGS, 0, 2, -1, 0, 0, 0, 0, 0, 0);
+		StartBox(v, (out + "/start2.ppm").c_str(), PANDORA_START_DOWNLOAD, 0, 4, 3, 1468006, 2411725, 157000, 0, 0, 0);
+		StartBox(v, (out + "/start3.ppm").c_str(), PANDORA_START_DOWNLOAD, 0, 31, 3, 733000, 2411725, 0, 22, 19, 0);
+		StartBox(v, (out + "/start4.ppm").c_str(), PANDORA_START_STOPPING, 9, 0, -1, 0, 0, 0, 0, 0, 0);
+		StartBox(v, (out + "/start5.ppm").c_str(), PANDORA_START_DOWNLOAD, 0, 70, 3, 600000, 5200000, 26000, 0, 0, 0);
+		StartBox(v, (out + "/start6.ppm").c_str(), PANDORA_START_SONGS, 0, 14, -1, 0, 0, 0, 0, 0, 1);
+	}
 	v.SetMode(PV_PLAYING); sim_clear(0, 0, 0); Blue(v, "Classical Christmas Radio", "Pandora"); sim_save((out + "/song.ppm").c_str());
 	if (getenv("PCM")) { // the song page and the bar over some seconds of a real song
 		FILE *f = fopen(getenv("PCM"), "rb"); fseek(f, 0, SEEK_END); pcm.resize(ftell(f)/2); rewind(f); fread(&pcm[0], 2, pcm.size(), f); fclose(f);
