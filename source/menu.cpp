@@ -9478,6 +9478,16 @@ static void MenuHome()
 	{
 		usleep(THREAD_SLEEP);
 
+		// tim55: the tile picked out to begin with (by no controller: channel -1) stayed lit when
+		// the pointer went to another one
+		int pointed = -1;
+		for(int i = 0; i < 6; i++)
+			if(tile[i]->GetState() == STATE_SELECTED && tile[i]->GetStateChan() >= 0)
+				pointed = i;
+		for(int i = 0; i < 6 && pointed >= 0; i++)
+			if(i != pointed && tile[i]->GetState() == STATE_SELECTED && tile[i]->GetStateChan() < 0)
+				tile[i]->ResetState();
+
 		for(int i = 0; i < 6; i++)
 		{
 			if(tile[i]->GetState() != STATE_CLICKED)
