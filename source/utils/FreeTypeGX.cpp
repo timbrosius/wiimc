@@ -376,6 +376,8 @@ ftgxCharData *FreeTypeGX::cacheGlyphData(wchar_t charCode, int place)
 			FT_Outline_EmboldenXY(&ftSlot->outline, bx, by);
 			advance += bx;
 		}
+		else if(loaded && this->fine && !this->look && ftSlot->format == FT_GLYPH_FORMAT_OUTLINE)
+			FT_Outline_EmboldenXY(&ftSlot->outline, 10, 0); // the interface's text a touch bolder (a sixth of a pixel; Tim's choice): its strokes no longer sit on whole pixels
 		if(loaded && place && ftSlot->format == FT_GLYPH_FORMAT_OUTLINE)
 			FT_Outline_Translate(&ftSlot->outline, place * (64 / FTGX_PLACES), 0);
 		if(loaded)
