@@ -30,7 +30,9 @@ extern bool want3DS;
 
 void ShowAction (const char *msg, UpdateCallback c);
 
-static int netHalt = 0;
+static volatile int netHalt = 0;
+static volatile bool netTrying = false; // tim61: the network thread is starting the network just now
+static u64 netTrySince = 0;
 static bool networkInit = false;
 static bool networkShareInit[MAX_SHARES] = { false, false, false, false, false };
 static bool ftpInit[MAX_SHARES] = { false, false, false, false, false };
@@ -87,6 +89,8 @@ static void * netcb (void *arg)
 	while(netHalt != 2)
 	{
 		retry = 5;
+		netTrySince = gettime();
+		netTrying = true;
 		
 		while (retry > 0 && netHalt != 2)
 		{
@@ -127,6 +131,9 @@ static void * netcb (void *arg)
 				usleep(200000);
 				res = net_get_status();
 				wait--;
+				if(wait == 425) // tim61: so that a start that never ends leaves a trace when WiiMC is left before 100 s
+					StreamLogNote("network start: no result after %d s; still waiting for the Wii's system software",
+						(int)diff_sec(tryStart, gettime()));
 			}
 
 			if (res == 0)
@@ -169,10 +176,17 @@ static void * netcb (void *arg)
 
 		if(netHalt != 2)
 		{
+			netTrying = false;
 			LWP_SuspendThread(networkthread);
 			usleep(100);
 		}
 	}
+
+	// tim61: WiiMC is closing: take back a start that is still going on. This does not come back
+	// when the Wii's system software never answers (NetworkStopStarting only waits a while)
+	if(ExitRequested && !networkInit)
+		net_deinit();
+	netTrying = false;
 	
 	return NULL;
 }
@@ -184,6 +198,9 @@ static void * netcb (void *arg)
  ***************************************************************************/
 void StartNetworkThread()
 {
+	if(ExitRequested) // tim61: not again while closing
+		return;
+
 	netHalt = 0;
 
 	if(networkthread == LWP_THREAD_NULL)
@@ -245,6 +262,26 @@ bool NetworkIsReady()
 	return networkInit;
 }
 
+// tim61: how long the network has been starting (s), -1 when it isn't
+int NetworkStarting()
+{
+	return netTrying ? (int)diff_sec(netTrySince, gettime()) : -1;
+}
+
+// tim61: for closing WiiMC (ExitRequested is set). Going back to the Homebrew Channel while the
+// Wii's system software was still starting the network ended in a black screen (Dec 4 and Dec 28).
+// True: nothing is pending (any more). False: it doesn't answer, and only a restart of the Wii helps.
+bool NetworkStopStarting()
+{
+	if(!netTrying)
+		return true;
+	netHalt = 2;
+	for(int i = 0; i < 60 && netTrying; i++) // 3 s
+		usleep(50 * 1000);
+	return !netTrying;
+}
+
+#define NET_WAIT_MAX 45 // s; it takes 4 to 13 s when all is well
 static bool cancelNetworkInit = false;
 
 static void networkInitCallback(void *ptr)
@@ -265,6 +302,8 @@ bool InitializeNetwork(bool silent)
 
 	ShowAction("Initializing network...", networkInitCallback);
 	cancelNetworkInit = false;
+	u64 since = gettime();
+	bool tooLong = false;
 
 	while(!networkInit)
 	{
@@ -272,16 +311,28 @@ bool InitializeNetwork(bool silent)
 
 		// Tim's build: also stop waiting when the app is exiting (Home pressed);
 		// this loop used to keep the app alive behind a black screen
-		while (!LWP_ThreadIsSuspended(networkthread) && !cancelNetworkInit && !ExitRequested)
+		while (!LWP_ThreadIsSuspended(networkthread) && !cancelNetworkInit && !ExitRequested && !tooLong)
+		{
 			usleep(50 * 1000);
+			if(!silent && diff_sec(since, gettime()) >= NET_WAIT_MAX)
+				tooLong = true; // tim61: it waited here for ever
+		}
 
 		StopNetworkThread();
 
-		if(silent || cancelNetworkInit || ExitRequested)
+		if(silent || cancelNetworkInit || ExitRequested || tooLong)
 			break;
 	}
 
 	CancelAction();
+
+	if(!networkInit && !silent && !ExitRequested)
+	{
+		StreamLogNote("waiting for the Wii's network: %s after %d s", cancelNetworkInit ? "cancelled" : "given up",
+			(int)diff_sec(since, gettime()));
+		if(!cancelNetworkInit)
+			ErrorPrompt("The Wii's network isn't starting. Turn the Wii off and on again, then try once more.");
+	}
 
 	return networkInit;
 }

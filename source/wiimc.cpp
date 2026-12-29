@@ -121,6 +121,31 @@ void CheckSleepTimer()
 	}
 }
 
+static void EndWii() // tim61: the Wii is off or starts again, whatever else is stuck
+{
+	if(ShutdownRequested || WiiSettings.exitAction == EXIT_POWEROFF)
+		STM_ShutdownToStandby();
+	else
+		STM_RebootSystem();
+	while(1)
+		sleep(1);
+}
+
+// tim61: with a network start still pending in the Wii's system software, the Homebrew Channel (or the
+// Wii Menu) never came up: black screen. A restart of the Wii also clears the network, so do that.
+static void EndWiiIfNetworkStuck()
+{
+	if(!NetworkStopStarting())
+		EndWii();
+}
+
+static void *lastthread(void *arg) // tim61: when even the exit thread below got stuck
+{
+	sleep(14);
+	EndWii();
+	return NULL;
+}
+
 void *exitthread(void *arg)
 {
 	sleep(6);
@@ -129,6 +154,7 @@ void *exitthread(void *arg)
 	AUDIO_RegisterDMACallback(NULL);
 
 	SaveLogToSD();
+	EndWiiIfNetworkStuck();
 
 	if(ShutdownRequested || WiiSettings.exitAction == EXIT_POWEROFF)
 		SYS_ResetSystem(SYS_POWEROFF, 0, 0);
@@ -142,7 +168,12 @@ void *exitthread(void *arg)
 void ActivateExitThread()
 {
 	if(ethread == LWP_THREAD_NULL)
+	{
 		LWP_CreateThread (&ethread, exitthread, NULL, exitstack, EXIT_STACKSIZE, 40);
+		static lwp_t last = LWP_THREAD_NULL;
+		static u8 laststack[4*1024] ATTRIBUTE_ALIGN (32);
+		LWP_CreateThread (&last, lastthread, NULL, laststack, sizeof(laststack), 90);
+	}
 }
 
 static void ShutdownCB()
@@ -1323,6 +1354,7 @@ int main(int argc, char *argv[])
 	AUDIO_RegisterDMACallback(NULL);
 
 	SaveLogToSD();
+	EndWiiIfNetworkStuck();
 
 	if(ShutdownRequested || WiiSettings.exitAction == EXIT_POWEROFF)
 		SYS_ResetSystem(SYS_POWEROFF, 0, 0);

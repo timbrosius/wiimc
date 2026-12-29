@@ -1876,6 +1876,8 @@ static void *GuiThread (void *arg)
 			// Tim's build: start the exit watchdog first, so nothing below (or a menu
 			// that is busy waiting) can leave the app stuck behind a black screen
 			ActivateExitThread();
+			if(NetworkStarting() >= 0) // tim61
+				StreamLogNote("closing WiiMC while the Wii's network is still starting (%d s)", NetworkStarting());
 
 			if(screensaverThreadHalt && vmode->fbWidth == 720) {
 				// tim49: no fade on the 720 screen (this one draws a single 640 picture)

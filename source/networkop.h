@@ -34,6 +34,8 @@ void NetworkRestart(); // Tim's build: shut the network down and start it again
 bool NetworkThreadIdle(); // tim43: the network thread has stopped trying (suspended)
 bool InitializeNetwork(bool silent);
 bool NetworkIsReady(); // Tim's build
+int NetworkStarting(); // tim61: seconds it has been starting; -1: it isn't
+bool NetworkStopStarting(); // tim61: closing WiiMC; false when the start can't be stopped
 bool ConnectShare (int num, bool silent);
 void CloseShare(int num);
 void ReconnectShare(int num, bool silent);
