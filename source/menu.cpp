@@ -4106,6 +4106,22 @@ static bool StartPandoraStation(const char *token, const char *name)
 	// (was "Starting Pandora station..." and a turning circle)
 	PandoraStartBegin(token, name);
 	ShowStationStart();
+	// tim66: the music goes on until the new station's first song is on the card
+	if(wiiAudioOnly() && !PandoraFetchFirst(token, name))
+	{
+		bool given = PandoraStartCancelled();
+		static char why[256];
+		snprintf(why, sizeof(why), "%s", PandoraStartProblem());
+		CancelAction();
+		PandoraStartEnd();
+		mainWindow->Remove(disabled);
+		mainWindow->SetState(STATE_DEFAULT);
+		stationStartCancelled = true; // (nothing has changed: nothing to load)
+		StreamLogNote("station change: %s; the music was not touched", given ? "cancelled by the user" : "failed");
+		if(!given)
+			ErrorPrompt(why);
+		return false;
+	}
 	// tim45: Dec 16, switching straight from Classical Christmas Radio to Eivor Radio
 	// (songs on the card for it) left the old song playing to its end and the
 	// screen not answering. The song that is playing is now stopped before the new
@@ -5525,6 +5541,7 @@ static void MenuPandora()
 	static PandoraSong ps;   // (large: not on the stack)
 	static char station[64], name[128];
 	char title[128] = "";
+	int said = 0; // (tim66) the round of signing in that the opening screen has told of
 
 	if(PandoraListState(NULL, 0) != PANDORA_LIST_READY)
 	{
@@ -5581,7 +5598,16 @@ static void MenuPandora()
 				continue;
 			}
 			if(st != PANDORA_LIST_READY)
+			{
+				// tim66: the connection broke and it is trying again by itself
+				if(PandoraListTry() > said)
+				{
+					said = PandoraListTry();
+					if(said > 1)
+						view->SetOpeningText("The connection dropped. Trying again");
+				}
 				continue;
+			}
 
 			seen = PandoraListVersion();
 			SuspendGui();
