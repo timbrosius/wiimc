@@ -821,7 +821,7 @@ void ScreenWatchCheck()
 {
 	static u64 reported = 0;
 	u64 t = guiTick;
-	if(!t || ExitRequested)
+	if(!t || ExitRequested || menuMode == 1) // (1: a video is playing; the menus' screen is off)
 		return;
 	u32 secs = diff_sec(t, gettime());
 	if(secs < 15)
@@ -4761,6 +4761,7 @@ static void MenuBrowse(int menu)
 							fileBrowser->SetState(STATE_DISABLED);
 							strcpy(browser.dir, YOUTUBE_FOLDER "/");
 							BrowserChangeFolder(false);
+							BrowseTitle(menu, true); // the heading says what was searched for
 							fileBrowser->ResetState();
 						}
 						continue;

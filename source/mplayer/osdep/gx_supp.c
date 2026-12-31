@@ -460,8 +460,11 @@ void GX_ConfigTextureYUV(u16 width, u16 height, u16 chroma_width, u16 chroma_hei
 	Yheight =  (height+3)&~3;
 	UVheight = (chroma_height+3)&~3;
 
-	f32 YtexcoordS = (double)width / (double)Ywidth;
-	f32 UVtexcoordS = (double)chroma_width / (double)UVwidth;
+	// yt9: on widths that are not a multiple of 16 (YouTube: 426, 854) the last columns showed as a
+	// green line at the right (Tim, Dec 30). They are left out: 6 columns, a little over 1% or less.
+	int cut = (width & 15) && width > 160 && chroma_width * 2 == width ? 6 : 0;
+	f32 YtexcoordS = (double)(width - cut) / (double)Ywidth;
+	f32 UVtexcoordS = (double)(chroma_width - cut / 2) / (double)UVwidth;
 
 	f32 YtexcoordT = (double)height / (double)Yheight;
 	f32 UVtexcoordT = (double)chroma_height / (double)UVheight;
@@ -715,8 +718,10 @@ void GX_StartYUV(u16 width, u16 height, u16 haspect, u16 vaspect)
     memset(Vtexture, 0x80, 1024*(MAX_HEIGHT/2));	
 
 	// center, to correct difference between pitch and real width
-	video_diffx = (w - width)/2.0;
-	video_diffy = (h - height)/2.0;
+	// yt9: not needed: the texture coordinates (GX_ConfigTextureYUV) already leave the extra columns
+	// and rows out, and this pushed such pictures to the right by up to 7 units
+	video_diffx = 0;
+	video_diffy = 0;
 	video_haspect = haspect;
 	video_vaspect = vaspect;
 	// for subtitles

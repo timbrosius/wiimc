@@ -101,6 +101,7 @@ static int lavc_param_lowres=0;
 static char *lavc_param_lowres_str=NULL;
 static char *lavc_param_skip_loop_filter_str = NULL;
 volatile int wii_skip_loop = -1; // tim60: Settings > Videos > Skip Deblocking Filter, also for the video that is open
+volatile int wii_film_relief = 0; // yt9: a YouTube video is behind (mplayer.c): 1 = no deblocking of pictures no other is built on, 2 = of none
 static char *lavc_param_skip_idct_str = NULL;
 static char *lavc_param_skip_frame_str = NULL;
 static int lavc_param_threads=1;
@@ -798,7 +799,8 @@ static mp_image_t *decode(sh_video_t *sh, void *data, int len, int flags){
         ctx->palette_sent = 1;
     }
     if (wii_skip_loop >= 0)
-        avctx->skip_loop_filter = wii_skip_loop ? AVDISCARD_ALL : AVDISCARD_DEFAULT;
+        avctx->skip_loop_filter = wii_skip_loop ? AVDISCARD_ALL : wii_film_relief > 1 ? AVDISCARD_ALL :
+            wii_film_relief ? AVDISCARD_NONREF : AVDISCARD_DEFAULT;
     ret = avcodec_decode_video2(avctx, pic, &got_picture, &pkt);
     pkt.data = NULL;
     pkt.size = 0;

@@ -41,6 +41,7 @@ int YouTubeStreamRead(unsigned int pos, unsigned char *buf, int len); // > 0, or
 int YouTubeStreamHas(unsigned int pos);       // 0: reading there would wait
 int YouTubeStreamPart();                      // percent of the piece being waited for
 void YouTubeStreamClose();
+void YouTubePlayed(int height, int frames, int late); // a YouTube video has ended: how it went
 
 #ifdef __cplusplus
 }

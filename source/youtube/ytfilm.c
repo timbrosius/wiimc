@@ -65,7 +65,7 @@ struct YtFilm
 	int outLen; FILE *of; u32_ ofLen;
 	// where the current request stands
 	Track *rt; u32_ rFrom, rLeft; int rOpen;
-	u32_ netBytes, netMs; volatile u32_ speed;
+	u32_ netBytes, netMs, sumBytes, sumMs, allBytes, allMs; volatile u32_ speed; volatile int sure;
 
 	// the player's side
 	FILE *rf; int rfSlot; u32_ rfPos;
@@ -150,10 +150,17 @@ static int Get(YtFilm *f, u8_ *buf, u32_ len, int building)
 		buf += r; len -= r; f->rFrom += r; f->rLeft -= r; f->netBytes += r;
 		if(f->netMs > 3000 || f->netBytes > 512*1024)
 		{
-			u32_ s = (u32_)((u64_)f->netBytes * 1000 / (f->netMs ? f->netMs : 1));
-			f->speed = f->speed ? (f->speed + s) / 2 : s;
+			// yt9: all bytes over all the time, the older ones counting less and less. Before, one
+			// slow answer at the start (3 s for a few kB) stood for the whole connection.
+			f->sumBytes += f->netBytes; f->sumMs += f->netMs;
+			f->allBytes += f->netBytes; f->allMs += f->netMs;
+			f->speed = (u32_)((u64_)f->sumBytes * 1000 / (f->sumMs ? f->sumMs : 1));
+			if(!f->speed) f->speed = 1;
+			if(f->sumMs > 8000 || f->sumBytes > 8*1024*1024) { f->sumBytes /= 2; f->sumMs /= 2; }
+			if(f->allBytes >= 384*1024 || f->allMs >= 10000) f->sure = 1;
 			f->netBytes = f->netMs = 0;
 		}
+		if(f->host.pace) f->host.pace(r);
 	}
 	return 0;
 }
@@ -656,6 +663,7 @@ void YtFilmWork(YtFilm *f)
 unsigned int YtFilmSize(YtFilm *f) { return f->total; }
 int YtFilmSeconds(YtFilm *f) { Piece *l = &f->v.piece[f->v.n - 1]; return (l->t + l->dur) / 1000; }
 unsigned int YtFilmSpeed(YtFilm *f) { return f->speed; }
+int YtFilmSpeedSure(YtFilm *f) { return f->sure; }
 unsigned int YtFilmNeeds(YtFilm *f) { int s = YtFilmSeconds(f); return (u32_)(((u64_)f->v.src.size + f->a.src.size) / (s ? s : 1)); }
 const char *YtFilmError(YtFilm *f) { return f->err; }
 int YtFilmReady(YtFilm *f)

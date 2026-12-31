@@ -52,6 +52,7 @@ static volatile int stopNow = 0;           // give up the job; also ends the vid
 static volatile int state = YOUTUBE_FAILED;
 static volatile bool playerOpen = false;
 static volatile bool broke = false;        // the video stopped because of an error
+static volatile unsigned changeSpeed = 0;
 static volatile int pick = 0, pickNext = -1; // which of video.video[]; the one to change to
 
 static char wantId[24] = "", words[128] = "", heading[160] = "";
@@ -63,6 +64,13 @@ static YtFilm *film = NULL;
 static YtNet net;
 static unsigned lastSpeed = 0;             // bytes a second, from the video before
 static u64 noteTime = 0;
+static bool heavy = false;                 // yt9: 480 lines came out late on this Wii: up to 360 from now on
+
+// yt9: the player's side (mplayer.c, cache2.c)
+extern "C" {
+extern volatile int wii_late_frames, wii_late_worst; // pictures over 0.1 s behind the sound; the worst, in ms, since last read
+int wii_cache_ahead_kb(void);
+}
 static bool settingsRead = false;
 
 /****************************************************************************
@@ -81,12 +89,13 @@ static void Tick() // from whatever the thread is doing
 	if(film && playerOpen && diff_sec(noteTime, gettime()) >= 60)
 	{
 		noteTime = gettime();
-		int ready = YtFilmReady(film);
-		if(ready >= 99999)
-			StreamLogNote("YouTube: the rest of the video is on the card");
-		else
-			StreamLogNote("YouTube: %d s ready ahead of the player's buffer, connection %u kB/s, video needs %u kB/s, %u connections made",
-				ready, YtFilmSpeed(film) / 1024, YtFilmNeeds(film) / 1024, net.opened);
+		int ready = YtFilmReady(film), worst = wii_late_worst;
+		wii_late_worst = 0;
+		char on[40];
+		if(ready >= 99999) snprintf(on, sizeof(on), "the rest of the video");
+		else snprintf(on, sizeof(on), "%d s more", ready);
+		StreamLogNote("YouTube: player's buffer %d kB, %s on the card; connection %u kB/s, video needs %u kB/s, %u connections made; picture at most %d ms late, %d pictures late so far",
+			wii_cache_ahead_kb(), on, YtFilmSpeed(film) / 1024, YtFilmNeeds(film) / 1024, net.opened, worst, wii_late_frames);
 	}
 }
 
@@ -126,6 +135,32 @@ static int Read(void *ctx, unsigned char *buf, int len)
 	int r = YtNetRead(&net, buf, len);
 	if(r > 0) askNote[0] = 0;
 	return r;
+}
+
+// yt9: while a video plays, the download goes no faster than it has to. Decrypting it, joining it and
+// writing it to the card at full speed takes the Wii's time (and its memory's) from the picture.
+static void Pace(int bytes)
+{
+	static u64 since = 0;
+	static u32 got = 0;
+	if(!playerOpen || !film)
+	{
+		since = 0;
+		return;
+	}
+	u64 now = gettime();
+	if(!since || diff_msec(since, now) > 4000) { since = now; got = 0; }
+	got += bytes;
+	u32 rate = YtFilmNeeds(film);
+	rate = YtFilmReady(film) < 30 ? rate * 3 : rate + rate / 2;
+	if(rate < 48*1024) rate = 48*1024;
+	int early = (int)((u64)got * 1000 / rate) - (int)diff_msec(since, now);
+	while(early > 20 && !stopNow)
+	{
+		int ms = early > 100 ? 100 : early;
+		Sleep(ms);
+		early -= ms;
+	}
 }
 static void ClusterLock(void *ctx, int on) { if(on) LWP_MutexLock(clusterLock); else LWP_MutexUnlock(clusterLock); }
 static void Note(const char *text) { StreamLogNote("%s", text); }
@@ -211,7 +246,7 @@ static int Fits(unsigned speed)
 	int i, last = video.qualities - 1;
 	while(last > 0 && video.height[last] < 200 && video.height[last] < video.height[last-1]) last--;
 	for(i = 0; i < last; i++)
-		if(speed >= Needs(i) / 10 * 12)
+		if((!heavy || video.height[i] <= 360) && speed >= Needs(i) / 10 * 12)
 			break;
 	return i;
 }
@@ -255,12 +290,12 @@ static void DoVideo()
 		if(!stopNow) state = YOUTUBE_FAILED;
 		return;
 	}
-	pick = lastSpeed ? Fits(lastSpeed) : 0;
+	pick = Fits(lastSpeed ? lastSpeed : 0x7fffffff);
 	pickNext = -1;
 	StreamLogNote("YouTube: \"%s\" (%s), %d:%02d, %d versions; address after %d ms", video.title, video.id,
 		video.seconds / 60, video.seconds % 60, video.qualities, (int)diff_msec(t0, gettime()));
 
-	YtHost host = { NULL, Ask, Read, Sleep, Now, ClusterLock, Refresh, Note, &stopNow };
+	YtHost host = { NULL, Ask, Read, Sleep, Now, ClusterLock, Refresh, Note, Pace, &stopNow };
 	YtNetInit(&net, &sockets, &stopNow);
 	while(!stopNow)
 	{
@@ -300,7 +335,7 @@ static void DoVideo()
 			// what is on the card already can still be watched
 			while(playerOpen && !stopNow) Sleep(50);
 		}
-		if(YtFilmSpeed(f)) lastSpeed = YtFilmSpeed(f);
+		if(YtFilmSpeed(f) && YtFilmSpeedSure(f)) lastSpeed = YtFilmSpeed(f);
 		while(playerOpen) usleep(20 * 1000); // the player is still reading
 		LWP_MutexLock(filmLock);
 		film = NULL;
@@ -308,7 +343,7 @@ static void DoVideo()
 		YtFilmFree(f);
 		if(pickNext < 0 || state == YOUTUBE_FAILED)
 			break;
-		StreamLogNote("YouTube: the connection gives %u kB/s; changing to %d lines", lastSpeed / 1024, video.height[pickNext]);
+		StreamLogNote("YouTube: the connection gives %u kB/s; changing to %d lines", changeSpeed / 1024, video.height[pickNext]);
 		pick = pickNext;
 		pickNext = -1;
 	}
@@ -395,8 +430,9 @@ int YouTubeLook(int *percent)
 	{
 		int ready = YtFilmReady(film), goal = START_SECONDS;
 		unsigned speed = YtFilmSpeed(film), needs = YtFilmNeeds(film);
-		if(speed && speed < needs / 10 * 11 && Fits(speed) > pick)
+		if(speed && YtFilmSpeedSure(film) && speed < needs / 10 * 11 && Fits(speed) > pick)
 		{
+			changeSpeed = speed;
 			pickNext = Fits(speed); // a smaller version
 			YtFilmStop(film);
 		}
@@ -499,6 +535,17 @@ int YouTubeStreamRead(unsigned int pos, unsigned char *buf, int len)
 
 int YouTubeStreamHas(unsigned int pos) { return playerOpen ? YtFilmHas(film, pos) : 1; }
 int YouTubeStreamPart() { return playerOpen ? YtFilmPart(film) : 0; }
+
+// yt9: from mplayer.c when a video ends. Too many late pictures at 480 lines: smaller from now on
+// (until WiiMC is closed)
+void YouTubePlayed(int height, int frames, int late)
+{
+	if(height > 360 && frames > 600 && late > frames / 25 && !heavy)
+	{
+		heavy = true;
+		StreamLogNote("YouTube: %d of %d pictures were late at %d lines; the next videos use 360", late, frames, height);
+	}
+}
 
 void YouTubeStreamClose()
 {

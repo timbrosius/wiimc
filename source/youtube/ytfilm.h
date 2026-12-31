@@ -44,6 +44,7 @@ typedef struct
 	void (*lock)(void *ctx, int on);
 	int (*refresh)(void *ctx, YtSource *v, YtSource *a); // new addresses for the same files; 0 ok
 	void (*note)(const char *text);
+	void (*pace)(int bytes); // may be NULL. Called after bytes came in; waits there when it goes too fast (yt9)
 	volatile int *stop;                                                          // may be NULL; not 0: as YtFilmStop
 } YtHost;
 
@@ -63,6 +64,7 @@ int YtFilmHas(YtFilm *f, unsigned int pos); // 0 when YtFilmRead would wait ther
 int YtFilmReady(YtFilm *f);                 // seconds in a row ready on the card, from where the player reads
 int YtFilmPart(YtFilm *f);                  // percent of the next piece after those
 unsigned int YtFilmSpeed(YtFilm *f);        // bytes a second, lately; 0 = not known yet
+int YtFilmSpeedSure(YtFilm *f);             // 1: measured over enough data to choose by (yt9)
 unsigned int YtFilmNeeds(YtFilm *f);        // bytes a second the film uses on average
 const char *YtFilmError(YtFilm *f);         // "" while all is well
 

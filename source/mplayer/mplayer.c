@@ -1984,6 +1984,36 @@ static void note_drop(int in_a_row)
 	}
 }
 
+// yt9: how far the picture is behind the sound. For the log, and for YouTube videos, which are
+// decoded while the rest is still being downloaded: when one falls behind, deblocking is left out,
+// first (0.06 s) only for pictures no other picture is built on, then (0.12 s) for all, until it has
+// kept up for 2 s.
+volatile int wii_late_frames = 0, wii_late_worst = 0;
+static int late_worst_all = 0, relief_frames[3];
+extern volatile int wii_film_relief; // vd_ffmpeg.c
+void YouTubePlayed(int height, int frames, int late);
+void StreamLogNote(const char *fmt, ...);
+static int is_youtube(void) { return mpctx->stream && mpctx->stream->url && strncmp(mpctx->stream->url, "ytv:", 4) == 0; }
+
+static void note_late(float behind)
+{
+	static int well = 0;
+	int ms = (int)(behind * 1000);
+	if(ms > late_worst_all) late_worst_all = ms;
+	if(ms > wii_late_worst) wii_late_worst = ms;
+	if(ms > 100) wii_late_frames++;
+	if(!is_youtube())
+	{
+		wii_film_relief = 0;
+		return;
+	}
+	if(ms > 120) wii_film_relief = 2;
+	else if(ms > 60 && wii_film_relief < 1) wii_film_relief = 1;
+	if(ms > 30) well = 0;
+	else if(wii_film_relief && ++well >= 60) { wii_film_relief--; well = 0; }
+	relief_frames[wii_film_relief]++;
+}
+
 static int check_framedrop(double frame_time)
 {
     // check for frame-drop:
@@ -2006,6 +2036,8 @@ static int check_framedrop(double frame_time)
         // are too late. and we allow 100ms A-V delay here:
 		if(waitLag != 0)
 			--waitLag;
+		if(waitLag == 0 && total_frame_cnt > 30 && mpctx->osd_function != OSD_PAUSE)
+			note_late(-d);
         if (waitLag == 0 && d < -dropped_frames * frame_time - 0.100 &&
             mpctx->osd_function != OSD_PAUSE) {
             ++drop_frame_cnt;
@@ -4376,6 +4408,8 @@ stream_cache_min_percent=0.2;
         vout_time_usage = 0;
         total_frame_cnt = 0;
         drop_frame_cnt  = 0;         // fix for multifile fps benchmark
+        wii_late_frames = wii_late_worst = late_worst_all = wii_film_relief = 0;
+        relief_frames[0] = relief_frames[1] = relief_frames[2] = 0;
         play_n_frames   = play_n_frames_mf;
         mpctx->startup_decode_retry = DEFAULT_STARTUP_DECODE_RETRY;
 
@@ -4912,6 +4946,14 @@ goto_next_file:  // don't jump here after ao/vo/getch initialization!
 if(mpctx->sh_video && total_frame_cnt > 0)
 	wii_note_video(fileplaying, mpctx->sh_video->disp_w, mpctx->sh_video->disp_h, mpctx->sh_video->fps, total_frame_cnt, drop_frame_cnt,
 		drop_frame_cnt ? dropRunMax : 0, drop_frame_cnt ? dropWorst : 0, drop_frame_cnt ? dropWorstAt : 0);
+if(mpctx->sh_video && total_frame_cnt > 0)
+{
+	StreamLogNote("video timing: %d pictures over 0.1 s late, at most %d ms; a picture took %.1f ms to decode and %.1f ms to draw, of %.1f ms; without deblocking: %d in part, %d fully",
+		wii_late_frames, late_worst_all, 1000.0 * video_time_usage / total_frame_cnt, 1000.0 * vout_time_usage / total_frame_cnt,
+		mpctx->sh_video->fps > 0 ? 1000.0 / mpctx->sh_video->fps : 0.0, relief_frames[1], relief_frames[2]);
+	if(is_youtube())
+		YouTubePlayed(mpctx->sh_video->disp_h, total_frame_cnt, wii_late_frames);
+}
 total_frame_cnt = drop_frame_cnt = 0;
 playing_file=false;
 film_running=0;
