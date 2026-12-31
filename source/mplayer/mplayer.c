@@ -2005,7 +2005,7 @@ static void note_late(float behind)
 	int ms = (int)(behind * 1000);
 	if(ms > late_worst_all) late_worst_all = ms;
 	if(ms > wii_late_worst) wii_late_worst = ms;
-	if(ms > 100) wii_late_frames++;
+	if(ms > (is_youtube() ? 70 : 100)) wii_late_frames++;
 	if(!is_youtube())
 	{
 		wii_film_relief = 0;
@@ -2042,7 +2042,7 @@ static int check_framedrop(double frame_time)
 			--waitLag;
 		if(waitLag == 0 && total_frame_cnt > 30 && mpctx->osd_function != OSD_PAUSE)
 			note_late(-d);
-        if (waitLag == 0 && d < -dropped_frames * frame_time - 0.100 &&
+        if (waitLag == 0 && d < -dropped_frames * frame_time - (is_youtube() ? 0.070 : 0.100) && // (yt13: 0.07 s for YouTube: it was up to 0.096 behind, always)
             mpctx->osd_function != OSD_PAUSE) {
             ++drop_frame_cnt;
             ++dropped_frames;
@@ -3281,9 +3281,11 @@ static int seek(MPContext *mpctx, double amount, int style)
 
     c_total = 0;
     max_pts_correction = 0.1;
+#ifndef GEKKO // yt13: a jump set these to 0, and the log then said "0.0 ms a picture"
     audio_time_usage   = 0;
     video_time_usage   = 0;
     vout_time_usage    = 0;
+#endif
     drop_frame_cnt     = 0;
 
     current_module = NULL;
@@ -4762,7 +4764,7 @@ total_time_usage_start=GetTimer();
 //================= Keyboard events, SEEKing ====================
 
 #ifdef GEKKO
-            if(controlledbygui==2) // new film - we have to exit
+            if(controlledbygui==2 || film_leave) // new film - we have to exit (yt13: or Home was pressed in a YouTube video)
                 mpctx->eof=1;
 #endif
 
@@ -4960,8 +4962,8 @@ if(mpctx->sh_video && total_frame_cnt > 0)
 		drop_frame_cnt ? dropRunMax : 0, drop_frame_cnt ? dropWorst : 0, drop_frame_cnt ? dropWorstAt : 0);
 if(mpctx->sh_video && total_frame_cnt > 0)
 {
-	StreamLogNote("video timing: %d pictures over 0.1 s late, at most %d ms; a picture took %.1f ms to decode and %.1f ms to draw, of %.1f ms; without deblocking: %d in part, %d fully",
-		wii_late_frames, late_worst_all, 1000.0 * video_time_usage / total_frame_cnt, 1000.0 * vout_time_usage / total_frame_cnt,
+	StreamLogNote("video timing: %d pictures over %s s late, at most %d ms; a picture took %.1f ms to decode and %.1f ms to draw, of %.1f ms; without deblocking: %d in part, %d fully",
+		wii_late_frames, is_youtube() ? "0.07" : "0.1", late_worst_all, 1000.0 * video_time_usage / total_frame_cnt, 1000.0 * vout_time_usage / total_frame_cnt,
 		mpctx->sh_video->fps > 0 ? 1000.0 / mpctx->sh_video->fps : 0.0, relief_frames[1], relief_frames[2]);
 	if(is_youtube())
 		YouTubePlayed(mpctx->sh_video->disp_h, total_frame_cnt, wii_late_frames);
@@ -5307,6 +5309,17 @@ void PauseAndGotoGUI()
 	// yt10: each step of leaving a video for the menus goes into the log (the Wii froze here on
 	// Dec 30, and the log could not say where)
 	unsigned int leave0 = GetTimerMS();
+	// yt13: Home in a YouTube video closes it and goes back to the list, as when it ends by itself. It
+	// used to stay open and paused behind the menus, with 353 kB of memory left; on Dec 30 and Dec 31
+	// the Wii did not get out of that (black screen).
+	if(is_youtube() && controlledbygui != 2)
+	{
+		StreamLogNote("video: Home: closing the YouTube video");
+		mpctx->loop_times = -1; // (not from the start again)
+		film_leave = 1;
+		mpctx->eof = 1;
+		return;
+	}
 	StreamLogNote("video: pausing it for the menus (720 mode %s)", wiiTiledRender ? "on" : "off");
 	StreamLogMemory("leaving the video");
 	SetLastDVDMotorTime();
@@ -5351,14 +5364,14 @@ void PauseAndGotoGUI()
 		while(!CacheThreadSuspended())
 		{
 			usleep(50);
-			if(!said && GetTimerMS() - leave0 > 5000)
+			if(!said && (unsigned int)GetTimerMS() - leave0 > 5000)
 			{
 				said = 1;
 				StreamLogNote("video: the buffer thread has not stopped after 5 s; still waiting for it");
 			}
 		}
 	}
-	StreamLogNote("video: paused after %u ms; handing the screen to the menus", GetTimerMS() - leave0);
+	StreamLogNote("video: paused after %u ms; handing the screen to the menus", (unsigned int)GetTimerMS() - leave0);
 
 	printf("sent control to gui\n");
 	if (controlledbygui == 0)

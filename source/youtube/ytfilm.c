@@ -595,9 +595,28 @@ static int Front(YtFilm *f, Track *t) // moov and sidx, and a look at the first 
 	return ok;
 }
 
+// yt13: On Dec 31 YouTube gave the index and the first 20 seconds of both videos and refused
+// (403) everything behind about 1 MB, so the picture stopped soon after the start, and at once
+// after a jump. Whether it does that depends on the visitor number. So a few bytes from further on
+// are asked for before the video starts: 0 = given, or no answer (then the usual way goes on), 1 = refused.
+static int heldBack = 0;
+int YtFilmHeldBack(void) { return heldBack; }
+static int Probe(YtFilm *f)
+{
+	u32_ from = f->v.src.size / 2; u8_ b[256]; int st, got = 0, r;
+	if(from > 3*1024*1024) from = 3*1024*1024;
+	if(from < 1200*1024) from = f->v.src.size > 1300*1024 ? 1200*1024 : f->v.src.size - sizeof(b);
+	st = f->host.ask(f->host.ctx, f->v.src.url, from, sizeof(b));
+	if(st == 0)
+		while(got < (int)sizeof(b) && (r = f->host.read(f->host.ctx, b, sizeof(b) - got)) > 0) got += r; // (the connection is used again)
+	f->rOpen = 0;
+	return st == 403;
+}
+
 YtFilm *YtFilmOpen(const YtHost *host, const YtSource *v, const YtSource *a, const char *dir, char *err, int errSize)
 {
 	YtFilm *f = (YtFilm *)calloc(1, sizeof(YtFilm)); int r;
+	heldBack = 0;
 	if(!f) { snprintf(err, errSize, "Not enough memory"); return NULL; }
 	f->host = *host; f->v.src = *v; f->a.src = *a; f->v.w = -1;
 	snprintf(f->dir, sizeof(f->dir), "%s", dir);
@@ -606,6 +625,7 @@ YtFilm *YtFilmOpen(const YtHost *host, const YtSource *v, const YtSource *a, con
 	f->moof = (u8_ *)YT_ALLOC(MOOF_MAX); f->out = (u8_ *)YT_ALLOC(OUT_BUF);
 	if(!f->as || !f->vs || !f->moof || !f->out) Fail(f, "Not enough memory");
 	else if(Front(f, &f->v) || Front(f, &f->a)) Fail(f, "Can't read this video's index");
+	else if((heldBack = Probe(f)) != 0) Fail(f, "YouTube gives only the start of this video at the moment. Try again later.");
 	else if((r = Layout(f)) != 0) Fail(f, r == -2 ? "This video is too long" : "Not enough memory");
 	else
 	{

@@ -40,13 +40,18 @@ static char visitor_[1200] = "";
 void YtClientInit(YtPostFn post, const char *(*postError)(void), void (*note)(const char *text)) { post_ = post; postError_ = postError; note_ = note; }
 const char *YtClientError(void) { return error_; }
 void YtClientForget(void) { visitor_[0] = 0; }
+static int turn_ = 0;
+void YtClientTurn(int other) { turn_ = other; }
+static char lines_[8] = "";
+int YtClientLines(void) { return atoi(lines_); }
 
 void YtClientSettings(const char *t)
 {
 	static const struct { const char *key; char *to; int size; } keys[] = {
 		{ "name", main_.name, sizeof(main_.name) }, { "version", main_.version, sizeof(main_.version) },
 		{ "number", main_.number, sizeof(main_.number) }, { "agent", main_.agent, sizeof(main_.agent) },
-		{ "device", main_.device, sizeof(main_.device) }, { "webversion", webVersion, sizeof(webVersion) } };
+		{ "device", main_.device, sizeof(main_.device) }, { "webversion", webVersion, sizeof(webVersion) },
+		{ "lines", lines_, sizeof(lines_) } };
 	while(t && *t)
 	{
 		const char *end = strpbrk(t, "\r\n"), *eq, *k = t; int i, kl, vl;
@@ -193,8 +198,8 @@ static int Read(cJSON *r, const char *id, YtVideo *v) // 0 ok, 1 refused, -1 not
 			for(i = 0; i < v->qualities && v->height[i] > h; i++) ;
 			if(i >= YT_QUALITIES) continue;
 			if(v->qualities < YT_QUALITIES) v->qualities++;
-			for(k = v->qualities - 1; k > i; k--) { v->video[k] = v->video[k-1]; v->height[k] = v->height[k-1]; v->fps[k] = v->fps[k-1]; }
-			v->video[i] = s; v->height[i] = h; v->fps[i] = fps;
+			for(k = v->qualities - 1; k > i; k--) { v->video[k] = v->video[k-1]; v->height[k] = v->height[k-1]; v->width[k] = v->width[k-1]; v->fps[k] = v->fps[k-1]; }
+			v->video[i] = s; v->height[i] = h; v->width[i] = w; v->fps[i] = fps;
 		}
 		else if(strncmp(mime, "audio/mp4", 9) == 0 && strstr(mime, "mp4a.40.2"))
 		{
@@ -221,7 +226,7 @@ int YtClientVideo(const char *id, YtVideo *v)
 	snprintf(more, sizeof(more), ",\"videoId\":\"%s\",\"contentCheckOk\":true,\"racyCheckOk\":true", id);
 	for(i = 0; i < 3; i++)
 	{
-		const Client *who = i == 1 ? &second_ : &main_; cJSON *r;
+		const Client *who = (i == 1) != (turn_ != 0) ? &second_ : &main_; cJSON *r;
 		if(i == 2) // perhaps the visitor number is too old
 		{
 			if(!had) break;

@@ -195,6 +195,9 @@ struct SWiiSettings {
 	char	pandoraEmail[128];    // Tim's build: Pandora sign-in
 	char	pandoraPassword[128];
 	char	pandoraRecent[1024];  // station tokens played here, newest first, comma-separated
+	int		pandoraShuffle;       // tim63: channel shuffle: 1 = go on to another station after some songs
+	int		pandoraShuffleSongs;  // that many
+	int		pandoraShuffleAll;    // 1 = all stations, 0 = those played before
 	// Network
 	SMBSettings smbConf[MAX_SHARES];
 	FTPSettings ftpConf[MAX_SHARES];

@@ -168,6 +168,9 @@ void *exitthread(void *arg)
 
 void ActivateExitThread()
 {
+	// yt13: a crash while WiiMC is closing shows nothing (the screen is blanked), and the crash screen
+	// waits 10 minutes: a black screen that never ends. Now the Wii starts again after a few seconds.
+	__exception_setreload(4);
 	if(ethread == LWP_THREAD_NULL)
 	{
 		LWP_CreateThread (&ethread, exitthread, NULL, exitstack, EXIT_STACKSIZE, 40);
@@ -550,7 +553,8 @@ extern "C" bool FindNextFile(bool load)
 		// e.g. the file never opened, so no list was made) stop as if auto-play were off.
 		BROWSERENTRY *nextVideo = NULL;
 		bool noNext = !WiiSettings.autoPlayNextVideo || YouTubeIsVideo(loadedFile) || // (yt1: a YouTube video has to be got ready first)
-			 (!browserVideos.selIndex && WiiSettings.autoPlayNextVideo <= AUTOPLAY_ON);
+			 (!browserVideos.selIndex && WiiSettings.autoPlayNextVideo <= AUTOPLAY_ON)
+			|| YouTubeIsVideo(loadedFile); // yt13: back to YouTube's list, not on to a video in the Videos folder
 
 		if(!noNext)
 		{
@@ -1347,6 +1351,18 @@ int main(int argc, char *argv[])
  	
  	// application exiting
 	StreamLogNote("closing WiiMC: the menus have stopped"); // yt10
+	{
+		// yt13: the player first. On Dec 31 a paused YouTube video was still open here, with its
+		// files on the card and its connection, and WiiMC never got to the end.
+		u64 t0 = gettime();
+		bool film = YouTubePlaying() || YouTubeBusy();
+		YouTubeCancel();
+		StopMPlayerFile();
+		while((controlledbygui == 2 || YouTubePlaying() || YouTubeBusy()) && diff_sec(t0, gettime()) < 4)
+			usleep(10000);
+		StreamLogNote("closing WiiMC: the player has %sstopped after %d ms%s", controlledbygui == 2 || YouTubePlaying() || YouTubeBusy() ? "NOT " : "",
+			(int)diff_msec(t0, gettime()), film ? " (a YouTube video was open)" : "");
+	}
 	SuspendDeviceThread();
 	SuspendParseThread();
 	StopGX();

@@ -175,6 +175,11 @@ static void Note(const char *text) { StreamLogNote("%s", text); }
 static int Refresh(void *ctx, YtSource *v, YtSource *a) // the addresses have run out (after about 6 hours)
 {
 	static YtVideo again;
+	// yt13: also when YouTube stops giving the rest of the file (see Probe in ytfilm.c): the same
+	// visitor number got the same answer again (Dec 31: 8 new addresses, all refused)
+	static int turn = 0;
+	YtClientForget();
+	YtClientTurn(turn++ & 1);
 	if(YtClientVideo(video.id, &again) != 0)
 		return -1;
 	for(int i = 0; i < again.qualities; i++)
@@ -248,12 +253,20 @@ static unsigned Needs(int i) // bytes a second
 }
 
 // The best version a connection of this speed can keep up with; the 144-line one only when there is no other
+// yt13: and one the Wii can decode in time. On Dec 31 854x480 at 30 pictures a second ran up to 0.1 s
+// behind the sound all the time, with part of the deblocking left out. 720x480 at 24 (Shin Godzilla) is fine.
+static bool TooMuch(int i)
+{
+	if(YtClientLines() >= 480 || video.height[i] <= 360)
+		return false;
+	return video.width[i] * video.height[i] * (video.fps[i] > 0 ? video.fps[i] : 30) > 854*480*25;
+}
 static int Fits(unsigned speed)
 {
 	int i, last = video.qualities - 1;
 	while(last > 0 && video.height[last] < 200 && video.height[last] < video.height[last-1]) last--;
 	for(i = 0; i < last; i++)
-		if((!heavy || video.height[i] <= 360) && speed >= Needs(i) / 10 * 12)
+		if((!heavy || video.height[i] <= 360) && !TooMuch(i) && speed >= Needs(i) / 10 * 12)
 			break;
 	return i;
 }
@@ -290,6 +303,7 @@ static void DoVideo()
 		state = YOUTUBE_FAILED;
 		return;
 	}
+	YtClientTurn(0);
 	if(YtClientVideo(wantId, &video) != 0)
 	{
 		snprintf(error, sizeof(error), "%s", YtClientError());
@@ -302,12 +316,26 @@ static void DoVideo()
 	StreamLogNote("YouTube: \"%s\" (%s), %d:%02d, %d versions; address after %d ms", video.title, video.id,
 		video.seconds / 60, video.seconds % 60, video.qualities, (int)diff_msec(t0, gettime()));
 
+	int asked = 0; // yt13: how often it was asked as somebody new
 	YtHost host = { NULL, Ask, Read, Sleep, Now, ClusterLock, Refresh, Note, Pace, &stopNow };
 	YtNetInit(&net, &sockets, &stopNow);
 	while(!stopNow)
 	{
 		askNote[0] = 0;
 		YtFilm *f = YtFilmOpen(&host, &video.video[pick], &video.audio, dir, err, sizeof(err));
+		if(!f && YtFilmHeldBack() && asked < 3 && !stopNow)
+		{
+			asked++;
+			StreamLogNote("YouTube: only the start of the video is given; asking again as somebody new (%d)", asked);
+			YtClientForget();
+			YtClientTurn(asked == 2); // (the third time as the usual app again)
+			if(YtClientVideo(wantId, &video) == 0)
+			{
+				pick = Fits(lastSpeed ? lastSpeed : 0x7fffffff);
+				continue;
+			}
+			snprintf(err, sizeof(err), "%s", YtClientError());
+		}
 		if(!f)
 		{
 			if(!stopNow)
@@ -318,7 +346,7 @@ static void DoVideo()
 			}
 			break;
 		}
-		StreamLogNote("YouTube: %d lines, %d frames a second, needs %u kB/s; index read %d ms after the start", video.height[pick],
+		StreamLogNote("YouTube: %dx%d, %d pictures a second, needs %u kB/s; index read %d ms after the start", video.width[pick], video.height[pick],
 			video.fps[pick], YtFilmNeeds(f) / 1024, (int)diff_msec(t0, gettime()));
 		noteTime = gettime();
 		LWP_MutexLock(filmLock);

@@ -25,7 +25,7 @@ typedef struct
 	int seconds;
 	int qualities;     // how many in video[], best first
 	YtSource video[YT_QUALITIES];
-	int height[YT_QUALITIES], fps[YT_QUALITIES];
+	int height[YT_QUALITIES], width[YT_QUALITIES], fps[YT_QUALITIES];
 	YtSource audio;
 } YtVideo;
 
@@ -42,13 +42,15 @@ typedef unsigned (*YtPostFn)(const char *url, const char *headers, const char *b
 void YtClientInit(YtPostFn post, const char *(*postError)(void), void (*note)(const char *text));
 
 // Lines "name = value" of youtube.txt: name, version, number, agent, device (more of the "client"
-// object, as JSON), webversion. Whatever is missing keeps its built-in value.
+// object, as JSON), webversion, lines (yt13: 480 = always take the 480-line version). Whatever is missing keeps its built-in value.
 void YtClientSettings(const char *text);
 
 int YtClientVideo(const char *id, YtVideo *v);                    // 0 ok, -1 failed (YtClientError)
 int YtClientSearch(const char *words, YtHit *hits, int max);      // how many, -1 failed
 const char *YtClientError(void);
 void YtClientForget(void);                                        // a new visitor number next time
+void YtClientTurn(int other);                                     // yt13: ask first as the usual app (0) or as the other one (1)
+int YtClientLines(void);                                          // yt13: "lines" of youtube.txt, 0 = not given
 
 #ifdef __cplusplus
 }

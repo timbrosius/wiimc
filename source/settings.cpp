@@ -394,6 +394,9 @@ prepareSettingsData ()
 	createXMLSetting("pandoraEmail", "Pandora email", WiiSettings.pandoraEmail);
 	createXMLSetting("pandoraPassword", "Pandora password", WiiSettings.pandoraPassword);
 	createXMLSetting("pandoraRecent", "Pandora stations played, newest first", WiiSettings.pandoraRecent);
+	createXMLSetting("pandoraShuffle", "Pandora channel shuffle", toStr(WiiSettings.pandoraShuffle));
+	createXMLSetting("pandoraShuffleSongs", "Pandora songs per channel", toStr(WiiSettings.pandoraShuffleSongs));
+	createXMLSetting("pandoraShuffleAll", "Pandora shuffle all channels", toStr(WiiSettings.pandoraShuffleAll));
 	// Network
 	createXMLSection("Network", "Network Settings");
 	for(int i=0; i<MAX_SHARES; i++)
@@ -819,6 +822,9 @@ void DefaultSettings ()
 	WiiSettings.pandoraEmail[0] = 0;
 	WiiSettings.pandoraPassword[0] = 0;
 	WiiSettings.pandoraRecent[0] = 0;
+	WiiSettings.pandoraShuffle = 0;
+	WiiSettings.pandoraShuffleSongs = 5;
+	WiiSettings.pandoraShuffleAll = 0;
 	// Network
 	for(int i=0; i<MAX_SHARES; i++)
 	{
@@ -986,6 +992,12 @@ static void FixInvalidSettings()
 	if(WiiSettings.anisonfmQuality < 0 || WiiSettings.anisonfmQuality > 300)
 		WiiSettings.anisonfmQuality = ANISON_TUNEIN_ANISON;
 	
+	if(WiiSettings.pandoraShuffle < 0 || WiiSettings.pandoraShuffle > 1)
+		WiiSettings.pandoraShuffle = 0;
+	if(WiiSettings.pandoraShuffleSongs < 1 || WiiSettings.pandoraShuffleSongs > 20)
+		WiiSettings.pandoraShuffleSongs = 5;
+	if(WiiSettings.pandoraShuffleAll < 0 || WiiSettings.pandoraShuffleAll > 1)
+		WiiSettings.pandoraShuffleAll = 0;
 	if(WiiSettings.onlineBanners < 0 || WiiSettings.onlineBanners > 1)
 		WiiSettings.onlineBanners = 1;
 
@@ -1328,6 +1340,9 @@ static bool LoadSettingsFile(char * filepath)
 				loadXMLSetting(WiiSettings.pandoraEmail, "pandoraEmail", sizeof(WiiSettings.pandoraEmail));
 				loadXMLSetting(WiiSettings.pandoraPassword, "pandoraPassword", sizeof(WiiSettings.pandoraPassword));
 				loadXMLSetting(WiiSettings.pandoraRecent, "pandoraRecent", sizeof(WiiSettings.pandoraRecent));
+				loadXMLSetting(&WiiSettings.pandoraShuffle, "pandoraShuffle");
+				loadXMLSetting(&WiiSettings.pandoraShuffleSongs, "pandoraShuffleSongs");
+				loadXMLSetting(&WiiSettings.pandoraShuffleAll, "pandoraShuffleAll");
 				// Network
 				
 				for(int i=0; i<MAX_SHARES; i++)

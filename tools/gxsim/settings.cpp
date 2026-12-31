@@ -53,7 +53,7 @@ NOOPC(nightfade_cb) NOOPC(nofade_cb) NOOPC(SetDoubleStrike) NOOPC(SetDoubleStrik
 NOOPC(wiiSetTiledVar) NOOPC(wiiSetTiledAuto) NOOPC(wiiSetTiledOFF) NOOPC(wiiSetVidFull) NOOPC(wiiSetVolNorm) NOOPC(wiiSetVolNorm0) NOOPC(wiiUseAltFont) NOOPC(wiiMainFont)
 void ChangeLanguage() { Call("ChangeLanguage"); } void SetSleepTimer() { Call("SetSleepTimer"); } void CloseShare(int) { Call("CloseShare"); } void CloseFTP(int) { Call("CloseFTP"); }
 #define NOOP(f) template<class... X> static void f(X...) { Call(#f); }
-NOOP(wiiSetVolume_) NOOP(ResetSleepTimer_) NOOP(PandoraSignOut)
+NOOP(wiiSetVolume_) NOOP(ResetSleepTimer_) NOOP(PandoraSignOut) NOOP(PandoraShuffleSwitched)
 #define wiiSetVolume wiiSetVolume_
 #define ResetSleepTimer ResetSleepTimer_
 void CleanupPath(char *p) { int n = strlen(p); if (n && p[n-1] != '/') strcat(p, "/"); } bool SaveSettings(bool) { Call("save"); return true; } static bool IsOnlineMediaPath(const char *) { return false; }
@@ -193,7 +193,7 @@ int main(int argc, char **argv)
 	setvbuf(stdout, NULL, _IOLBF, 0); setlocale(LC_ALL, "C.UTF-8"); if (argc > 2) { screenwidth = 640; gridFb = 640; gridTex = 1; } out = argc > 1 ? argv[1] : "."; simW = gridFb; simRight = gridFb / gridTex; guMtxIdentity(GXmodelView2D); InitFreeType((u8 *)font_ttf, font_ttf_size);
 	mainWindow = new GuiWindow(screenwidth, screenheight); mainWindow->SetFocus(1); trigA = new GuiTrigger; trigA->SetSimpleTrigger(-1, WPAD_BUTTON_A, PAD_BUTTON_A, CTR_BUTTON_A); trigB = new GuiTrigger; trigB->SetButtonOnlyTrigger(-1, WPAD_BUTTON_B, 0, 0);
 	uiPillB = new GuiImageData(pill_b_png); uiPillBOver = new GuiImageData(pill_b_over_png);
-	memset(&WiiSettings, 0, sizeof WiiSettings); WiiSettings.volume = 80; WiiSettings.screensaverDelay = 300; WiiSettings.startArea = MENU_HOME; WiiSettings.cacheFill = 30; WiiSettings.onlineCacheFill = 20; WiiSettings.skipBackward = 10; WiiSettings.skipForward = 600; WiiSettings.aspectRatio = -2; WiiSettings.subtitleSize = 2.5; strcpy(WiiSettings.subtitleColor, "FFFFFF00"); WiiSettings.language = LANG_ENGLISH; WiiSettings.videoZoomHor = WiiSettings.videoZoomVert = 1; WiiSettings.audioNorm = 1; WiiSettings.autoPlayNextVideo = AUTOPLAY_SHUFFLE; WiiSettings.dvdMenu = 0; WiiSettings.screensaverArt = ART_PAN; WiiSettings.frameDropping = FRAMEDROPPING_AUTO;
+	memset(&WiiSettings, 0, sizeof WiiSettings); WiiSettings.volume = 80; WiiSettings.screensaverDelay = 300; WiiSettings.startArea = MENU_HOME; WiiSettings.cacheFill = 30; WiiSettings.onlineCacheFill = 20; WiiSettings.pandoraShuffleSongs = 5; WiiSettings.skipBackward = 10; WiiSettings.skipForward = 600; WiiSettings.aspectRatio = -2; WiiSettings.subtitleSize = 2.5; strcpy(WiiSettings.subtitleColor, "FFFFFF00"); WiiSettings.language = LANG_ENGLISH; WiiSettings.videoZoomHor = WiiSettings.videoZoomVert = 1; WiiSettings.audioNorm = 1; WiiSettings.autoPlayNextVideo = AUTOPLAY_SHUFFLE; WiiSettings.dvdMenu = 0; WiiSettings.screensaverArt = ART_PAN; WiiSettings.frameDropping = FRAMEDROPPING_AUTO;
 	std::thread u(User); int turns = 0;
 	while (!guiShutdown && turns++ < 400)
 		switch (menuCurrent) { case MENU_SETTINGS: MenuSettings(); break; case MENU_SETTINGS_GLOBAL: MenuSettingsGlobal(); break; case MENU_SETTINGS_VIDEOS: MenuSettingsVideos(); break; case MENU_SETTINGS_MUSIC: MenuSettingsMusic(); break; case MENU_SETTINGS_DVD: MenuSettingsDVD(); break;

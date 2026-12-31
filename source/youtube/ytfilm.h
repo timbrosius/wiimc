@@ -50,6 +50,7 @@ typedef struct
 
 // Reads the indexes of both files. NULL on failure (reason in err).
 YtFilm *YtFilmOpen(const YtHost *host, const YtSource *v, const YtSource *a, const char *dir, char *err, int errSize);
+int YtFilmHeldBack(void);   // yt13: the last YtFilmOpen failed because YouTube gives only the start of the files
 void YtFilmFree(YtFilm *f); // after YtFilmWork has returned; removes the clusters from the card
 void YtFilmStop(YtFilm *f); // YtFilmWork and YtFilmRead return soon after
 

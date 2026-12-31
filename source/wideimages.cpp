@@ -142,6 +142,12 @@
 #include "w_pv_round_png.h"
 #include "w_pv_round_on_png.h"
 #include "w_pv_round_over_png.h"
+#include "w_pv_shuf_i_png.h"
+#include "w_pv_shuf_i_on_png.h"
+#include "w_pv_shuf_i_over_png.h"
+#include "w_pv_shuf_l_png.h"
+#include "w_pv_shuf_l_on_png.h"
+#include "w_pv_shuf_l_over_png.h"
 #include "w_pv_shuffle_png.h"
 #include "w_pv_t_dvd_png.h"
 #include "w_pv_t_home_png.h"
@@ -387,6 +393,12 @@ static const struct { const u8 *plain, *wide; } list[] = {
 	{ pv_round_png, w_pv_round_png },
 	{ pv_round_on_png, w_pv_round_on_png },
 	{ pv_round_over_png, w_pv_round_over_png },
+	{ pv_shuf_i_png, w_pv_shuf_i_png },
+	{ pv_shuf_i_on_png, w_pv_shuf_i_on_png },
+	{ pv_shuf_i_over_png, w_pv_shuf_i_over_png },
+	{ pv_shuf_l_png, w_pv_shuf_l_png },
+	{ pv_shuf_l_on_png, w_pv_shuf_l_on_png },
+	{ pv_shuf_l_over_png, w_pv_shuf_l_over_png },
 	{ pv_shuffle_png, w_pv_shuffle_png },
 	{ pv_t_dvd_png, w_pv_t_dvd_png },
 	{ pv_t_home_png, w_pv_t_home_png },
