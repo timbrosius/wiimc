@@ -142,5 +142,10 @@ int main()
 	PandoraSong ps; PandoraSongInfo(loadedFile, &ps); std::string bad1 = loadedFile; PandoraRateCurrent(false); bool back = false; quietLog = true; for (int i = 0; i < 25; i++) { Wait(70); PandoraAdvance(); if (bad1 == loadedFile) back = true; } quietLog = false; Check(!back, "a song that got a thumbs down is not played again");
 	dead = false; rate = 1e6; Wait(120); int newOnes = 0; quietLog = true; for (int i = 0; i < 6; i++) { PandoraAdvance(); bool old = false; for (auto &o : order) old |= o == loadedFile; if (!old) newOnes++; order.push_back(loadedFile); Wait(70); } quietLog = false; Check(newOnes >= 5, "the link is back: new songs play again"); printf("    %d of 6 were new\n", newOnes);
 	printf("\n8. A song given up half way goes on from there\n"); stallFrom = 0.3; ok = Start("SA", "Alpha Radio", -1, &took, &canc); quietLog = true; for (int i = 0; i < 6; i++) { Wait(100); PandoraAdvance(); } stallFrom = -1; Wait(60); quietLog = false; Check(Noted("going on from"), "the log shows it");
+	printf("\n9. A skip just after a station started, while Pandora is asked for songs and does not answer (Dec 29)\n");
+	rate = 1e6; ok = Start("SB", "Beta Radio", -1, &took, &canc); quietLog = true; for (int i = 0; i < 3; i++) { Wait(30); PandoraAdvance(); } Wait(60); ok = Start("SA", "Alpha Radio", -1, &took, &canc); Wait(60); quietLog = false;
+	{ int left = PandoraStationReady("SB"); deadList = 200; dead = true; ok = Start("SB", "Beta Radio", -1, &took, &canc); Wait(13); int same = 0; double slow = 0; std::vector<std::string> had; had.push_back(loadedFile); int turns = std::min(left - 1, 4);
+	for (int i = 0; i < turns; i++) { double t = Now(); PandoraAdvance(); slow = std::max(slow, Now() - t); for (auto &o : had) if (o == loadedFile) same++; had.push_back(loadedFile); Wait(6); }
+	printf("    %d songs were on the card; %d skips, slowest %.1f s, %d played before\n", left, turns, slow, same); Check(turns >= 3 && !same && slow < 1.5, "each skip goes at once to a new song from the card"); dead = false; deadList = 25; }
 	printf("\n%s\n", fails ? "FAILED" : "ALL OK"); ExitRequested = true; return fails != 0;
 }
