@@ -1587,6 +1587,7 @@ static void *GuiThread (void *arg)
 		{
 			menusFirstNote = false;
 			StreamLogNote("menus: first picture drawn");
+			StreamLogMemory("menus back");
 		}
 		//VIDEO_SetNextFramebuffer(xfb[whichfb]);
 		//VIDEO_Flush();

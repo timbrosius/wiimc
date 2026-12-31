@@ -96,6 +96,7 @@ static void Tick() // from whatever the thread is doing
 		else snprintf(on, sizeof(on), "%d s more", ready);
 		StreamLogNote("YouTube: player's buffer %d kB, %s on the card; connection %u kB/s, video needs %u kB/s, %u connections made; picture at most %d ms late, %d pictures late so far",
 			wii_cache_ahead_kb(), on, YtFilmSpeed(film) / 1024, YtFilmNeeds(film) / 1024, net.opened, worst, wii_late_frames);
+		StreamLogMemory("video playing");
 	}
 }
 

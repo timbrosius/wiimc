@@ -1995,6 +1995,7 @@ static int late_worst_all = 0, relief_frames[3];
 extern volatile int wii_film_relief; // vd_ffmpeg.c
 void YouTubePlayed(int height, int frames, int late);
 void StreamLogNote(const char *fmt, ...);
+void StreamLogMemory(const char *when);
 extern int copyScreen; // gx_supp.c
 static int is_youtube(void) { return mpctx->stream && mpctx->stream->url && strncmp(mpctx->stream->url, "ytv:", 4) == 0; }
 
@@ -5307,6 +5308,7 @@ void PauseAndGotoGUI()
 	// Dec 30, and the log could not say where)
 	unsigned int leave0 = GetTimerMS();
 	StreamLogNote("video: pausing it for the menus (720 mode %s)", wiiTiledRender ? "on" : "off");
+	StreamLogMemory("leaving the video");
 	SetLastDVDMotorTime();
 
 	//Set FPS back if altered

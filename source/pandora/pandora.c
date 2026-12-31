@@ -25,6 +25,14 @@
 #define KEY_IN           "R=U!LH$O2B#"   // decrypts the sync time
 #define DEFAULT_BASE     "https://tuner.pandora.com/services/json/"
 #define REPLY_MAX        (256*1024)
+#ifdef GEKKO // yt12: from the Wii's second memory; the main one is down to about 400 kB while a song plays
+#include "../utils/mem2_manager.h"
+#define REPLY_ALLOC(n) mem2_malloc(n, MEM2_OTHER)
+#define REPLY_FREE(p)  mem2_free(p, MEM2_OTHER)
+#else
+#define REPLY_ALLOC(n) malloc(n)
+#define REPLY_FREE(p)  free(p)
+#endif
 
 // Pandora error codes (pianobar's piano.h)
 #define P_INVALID_AUTH_TOKEN 1001
@@ -234,7 +242,7 @@ static cJSON *Call(const char *query, cJSON *body, int encrypt, cJSON **result)
 		return NULL;
 	}
 
-	reply = (char *)malloc(REPLY_MAX);
+	reply = (char *)REPLY_ALLOC(REPLY_MAX);
 	if(!reply)
 	{
 		free(post);
@@ -264,12 +272,12 @@ static cJSON *Call(const char *query, cJSON *body, int encrypt, cJSON **result)
 			SetError("Couldn't reach Pandora: %s", why);
 		else
 			SetError("Couldn't reach Pandora. Check the Wii's internet connection.%s", "");
-		free(reply);
+		REPLY_FREE(reply);
 		return NULL;
 	}
 
 	root = cJSON_Parse(reply);
-	free(reply);
+	REPLY_FREE(reply);
 	if(!root)
 	{
 		SetError("Pandora sent a reply that couldn't be read.%s", "");

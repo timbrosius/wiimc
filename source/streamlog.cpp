@@ -120,13 +120,26 @@ static void AppendLocked(const char *text)
 	fclose(f);
 }
 
+static unsigned MainFree()
+{
+	struct mallinfo mi = mallinfo();
+	return (unsigned)mi.fordblks + ((u32)SYS_GetArena1Hi() - (u32)SYS_GetArena1Lo());
+}
+
+// yt12: there are no play lines while a video plays, so nothing said how much memory is left then
+void StreamLogMemory(const char *when)
+{
+	StreamLogNote("memory free, %s (kB): main %u, gui %u, other %u, list %u, pictures %u", when, MainFree()/1024,
+		(unsigned)mem2_size(MEM2_GUI)/1024, (unsigned)mem2_size(MEM2_OTHER)/1024,
+		(unsigned)mem2_size(MEM2_BROWSER)/1024, (unsigned)mem2_size(MEM2_PICTURE)/1024);
+}
+
 static void WriteLine(const char *tag)
 {
 	unsigned bytes, other, waitMs, timeouts;
 	wiitls_stats(&bytes, &other, &waitMs, &timeouts);
 
-	struct mallinfo mi = mallinfo();
-	unsigned mem1 = (unsigned)mi.fordblks + ((u32)SYS_GetArena1Hi() - (u32)SYS_GetArena1Lo());
+	unsigned mem1 = MainFree();
 
 	char buf[32];
 	if(maxAhead < 0)
