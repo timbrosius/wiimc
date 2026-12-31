@@ -146,6 +146,10 @@ static void Blue(GuiPandoraView &v, const char *title, const char *sub)
 	bool st = v.Mode() == PV_STATIONS; int px = st ? 404 : 92;
 	GuiImage *p = Img(pv_round_on_png, px - 4, row); Img(pv_pause_png, 0, 0, p, ALIGN_CENTRE, ALIGN_MIDDLE);
 	GuiImage *n = Img(pv_round_png, px + 48, row); Img(pv_next_png, 0, 0, n, ALIGN_CENTRE, ALIGN_MIDDLE);
+	static bool shufOn = false; shufOn = !shufOn; // tim63: on over the stations, off on the song's page (and the other way round in the second pair)
+	if (getenv("SHUF")) shufOn = atoi(getenv("SHUF")) != 0;
+	if (st) Img(shufOn ? pv_shuf_i_on_png : pv_shuf_i_png, 370, 12);
+	else { GuiImage *sh = Img(shufOn ? pv_shuf_l_on_png : pv_shuf_l_png, 270, 414); Txt("Shuffle", 15, shufOn ? (GXColor){0x15, 0x2F, 0xB4, 255} : W, 68, 0, sh, ALIGN_LEFT, ALIGN_MIDDLE); }
 	if (st) { Img(pv_minus_i_png, 504, row); Img(pv_plus_i_png, 588, row); }
 	else { GuiImage *d = Img(pv_minus_l_png, 414, row); Txt("Dislike", 15, W, 68, 0, d, ALIGN_LEFT, ALIGN_MIDDLE); GuiImage *l = Img(pv_plus_l_png, 550, row); Txt("Like", 15, W, 68, 0, l, ALIGN_LEFT, ALIGN_MIDDLE); }
 	GuiImage *s = Img(pv_pill_one_png, 670, row); Txt("Screensaver", 15, W, 44, 0, s, ALIGN_LEFT, ALIGN_MIDDLE);

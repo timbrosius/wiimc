@@ -250,6 +250,12 @@ for name, w, b, extra in (('pv_pill_b', 92, 'b', ''), ('pv_pill_one', 140, '1', 
         ('pv_plus_l', 112, '+', TUP), ('pv_minus_i', 76, '-', TDOWN), ('pv_plus_i', 76, '+', TUP)):
     for st in ('', 'over'):
         add(name + ('_over' if st else ''), w+8, 52, pbox(w, 44, 22, st) + pbadge(b) + extra)
+# tim63: channel shuffle: white with blue signs when it is on
+def shuf(bg, fg, st): return ('<circle cx="25" cy="26" r="11.5" fill="%s"/><text x="25" y="31.2" font-size="15" text-anchor="middle" font-family="NunitoLogo" fill="%s">2</text>' % (bg, fg) +
+    '<g transform="translate(43,16)" fill="none" stroke="%s" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M1 5h3.500l8 10h5.500M1 15h3.500l2.300-2.900M10.200 7.900L12.500 5h5.500"/><path d="M15.500 2l3 3-3 3M15.500 12l3 3-3 3"/></g>' % bg)
+for name, w in (('pv_shuf_l', 136), ('pv_shuf_i', 76)):
+    for st in ('', 'over', 'on'):
+        add(name + ('_' + st if st else ''), w+8, 52, pbox(w, 44, 22, st) + (shuf(PB, '#fff', st) if st == 'on' else shuf('#fff', PB, st)))
 PF = 'fill="%s" stroke="%s" stroke-width="1.6" stroke-linejoin="round"'
 add('pv_pause', 32, 32, '<rect x="9" y="8.5" width="5" height="15" rx="1.6" fill="%s"/><rect x="18" y="8.5" width="5" height="15" rx="1.6" fill="%s"/>' % (PB, PB))
 add('pv_play', 32, 32, '<path d="M11.5 8.5l12.5 7.5-12.5 7.5z" %s/>' % (PF % (PB, PB)))

@@ -77,6 +77,8 @@ const char *PandoraStartProblem();              // tim59: why a station did not 
 bool PandoraStartCancelled();
 int PandoraStationReady(const char *token);     // songs on the card for a station
 bool PandoraStationName(const char *token, char *out, int size);
+void PandoraShuffleSwitched();                  // tim63: after WiiSettings.pandoraShuffle was changed
+void PandoraShuffleText(char *out, int size);   // tim63: channel shuffle: "Song 2 of 5, then ..."; "" when it is off
 bool PandoraPrevious(PandoraSong *out, char *cover, int size); // the song before the current one, and its cover on the card
 
 #ifdef __cplusplus

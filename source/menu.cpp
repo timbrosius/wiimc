@@ -1556,6 +1556,8 @@ static void *GuiThread (void *arg)
 				if(screensaverThreadHalt != 0)
 					ChangeMenu(newMenu);
 			}
+			else if(pvLook && (userInput[0].wpad->btns_d & WPAD_BUTTON_2))
+				; // tim63: channel shuffle on the Pandora pages (MenuPandora)
 			else if(userInput[0].wpad->btns_d & (WPAD_BUTTON_2 | WPAD_CLASSIC_BUTTON_Y) ||
 					userInput[0].pad.btns_d & PAD_TRIGGER_L || userInput[0].cpad.data.down & CTR_BUTTON_L)
 			{
@@ -1640,6 +1642,8 @@ static void *GuiThread (void *arg)
 				if(screensaverThreadHalt != 0)
 					ChangeMenu(newMenu);
 			}
+			else if(pvLook && (userInput[0].wpad->btns_d & WPAD_BUTTON_2))
+				; // tim63: channel shuffle on the Pandora pages (MenuPandora)
 			else if(userInput[0].wpad->btns_d & (WPAD_BUTTON_2 | WPAD_CLASSIC_BUTTON_Y) ||
 					userInput[0].pad.btns_d & PAD_TRIGGER_L || userInput[0].cpad.data.down & CTR_BUTTON_L)
 			{
@@ -5286,6 +5290,7 @@ done:
  ***************************************************************************/
 enum { PVI_TAB, PVI_TAB_OVER, PVI_TAB_ON, PVI_ROUND, PVI_ROUND_OVER, PVI_ROUND_ON, PVI_VOLUME, PVI_NEXT, PVI_PAUSE, PVI_PLAY,
 	PVI_ONE, PVI_ONE_OVER, PVI_TRACK, PVI_LEFT, PVI_MID, PVI_RIGHT, PVI_LINE, PVI_BACK, PVI_BACK_OVER,
+	PVI_SHUF_L, PVI_SHUF_L_OVER, PVI_SHUF_L_ON, PVI_SHUF_I, PVI_SHUF_I_OVER, PVI_SHUF_I_ON,
 	PVI_MINUS_L, PVI_MINUS_L_OVER, PVI_PLUS_L, PVI_PLUS_L_OVER, PVI_MINUS_I, PVI_MINUS_I_OVER, PVI_PLUS_I, PVI_PLUS_I_OVER,
 	PVI_ICON, PVI_ICON_ON = PVI_ICON + TAB_COUNT, PVI_COUNT };
 static GuiImageData *pvData[PVI_COUNT];
@@ -5297,6 +5302,7 @@ static void PandoraLook(bool on)
 	static const u8 *png[PVI_COUNT] = { pv_tab_png, pv_tab_over_png, pv_tab_on_png, pv_round_png, pv_round_over_png, pv_round_on_png,
 		pv_volume_png, pv_next_png, pv_pause_png, pv_play_png, pv_pill_one_png, pv_pill_one_over_png, pv_prog_track_png,
 		pv_prog_left_png, pv_prog_mid_png, pv_prog_right_png, pv_prog_line_png, pv_pill_b_png, pv_pill_b_over_png,
+		pv_shuf_l_png, pv_shuf_l_over_png, pv_shuf_l_on_png, pv_shuf_i_png, pv_shuf_i_over_png, pv_shuf_i_on_png,
 		pv_minus_l_png, pv_minus_l_over_png, pv_plus_l_png, pv_plus_l_over_png,
 		pv_minus_i_png, pv_minus_i_over_png, pv_plus_i_png, pv_plus_i_over_png,
 		pv_t_home_png, pv_t_videos_png, pv_t_music_png, pv_t_pandora_png, pv_t_radio_png, pv_t_dvd_png, pv_t_settings_png,
@@ -5470,6 +5476,20 @@ static void MenuPandora()
 	likeBtn.SetSelectable(false);
 	likeBtn.SetVisible(false);
 
+	// tim63: channel shuffle: beside the tabs over the stations, in the bar on the song's page; white when on
+	GuiTrigger trigTwo;
+	trigTwo.SetButtonOnlyTrigger(-1, WPAD_BUTTON_2, 0, 0);
+	GuiImage shufL(pvData[PVI_SHUF_L]), shufLO(pvData[PVI_SHUF_L_OVER]), shufLN(pvData[PVI_SHUF_L_ON]);
+	GuiImage shufI(pvData[PVI_SHUF_I]), shufIO(pvData[PVI_SHUF_I_OVER]), shufIN(pvData[PVI_SHUF_I_ON]);
+	GuiText shufTxt("Shuffle", 15, UI_TEXT_ON_DARK);
+	shufTxt.SetAlignment(ALIGN_LEFT, ALIGN_MIDDLE);
+	shufTxt.SetPosition(68, 0);
+	GuiButton shufBtn(shufI.GetWidth(), shufI.GetHeight());
+	shufBtn.SetTrigger(&trigTwo);
+	shufBtn.SetTrigger(trigA);
+	shufBtn.SetSelectable(false);
+	u64 shufSaid = 0; // when it was switched
+
 	audiobar->SetState(STATE_DEFAULT);
 	HideAudioVolumeLevelBar();
 	audiobarPlaylistBtn->SetVisible(false);
@@ -5566,6 +5586,7 @@ static void MenuPandora()
 			view->SetMode(PV_STATIONS);
 			mainWindow->Append(bottomBar);
 			mainWindow->Append(topBar);
+			mainWindow->Append(&shufBtn);
 			ResumeGui();
 			PandoraArtShow(0, true);
 
@@ -5642,6 +5663,19 @@ static void MenuPandora()
 			}
 		}
 
+		// ---- channel shuffle
+		if(shufBtn.GetState() == STATE_CLICKED)
+		{
+			shufBtn.ResetState();
+			WiiSettings.pandoraShuffle = !WiiSettings.pandoraShuffle;
+			PandoraShuffleSwitched();
+			SaveSettings(SILENT);
+			shufSaid = gettime();
+			polled = 0;
+		}
+		if(shufSaid && diff_sec(shufSaid, gettime()) >= 5)
+			shufSaid = 0;
+
 		// ---- what is playing
 		bool playing = wiiAudioOnly();
 		if(playing)
@@ -5678,12 +5712,20 @@ static void MenuPandora()
 				view->ReadStations();
 			}
 
-			if(view->Mode() == PV_PLAYING)
+			if(shufSaid) // it was just switched: say so for a moment
 			{
-				char tk[64];
+				char every[64];
+				snprintf(every, sizeof(every), "A new channel every %d songs", WiiSettings.pandoraShuffleSongs);
+				SetTopTitle(WiiSettings.pandoraShuffle ? "Shuffle is on" : "Shuffle is off",
+					WiiSettings.pandoraShuffle ? every : "Stays on one channel");
+			}
+			else if(view->Mode() == PV_PLAYING)
+			{
+				char tk[64], line[128];
 				if(!view->Station(view->Find(now), tk, title))
 					snprintf(title, sizeof(title), "Pandora");
-				SetTopTitle(title, "Pandora");
+				PandoraShuffleText(line, sizeof(line));
+				SetTopTitle(title, line[0] ? line : "Pandora");
 			}
 			else
 			{
@@ -5693,7 +5735,7 @@ static void MenuPandora()
 		}
 
 		// ---- the buttons in the bar
-		int want = (audio ? 1 : 0) + (pandora ? 2 : 0) + (view->Mode() == PV_PLAYING ? 4 : 0);
+		int want = (audio ? 1 : 0) + (pandora ? 2 : 0) + (view->Mode() == PV_PLAYING ? 4 : 0) + (WiiSettings.pandoraShuffle ? 8 : 0);
 		if(want != laid)
 		{
 			laid = want;
@@ -5717,6 +5759,15 @@ static void MenuPandora()
 			likeBtn.SetPosition(song ? 550 : 588, UI_CTRL_Y-4);
 			downBtn.SetVisible(pandora);
 			likeBtn.SetVisible(pandora);
+			bool shuf = WiiSettings.pandoraShuffle != 0;
+			shufBtn.SetImage(song ? (shuf ? &shufLN : &shufL) : (shuf ? &shufIN : &shufI));
+			shufBtn.SetImageOver(shuf ? NULL : (song ? &shufLO : &shufIO));
+			shufTxt.SetColor(shuf ? (GXColor){0x15, 0x2F, 0xB4, 255} : UI_TEXT_ON_DARK);
+			shufBtn.SetLabel(song ? &shufTxt : NULL);
+			shufBtn.SetSize(song ? shufL.GetWidth() : shufI.GetWidth(), shufL.GetHeight());
+			shufBtn.SetPosition(song ? 270 : 370, song ? UI_CTRL_Y-4 : UI_TOP_Y-4);
+			topTitle->SetMaxWidth(song ? UI_TITLE_W : 370 - UI_TITLE_X); // (room for the button)
+			topPath->SetMaxWidth(song ? UI_TITLE_W : 370 - UI_TITLE_X);
 			if(audio && !mainWindow->Find(audiobar))
 			{
 				mainWindow->Append(audiobar);
@@ -5813,6 +5864,9 @@ leave:
 	mainWindow->Remove(audiobar);
 	mainWindow->Remove(&downBtn);
 	mainWindow->Remove(&likeBtn);
+	mainWindow->Remove(&shufBtn);
+	topTitle->SetMaxWidth(UI_TITLE_W);
+	topPath->SetMaxWidth(UI_TITLE_W);
 	mainWindow->Remove(&upBtn);
 	mainWindow->Remove(view);
 	mainWindow->Remove(&back);
@@ -7223,6 +7277,9 @@ static void MenuSettingsOnlineMedia()
 	sprintf(options.name[i++], "Banner Screensaver");
 	sprintf(options.name[i++], "Pandora Email");
 	sprintf(options.name[i++], "Pandora Password");
+	sprintf(options.name[i++], "Pandora Channel Shuffle");
+	sprintf(options.name[i++], "Songs per Channel");
+	sprintf(options.name[i++], "Shuffle From");
 
 	options.length = i;
 
@@ -7334,6 +7391,23 @@ static void MenuSettingsOnlineMedia()
 				memset(pw, 0, sizeof(pw));
 				break;
 			}
+			case 7:
+				WiiSettings.pandoraShuffle = !WiiSettings.pandoraShuffle;
+				PandoraShuffleSwitched();
+				break;
+			case 8:
+			{
+				static const int steps[] = { 3, 5, 8, 10 };
+				int next = steps[0];
+				for(int k = 3; k >= 0; k--)
+					if(steps[k] > WiiSettings.pandoraShuffleSongs)
+						next = steps[k];
+				WiiSettings.pandoraShuffleSongs = next;
+				break;
+			}
+			case 9:
+				WiiSettings.pandoraShuffleAll = !WiiSettings.pandoraShuffleAll;
+				break;
 		}
 
 		if(ret >= 0 || firstRun)
@@ -7373,6 +7447,9 @@ static void MenuSettingsOnlineMedia()
 			sprintf(options.value[4], "%s", WiiSettings.onlineBanners ? "On" : "Off");
 			snprintf(options.value[5], 60, "%s", WiiSettings.pandoraEmail[0] ? WiiSettings.pandoraEmail : "(not set)");
 			sprintf(options.value[6], "%s", WiiSettings.pandoraPassword[0] ? "********" : "(not set)");
+			sprintf(options.value[7], "%s", WiiSettings.pandoraShuffle ? "On" : "Off");
+			sprintf(options.value[8], "%d", WiiSettings.pandoraShuffleSongs);
+			sprintf(options.value[9], "%s", WiiSettings.pandoraShuffleAll ? "All channels" : "Channels played before");
 			optionBrowser.TriggerUpdate();
 		}
 

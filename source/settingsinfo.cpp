@@ -78,6 +78,9 @@ const SettingInfo settingInfos[] = {
 {O, "Banner Screensaver", SI_CHOICE, "On=From the internet|Off=From the Banner Folder", "Where Screensaver Banners (Global) takes its pictures."},
 {O, "Pandora Email", SI_TEXT, "Change email", "The email address of your Pandora account."},
 {O, "Pandora Password", SI_OPEN, "Type a new password", "The password of your Pandora account. It is saved on the SD card as plain text."},
+{O, "Pandora Channel Shuffle", SI_CHOICE, "On|Off", "Pandora goes on to another channel after a few songs. Button 2 on the Pandora pages does the same."},
+{O, "Songs per Channel", SI_CHOICE, "3|5|8|10", "How many songs Channel Shuffle plays before it moves on."},
+{O, "Shuffle From", SI_CHOICE, "Channels played before|All channels", "Which channels take part. Christmas channels only do from November 20 to January 1."},
 
 {N, "Add SMB Share", SI_OPEN, "Add", "A folder shared by a computer or a network drive. It then shows among the drives."},
 {N, "Add FTP Site", SI_OPEN, "Add", "Files on an FTP server. It then shows among the drives."},

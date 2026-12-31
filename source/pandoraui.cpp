@@ -684,7 +684,10 @@ static void LocksInit()
 static void StationFile(const char *dir, const char *token, char *out, size_t size);
 static void MigrateLegacy(const char *dir);
 static bool PrepareStation(int gen, const char *dir); // (tim44, below)
-#define KEEP_STATIONS 10 // (tim44) songs are kept for this many of the stations played most recently
+// (tim44) songs are kept for this many of the stations played most recently. tim63: 48, was 10: channel
+// shuffle goes round all of them, and a station has up to 13 songs of about 4 MB, so 2.5 GB at the most.
+#define KEEP_STATIONS 48
+static bool PrepareNext(int gen, const char *dir); // (tim63, below) channel shuffle
 static volatile int saveWanted = 0; // other threads: ask the download thread to rewrite saved.txt
 
 static bool CacheDir(char *dir, size_t size)
@@ -754,19 +757,22 @@ static void CleanCache()
 	LWP_MutexUnlock(infoLock);
 
 	// the stations whose lists are kept
-	static char keepFiles[KEEP_STATIONS + 1][1200];
+	static char keepFiles[KEEP_STATIONS + 1][80]; // their names in the folder, with a / in front
 	static char recent[1024], cur[64];
 	int nFiles = 0;
 	LWP_MutexLock(netLock);
 	snprintf(cur, sizeof(cur), "%s", stationToken);
 	LWP_MutexUnlock(netLock);
 	if(cur[0])
-		StationFile(dir, cur, keepFiles[nFiles++], sizeof(keepFiles[0]));
+		StationFile("", cur, keepFiles[nFiles++], sizeof(keepFiles[0]));
 	snprintf(recent, sizeof(recent), "%s", WiiSettings.pandoraRecent);
 	char *save = NULL;
 	for(char *tok = strtok_r(recent, ",", &save); tok && nFiles < KEEP_STATIONS + 1; tok = strtok_r(NULL, ",", &save))
 		if(strcmp(tok, cur) != 0)
-			StationFile(dir, tok, keepFiles[nFiles++], sizeof(keepFiles[0]));
+			StationFile("", tok, keepFiles[nFiles++], sizeof(keepFiles[0]));
+	// tim63: the list of recent stations is saved with the settings, not at every shuffle: after a
+	// power-off it does not know the last ones. Other stations stay too while there is room.
+	int room = KEEP_STATIONS + 1 - nFiles;
 
 	static char full[1400], line[3200];
 	DIR *d = opendir(dir);
@@ -784,7 +790,12 @@ static void CleanCache()
 		snprintf(full, sizeof(full), "%s/%s", dir, e->d_name);
 		bool wanted = false;
 		for(int i = 0; i < nFiles && !wanted; i++)
-			wanted = strcmp(full, keepFiles[i]) == 0;
+			wanted = strcmp(e->d_name, keepFiles[i] + 1) == 0;
+		if(!wanted && room > 0)
+		{
+			room--;
+			wanted = true;
+		}
 		if(!wanted)
 		{
 			remove(full);
@@ -861,8 +872,10 @@ static ReadyEntry readyTab[READY_MAX];
 static int readyCount = 0;
 static void ReadyChanged(); // (below: the stations page reads its tiles again)
 
-// reads every station's list in the cache folder and looks for its songs' files (up to about
-// 150 of them): for a background thread
+// reads every station's list in the cache folder and looks for its songs' files: for a background
+// thread. tim63: the folder is read once and the numbers of its files noted; with 48 stations kept
+// there can be 600 songs, and asking for each file by name reads through the folder every time.
+#define READY_NUMS 65536
 static void ReadyScan()
 {
 	static ReadyEntry found[READY_MAX];
@@ -875,6 +888,15 @@ static void ReadyScan()
 		return;
 	int n = 0;
 	struct dirent *e;
+	u8 *there = (u8 *)calloc(READY_NUMS / 8, 1); // (without it each file is asked for by name)
+	while(there && (e = readdir(d)) != NULL)
+	{
+		int num = FileNum(e->d_name);
+		if(num >= 0 && num < READY_NUMS)
+			there[num / 8] |= 1 << (num % 8);
+	}
+	if(there)
+		rewinddir(d);
 	while((e = readdir(d)) != NULL && n < READY_MAX)
 	{
 		if(strncmp(e->d_name, "st_", 3) != 0)
@@ -900,7 +922,10 @@ static void ReadyScan()
 			char *tab = strchr(song, '\t');
 			if(tab) *tab = 0;
 			struct stat sb;
-			if(song[0] && stat(song, &sb) == 0 && sb.st_size >= 16*1024) // (as LoadKept)
+			int num = FileNum(song);
+			if(there && num >= 0 && num < READY_NUMS)
+				r->n += (there[num / 8] >> (num % 8)) & 1;
+			else if(song[0] && stat(song, &sb) == 0 && sb.st_size >= 16*1024) // (as LoadKept)
 				r->n++;
 		}
 		if(f)
@@ -910,6 +935,7 @@ static void ReadyScan()
 			n++;
 	}
 	closedir(d);
+	free(there);
 
 	LWP_MutexLock(readyLock);
 	bool changed = n != readyCount; // (only whether a station has songs matters to the page)
@@ -1150,6 +1176,23 @@ static void *PrefetchThread(void *arg)
 		if(!have || !CacheDir(dir, sizeof(dir)))
 			continue;
 
+		// tim63: channel shuffle: once a few songs of this channel are on the card, the next channel
+		// comes before the rest of them
+		if(WiiSettings.pandoraShuffle && settled && pandoraPlaying)
+		{
+			int done = 0;
+			LWP_MutexLock(pfLock);
+			for(int i = 1; i < n; i++)
+			{
+				PfSlot *sl = FindSlot(plan[i].trackToken);
+				if(sl && sl->songState == PF_DONE)
+					done++;
+			}
+			LWP_MutexUnlock(pfLock);
+			if(done >= 3 && PrepareNext(gen, dir))
+				continue;
+		}
+
 		// pick the next thing to download, most urgent first
 		int job = -1;
 		bool jobCover = false;
@@ -1365,32 +1408,41 @@ static void Clean(char *dst, const char *src, int size) // no tabs or line break
 }
 
 // writes the list of downloaded songs not yet played, in the order they will play
+static void SaveKeptIn(bool haveNet);
 static void SaveKept()
+{
+	if(saveLock == LWP_MUTEX_NULL)
+		return;
+	LWP_MutexLock(saveLock);
+	SaveKeptIn(false);
+	LWP_MutexUnlock(saveLock);
+}
+
+// call with saveLock held; haveNet: with netLock held too
+static void SaveKeptIn(bool haveNet)
 {
 	static PandoraSong ahead[PF_AHEAD + 2];
 	static char station[64];
 	static char line[3200];
 	char dir[1100], path[1200];
-	if(saveLock == LWP_MUTEX_NULL || pfLock == LWP_MUTEX_NULL || !CacheDir(dir, sizeof(dir)))
+	if(pfLock == LWP_MUTEX_NULL || !CacheDir(dir, sizeof(dir)))
 		return;
-	LWP_MutexLock(saveLock);
 	int n = 0;
-	LWP_MutexLock(netLock);
+	if(!haveNet)
+		LWP_MutexLock(netLock);
 	snprintf(station, sizeof(station), "%s", stationToken);
 	int sg = stationGen;
 	Settle();
 	// (tim59: while an old song plays again, the due song has not been played either)
 	for(int k = holdPlace ? 0 : 1; queue && queuePos + k < queueCount && n < PF_AHEAD + 2; k++)
 		ahead[n++] = queue[queuePos + k];
-	LWP_MutexUnlock(netLock);
+	if(!haveNet)
+		LWP_MutexUnlock(netLock);
 	LWP_MutexLock(pfLock);
 	bool changing = sg != pfGen; // (tim44) a station is starting: the slots no longer match this list
 	LWP_MutexUnlock(pfLock);
 	if(changing || !station[0])
-	{
-		LWP_MutexUnlock(saveLock);
 		return;
-	}
 
 	StationFile(dir, station, path, sizeof(path));
 	FILE *f = fopen(path, "wb");
@@ -1425,7 +1477,6 @@ static void SaveKept()
 		}
 		fclose(f);
 	}
-	LWP_MutexUnlock(saveLock);
 	readyDirty = 1;
 }
 
@@ -1446,23 +1497,28 @@ static char *Field(char **p) // next tab-separated field
 }
 
 // the songs kept for station token: into kept[] (and their slots, as downloaded); returns how many
+static int LoadKeptIn(const char *token, PandoraSong *kept, int max);
 static int LoadKept(const char *token, PandoraSong *kept, int max)
+{
+	if(saveLock == LWP_MUTEX_NULL)
+		LWP_MutexInit(&saveLock, false);
+	LWP_MutexLock(saveLock);
+	int n = LoadKeptIn(token, kept, max);
+	LWP_MutexUnlock(saveLock);
+	return n;
+}
+
+static int LoadKeptIn(const char *token, PandoraSong *kept, int max) // call with saveLock held
 {
 	char dir[1100], path[1200];
 	static char line[3200];
 	if(!CacheDir(dir, sizeof(dir)))
 		return 0;
-	if(saveLock == LWP_MUTEX_NULL)
-		LWP_MutexInit(&saveLock, false);
-	LWP_MutexLock(saveLock);
 	MigrateLegacy(dir);
 	StationFile(dir, token, path, sizeof(path));
 	FILE *f = fopen(path, "rb");
 	if(!f)
-	{
-		LWP_MutexUnlock(saveLock);
 		return 0;
-	}
 	int n = 0;
 	bool rightStation = false;
 	while(fgets(line, sizeof(line), f))
@@ -1517,7 +1573,6 @@ static int LoadKept(const char *token, PandoraSong *kept, int max)
 			n++;
 	}
 	fclose(f);
-	LWP_MutexUnlock(saveLock);
 	return n;
 }
 
@@ -1598,7 +1653,7 @@ static void AppendKept(const char *dir, const char *token, const PandoraSong *s,
 	readyDirty = 1;
 }
 
-static void PrepareOne(int gen, const char *dir, const char *token)
+static int PrepareOne(int gen, const char *dir, const char *token) // returns the songs it brought
 {
 	static char name[80];
 	snprintf(name, sizeof(name), "%s", NameOf(token));
@@ -1609,7 +1664,7 @@ static void PrepareOne(int gen, const char *dir, const char *token)
 	if(n <= 0)
 	{
 		free(songs);
-		return;
+		return 0;
 	}
 	static char song[1100], cover[1100];
 	int got = 0;
@@ -1643,6 +1698,74 @@ static void PrepareOne(int gen, const char *dir, const char *token)
 	}
 	free(songs);
 	StreamLogNote("getting \"%s\" ready: %d song%s on the card for it now", name, got, got == 1 ? "" : "s");
+	return got;
+}
+
+/****************************************************************************
+ * Channel shuffle (tim63)
+ * Tim (Dec 31): "it can play maybe 5 songs from one channel, then hop over to
+ * another channel, and keep the music changing and different as it plays all
+ * day". While a channel plays, the download thread picks the next one and gets
+ * songs of it on the card (PrepareNext); after the set number of songs the
+ * player goes over to it between two songs (ShuffleHop). It only ever goes to
+ * a channel with songs on the card, so there is no silence: until one is
+ * ready the channel that is playing goes on.
+ * (Pandora's own "Shuffle" station is something else: it mixes single songs.)
+ ***************************************************************************/
+#define SHUF_PAST 64
+static int shufCount = 0;                 // songs begun on this channel
+static char shufNext[64] = "";            // guarded by infoLock: the channel to go to
+static char shufPast[SHUF_PAST][64];      // guarded by infoLock: channels played, newest at shufPastN-1
+static int shufPastN = 0;
+
+static bool ShufflePick(char *out, bool readyOnly); // (below, with the stations)
+
+static void ShuffleStarted(const char *token) // a channel starts, by hand or by shuffle
+{
+	LWP_MutexLock(infoLock);
+	shufCount = 1;
+	shufNext[0] = 0;
+	snprintf(shufPast[shufPastN % SHUF_PAST], 64, "%s", token);
+	shufPastN++;
+	LWP_MutexUnlock(infoLock);
+}
+
+static int ShuffleSongs() { return WiiSettings.pandoraShuffleSongs > 0 ? WiiSettings.pandoraShuffleSongs : 5; }
+
+// download thread: chooses the next channel and gets songs of it on the card. True when it took time.
+static bool PrepareNext(int gen, const char *dir)
+{
+	static char tok[64];
+	static u64 lastLook = 0, failedAt = 0;
+	u64 now = gettime();
+	LWP_MutexLock(infoLock);
+	bool have = shufNext[0] != 0;
+	LWP_MutexUnlock(infoLock);
+	if(have || (lastLook && diff_sec(lastLook, now) < 5))
+		return false;
+	lastLook = now;
+	// after a failure (no connection, or Pandora refuses): for 10 minutes only channels with songs already
+	bool ask = !failedAt || diff_sec(failedAt, now) >= 600;
+	if(!ShufflePick(tok, !ask))
+		return false;
+	int kept = CountKept(dir, tok);
+	bool took = false;
+	if(ask && kept < 2)
+	{
+		took = true;
+		int got = PrepareOne(gen, dir, tok);
+		if(gen != pfGen)
+			return true; // another station was started meanwhile
+		kept += got;
+		failedAt = got > 0 ? 0 : gettime();
+	}
+	if(kept < 1 && (!ShufflePick(tok, true) || CountKept(dir, tok) < 1))
+		return took;
+	LWP_MutexLock(infoLock);
+	if(gen == pfGen)
+		snprintf(shufNext, sizeof(shufNext), "%s", tok);
+	LWP_MutexUnlock(infoLock);
+	return took;
 }
 
 // one station at a time; true when it did something
@@ -1901,6 +2024,7 @@ void PandoraStartStatus(PandoraStartInfo *o)
 	o->quiet = (int)diff_sec(grewAt, now);
 }
 
+static PandoraSong keptSongs[PF_AHEAD + 1]; // a station's songs from the card (one caller at a time: see ChooseNext)
 bool PandoraStartStation(const char *token, const char *name)
 {
 	Init();
@@ -1924,7 +2048,7 @@ bool PandoraStartStation(const char *token, const char *name)
 	startTok[0] = 0;
 
 	// tim40: songs kept from the last session of this station play first, at once
-	static PandoraSong kept[PF_AHEAD + 1];
+	PandoraSong *kept = keptSongs;
 	int nKept = appPath[0] ? LoadKept(token, kept, PF_AHEAD + 1) : 0;
 	startKept = nKept;
 
@@ -2037,6 +2161,7 @@ bool PandoraStartStation(const char *token, const char *name)
 	SetCurrent(&first, file[0] ? file : NULL); // (without a file: only if a kept song's file is missing, which cannot be since tim55)
 	LWP_MutexUnlock(netLock);
 	netWanted--;
+	ShuffleStarted(token);
 	saveWanted = 1; // the song now playing is no longer among the kept ones
 
 	// remember it for the "most recently played" order (saved now, in case of a power-off)
@@ -2052,9 +2177,9 @@ bool PandoraStartStation(const char *token, const char *name)
 // `patience` seconds; new ones are looked for again when it ends. Nothing is streamed any more.
 // Call without any lock held.
 enum { NEXT_NONE, NEXT_NEW, NEXT_AGAIN };
+static PandoraSong look[PF_AHEAD + 2]; // static: one caller at a time (the player, or the GUI while the player is idle)
 static int ChooseNext(PandoraSong *s, char *file, int size, int patience)
 {
-	static PandoraSong look[PF_AHEAD + 2]; // static: one caller at a time (the player, or the GUI while the player is idle)
 	u64 t0 = gettime();
 	bool said = false;
 	int n = 0;
@@ -2145,6 +2270,111 @@ static int ChooseNext(PandoraSong *s, char *file, int size, int patience)
 	return NEXT_NONE;
 }
 
+// tim63: is a song of this station on the card, to be played next?
+static bool SongReady()
+{
+	bool ready = false;
+	int n = LookAhead(look, PF_AHEAD + 2);
+	LWP_MutexLock(pfLock);
+	for(int k = 0; k < n && !ready; k++)
+	{
+		PfSlot *slot = FindSlot(look[k].trackToken);
+		ready = slot && slot->songState == PF_DONE;
+	}
+	LWP_MutexUnlock(pfLock);
+	return ready;
+}
+
+// tim63: channel shuffle: goes over to the next channel, with its first song from the card. False:
+// not now, the channel that is playing goes on. Called between two songs, holdPlace set. It never
+// waits long: the two locks are taken only when they are free (the download thread holds netLock
+// while Pandora is asked for songs, a minute and more over a bad connection).
+static bool ShuffleHop()
+{
+	static char next[64], old[64], oldName[128], name[96], file[1100];
+	u64 t0 = gettime();
+	LWP_MutexLock(infoLock);
+	snprintf(next, sizeof(next), "%s", shufNext);
+	int songs = shufCount;
+	LWP_MutexUnlock(infoLock);
+	if(!next[0] && !ShufflePick(next, true))
+		return false;
+	if(!PandoraStationName(next, name, sizeof(name)) || saveLock == LWP_MUTEX_NULL || pfLock == LWP_MUTEX_NULL)
+		return false;
+	while(true)
+	{
+		if(LWP_MutexTryLock(saveLock) == 0)
+		{
+			if(LWP_MutexTryLock(netLock) == 0)
+				break;
+			LWP_MutexUnlock(saveLock);
+		}
+		if(diff_msec(t0, gettime()) > 1500 || controlledbygui == 2 || ExitRequested)
+		{
+			StreamLogNote("channel shuffle: not now (Pandora is being asked for songs): one more song here");
+			return false;
+		}
+		usleep(20000);
+	}
+	LWP_MutexLock(pfLock);
+	bool settled = stationGen == pfGen;
+	LWP_MutexUnlock(pfLock);
+	PandoraSong *q = NULL;
+	int n = 0;
+	file[0] = 0;
+	if(settled && strcmp(next, stationToken) != 0)
+	{
+		SaveKeptIn(true); // this station's songs wait for its next turn
+		snprintf(old, sizeof(old), "%s", stationToken);
+		snprintf(oldName, sizeof(oldName), "%s", stationName);
+		ForgetPrefetch();
+		n = LoadKeptIn(next, keptSongs, PF_AHEAD + 1);
+		if(n > 0 && (q = (PandoraSong *)malloc(sizeof(PandoraSong) * n)) != NULL)
+		{
+			memcpy(q, keptSongs, sizeof(PandoraSong) * n);
+			LWP_MutexLock(pfLock);
+			PfSlot *slot = FindSlot(keptSongs[0].trackToken);
+			snprintf(file, sizeof(file), "%s", slot ? slot->song : "");
+			LWP_MutexUnlock(pfLock);
+		}
+		if(!file[0])
+		{
+			// its songs are gone after all: stay, with the songs just saved
+			free(q);
+			q = NULL;
+			ForgetPrefetch();
+			LoadKeptIn(old, keptSongs, PF_AHEAD + 1);
+			stationGen = pfGen; // (the queue is still this station's)
+		}
+	}
+	if(q)
+	{
+		SetQueue(q, n);
+		snprintf(stationToken, sizeof(stationToken), "%s", next);
+		snprintf(stationName, sizeof(stationName), "%s", name);
+		stationGen = pfGen;
+		ForgetPlayed(next);
+		holdPlace = false;
+		SetCurrent(&keptSongs[0], file);
+		PandoraRememberStation(WiiSettings.pandoraRecent, sizeof(WiiSettings.pandoraRecent), next);
+	}
+	LWP_MutexUnlock(netLock);
+	LWP_MutexUnlock(saveLock);
+	if(!q)
+	{
+		LWP_MutexLock(infoLock);
+		shufNext[0] = 0; // another one is chosen
+		LWP_MutexUnlock(infoLock);
+		StreamLogNote("channel shuffle: \"%s\" has no songs on the card after all: staying here", name);
+		return false;
+	}
+	ShuffleStarted(next);
+	saveWanted = 1;
+	StreamLogNote("channel shuffle: %d song%s of \"%s\", now \"%s\" (%d on the card for it; changed in %d ms)",
+		songs, songs == 1 ? "" : "s", oldName, name, n, (int)diff_msec(t0, gettime()));
+	return true;
+}
+
 bool PandoraAdvance()
 {
 	Init();
@@ -2158,6 +2388,9 @@ bool PandoraAdvance()
 		more |= played[i].at != 0;
 	LWP_MutexUnlock(infoLock);
 	holdPlace = true; // until a new song plays
+	// tim63: on to another channel, after enough songs of this one or when it has none left on the card
+	if(WiiSettings.pandoraShuffle && (shufCount >= ShuffleSongs() || !SongReady()) && ShuffleHop())
+		return true;
 	if(!more && LookAhead(NULL, 1) == 0)
 	{
 		// nothing to fall back on: Pandora is asked here and now when it has sent no more songs
@@ -2181,6 +2414,9 @@ bool PandoraAdvance()
 	if(what == NEXT_NEW)
 		holdPlace = false;
 	SetCurrent(&s, file);
+	LWP_MutexLock(infoLock);
+	shufCount++;
+	LWP_MutexUnlock(infoLock);
 	saveWanted = 1; // the song now playing is no longer among the kept ones
 	return true;
 }
@@ -2822,6 +3058,109 @@ bool PandoraStationName(const char *token, char *out, int size)
 			snprintf(out, size, "%s", stInfo[i].name);
 	LWP_MutexUnlock(stLock);
 	return out[0] != 0;
+}
+
+// tim63: Christmas stations only take part in channel shuffle from Nov 20 to Jan 1
+static bool OutOfSeason(const char *name)
+{
+	char low[96];
+	int i = 0;
+	for(; name[i] && i < 95; i++)
+		low[i] = tolower((unsigned char)name[i]);
+	low[i] = 0;
+	if(!strstr(low, "christmas") && !strstr(low, "xmas"))
+		return false;
+	time_t t = time(NULL);
+	struct tm *d = localtime(&t);
+	if(!d)
+		return false;
+	int day = (d->tm_mon + 1) * 100 + d->tm_mday;
+	return day > 101 && day < 1120;
+}
+
+// tim63: a channel for the shuffle: any but the one playing and those played lately (two thirds of
+// them are left out, newest first, so each has its turn). readyOnly: only those with songs on the card.
+static bool ShufflePick(char *out, bool readyOnly)
+{
+	static u32 seed = 0;
+	static short pool[PANDORA_MAX_STATIONS], since[PANDORA_MAX_STATIONS];
+	out[0] = 0;
+	if(stLock == LWP_MUTEX_NULL)
+		return false;
+	LWP_MutexLock(stLock);
+	int n = 0;
+	for(int all = WiiSettings.pandoraShuffleAll ? 1 : 0; all < 2 && n < 3; all++)
+	{
+		// only those played before; all of them if that leaves fewer than 3
+		n = 0;
+		for(int i = 0; i < stCount && n < PANDORA_MAX_STATIONS; i++)
+		{
+			if(stInfo[i].shuffle || (!all && stInfo[i].last <= 0) || OutOfSeason(stInfo[i].name))
+				continue;
+			pool[n++] = i;
+		}
+	}
+	int total = n;
+	LWP_MutexLock(infoLock);
+	int past = shufPastN < SHUF_PAST ? shufPastN : SHUF_PAST;
+	for(int i = 0; i < n; i++)
+	{
+		since[i] = 999; // how many channels ago it played
+		for(int k = 0; k < past && since[i] == 999; k++)
+			if(strcmp(shufPast[(shufPastN - 1 - k) % SHUF_PAST], stInfo[pool[i]].token) == 0)
+				since[i] = k;
+	}
+	LWP_MutexUnlock(infoLock);
+	int rest = total * 2 / 3;
+	if(rest < 1) rest = 1;
+	int left = 0;
+	for(; rest >= 1 && !left; rest = rest > 1 ? rest / 2 : 0) // (few with songs on the card: a shorter rest)
+	{
+		for(int i = 0; i < n; i++)
+			if(since[i] >= rest && (!readyOnly || PandoraStationReady(stInfo[pool[i]].token) > 0))
+				left++;
+		if(left)
+		{
+			seed = (seed ^ (u32)gettime()) * 1664525u + 1013904223u;
+			seed ^= seed >> 15;
+			int k = seed % left;
+			for(int i = 0; i < n && !out[0]; i++)
+				if(since[i] >= rest && (!readyOnly || PandoraStationReady(stInfo[pool[i]].token) > 0) && k-- == 0)
+					snprintf(out, 64, "%s", stInfo[pool[i]].token);
+		}
+	}
+	LWP_MutexUnlock(stLock);
+	return out[0] != 0;
+}
+
+// tim63: the shuffle was switched on or off: the song playing now counts as the first
+void PandoraShuffleSwitched()
+{
+	if(infoLock == LWP_MUTEX_NULL)
+		return;
+	LWP_MutexLock(infoLock);
+	shufCount = 1;
+	shufNext[0] = 0;
+	LWP_MutexUnlock(infoLock);
+	StreamLogNote("channel shuffle: %s", WiiSettings.pandoraShuffle ? "on" : "off");
+}
+
+// tim63: the shuffle's line on the song's page, "" when it is off
+void PandoraShuffleText(char *out, int size)
+{
+	static char next[64], name[96];
+	out[0] = 0;
+	if(!WiiSettings.pandoraShuffle || infoLock == LWP_MUTEX_NULL)
+		return;
+	LWP_MutexLock(infoLock);
+	int n = shufCount;
+	snprintf(next, sizeof(next), "%s", shufNext);
+	LWP_MutexUnlock(infoLock);
+	bool known = next[0] && PandoraStationName(next, name, sizeof(name));
+	if(n < ShuffleSongs())
+		snprintf(out, size, known ? "Song %d of %d, then %s" : "Song %d of %d", n, ShuffleSongs(), name);
+	else
+		snprintf(out, size, known ? "Next: %s" : "Getting the next channel ready", name);
 }
 
 // tim57: a station has gained or lost its songs on the card: the page reads its tiles again
