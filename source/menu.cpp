@@ -1876,6 +1876,7 @@ static void *GuiThread (void *arg)
 			// Tim's build: start the exit watchdog first, so nothing below (or a menu
 			// that is busy waiting) can leave the app stuck behind a black screen
 			ActivateExitThread();
+			StreamLogNote("closing WiiMC: asked for%s", YouTubePlaying() ? " (a YouTube video is open)" : ""); // yt10
 			if(NetworkStarting() >= 0) // tim61
 				StreamLogNote("closing WiiMC while the Wii's network is still starting (%d s)", NetworkStarting());
 
@@ -10098,6 +10099,8 @@ void WiiMenu()
 
 	StartGuiThreads();
 	EnableRumble();
+	if(!firstboot)
+		StreamLogNote("menus: started again"); // yt10 (after a video)
 
 	usleep(2000);
 	// Load settings (only happens once)

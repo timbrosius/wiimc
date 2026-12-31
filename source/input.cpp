@@ -25,6 +25,7 @@
 #include "mplayer/input/input.h"
 #include "mplayer/osdep/gx_supp.h"
 #include "utils/3ds.h"
+#include "streamlog.h"
 
 #define RUMBLE_MAX				60000
 #define RUMBLE_COOLOFF			10000000
@@ -222,6 +223,14 @@ void MPlayerInput()
 		ExitRequested = true;
 	} else if(ExitRequested || userInput[0].wpad->btns_d & WPAD_BUTTON_HOME || down & PAD_BUTTON_START ||
 			userInput[0].cpad.data.down & CTR_BUTTON_START) {
+		static bool saidExit = false; // yt10: for the log (this runs on every pass once WiiMC is closing)
+		if(!ExitRequested)
+			StreamLogNote("video: Home pressed");
+		else if(!saidExit)
+		{
+			saidExit = true;
+			StreamLogNote("video: WiiMC is closing; leaving the video");
+		}
 		if(wiiIsPaused())
 			wiiPause();
 		wiiGotoGui();

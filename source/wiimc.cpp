@@ -142,6 +142,7 @@ static void EndWiiIfNetworkStuck()
 static void *lastthread(void *arg) // tim61: when even the exit thread below got stuck
 {
 	sleep(14);
+	StreamLogNote("closing WiiMC: not done after 14 s; restarting the Wii"); // yt10 (nothing is written if the card is unmounted)
 	EndWii();
 	return NULL;
 }
@@ -1345,6 +1346,7 @@ int main(int argc, char *argv[])
 	}
  	
  	// application exiting
+	StreamLogNote("closing WiiMC: the menus have stopped"); // yt10
 	SuspendDeviceThread();
 	SuspendParseThread();
 	StopGX();

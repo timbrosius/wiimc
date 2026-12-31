@@ -4425,6 +4425,7 @@ if (mpctx->sh_video)
 	stream_cache_min_percent=orig_stream_cache_min_percent;
 	stream_cache_seek_min_percent=orig_stream_cache_seek_min_percent;
 	film_running=1;
+	film_leave=0;
 
 	if(strncmp(fileplaying,"ytv:",4) == 0) // yt1: 0.8 MB, about 12 s; the rest is on the card
 	{
@@ -4957,6 +4958,7 @@ if(mpctx->sh_video && total_frame_cnt > 0)
 total_frame_cnt = drop_frame_cnt = 0;
 playing_file=false;
 film_running=0;
+film_leave=0;
 new_load = true; // hack for avi seek
 thp_vid=false;
 loop_st_point = 0;
@@ -5290,6 +5292,10 @@ static float timing_sleep(float time_frame)
 
 void PauseAndGotoGUI()
 {
+	// yt10: each step of leaving a video for the menus goes into the log (the Wii froze here on
+	// Dec 30, and the log could not say where)
+	unsigned int leave0 = GetTimerMS();
+	StreamLogNote("video: pausing it for the menus (720 mode %s)", wiiTiledRender ? "on" : "off");
 	SetLastDVDMotorTime();
 
 	//Set FPS back if altered
@@ -5327,8 +5333,19 @@ void PauseAndGotoGUI()
 		save_restore_point(fileplaying, partitionlabelplaying);
 
 	stop_cache_thread = 1;
-	while(!CacheThreadSuspended())
-		usleep(50);
+	{
+		int said = 0;
+		while(!CacheThreadSuspended())
+		{
+			usleep(50);
+			if(!said && GetTimerMS() - leave0 > 5000)
+			{
+				said = 1;
+				StreamLogNote("video: the buffer thread has not stopped after 5 s; still waiting for it");
+			}
+		}
+	}
+	StreamLogNote("video: paused after %u ms; handing the screen to the menus", GetTimerMS() - leave0);
 
 	printf("sent control to gui\n");
 	if (controlledbygui == 0)
@@ -5453,6 +5470,7 @@ static void low_cache_loop(void)
 // again and again from cache2.c, about every 10 ms, on the player's own thread). Shows
 // "Buffering". 1 = the viewer wants to leave: the video then ends.
 static int film_wait_shown = 0;
+static int film_leave = 0; // yt10: Home was pressed while the video waited for data: it is being closed
 
 int wiiFilmWait(void)
 {
@@ -5463,6 +5481,8 @@ int wiiFilmWait(void)
 
 	if(controlledbygui == 2) // mplayer shutdown requested!
 		return 1;
+	if(film_leave) // (every read after that press ends at once, so the video ends; before yt10 only
+		return 1;  // the read that was waiting ended, and the next one waited again: Home did nothing)
 	if(!film_running) // being opened: the menu's "Loading" box is on the screen
 		return 0;
 	if(now - last > 500)
@@ -5475,6 +5495,8 @@ int wiiFilmWait(void)
 	{
 		cmd = mp_input_get_cmd(0, 0, 0);
 		mp_cmd_free(cmd);
+		film_leave = 1;
+		StreamLogNote("video: Home pressed while it was waiting for data; closing the video");
 		return 1;
 	}
 
