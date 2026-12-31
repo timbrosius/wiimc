@@ -36,6 +36,22 @@ static mutex_t infoLock = LWP_MUTEX_NULL;
 
 static PandoraSong *queue = NULL;
 static int queueCount = 0, queuePos = 0;
+// tim62: queueLock guards the three above, and is only held for a moment. They are changed with
+// netLock and queueLock held, so holding either is enough for reading. The player only takes
+// queueLock: netLock is held while Pandora is asked for songs, and on Dec 29 a skip during that
+// found "no songs" and played the same one again, with 11 others on the card.
+// Order: netLock, then queueLock, then infoLock.
+static mutex_t queueLock = LWP_MUTEX_NULL;
+static void SetQueue(PandoraSong *q, int n) // call with netLock held
+{
+	LWP_MutexLock(queueLock);
+	PandoraSong *old = queue;
+	queue = q;
+	queueCount = n;
+	queuePos = 0;
+	LWP_MutexUnlock(queueLock);
+	free(old);
+}
 static char stationToken[64];
 static char stationName[128];
 
@@ -81,6 +97,7 @@ static char listError[256];
 
 static void Init()
 {
+	if(queueLock == LWP_MUTEX_NULL) LWP_MutexInit(&queueLock, false);
 	if(netLock == LWP_MUTEX_NULL) LWP_MutexInit(&netLock, false);
 	if(infoLock == LWP_MUTEX_NULL) LWP_MutexInit(&infoLock, false);
 	PandoraSetTransportError(http_last_error);
@@ -573,6 +590,7 @@ static void StartPhase(int phase)
 // connection that takes a minute and more). Call with netLock held.
 static void Settle()
 {
+	LWP_MutexLock(queueLock);
 	LWP_MutexLock(infoLock);
 	int n = owedSteps;
 	owedSteps = 0;
@@ -580,6 +598,23 @@ static void Settle()
 	queuePos += n;
 	if(queuePos > queueCount)
 		queuePos = queueCount;
+	LWP_MutexUnlock(queueLock);
+}
+
+// tim62: the song due and those after it, whatever the network is doing; returns how many there are
+// (out may be NULL). Call without queueLock and infoLock held.
+static int LookAhead(PandoraSong *out, int max)
+{
+	int n = 0;
+	LWP_MutexLock(queueLock);
+	LWP_MutexLock(infoLock);
+	int at = queuePos + owedSteps;
+	LWP_MutexUnlock(infoLock);
+	for(; queue && at < queueCount && n < max; at++, n++)
+		if(out)
+			out[n] = queue[at];
+	LWP_MutexUnlock(queueLock);
+	return n;
 }
 
 static bool FetchSongs()
@@ -594,10 +629,7 @@ static bool FetchSongs()
 	}
 	if(n <= 0)
 		return false;
-	free(queue);
-	queue = songs;
-	queueCount = n;
-	queuePos = 0;
+	SetQueue(songs, n);
 	return true;
 }
 
@@ -932,10 +964,7 @@ static bool PeekAhead(int k, PandoraSong *out)
 		memcpy(q, &queue[queuePos], sizeof(PandoraSong) * keep);
 		memcpy(&q[keep], songs, sizeof(PandoraSong) * n);
 		free(songs);
-		free(queue);
-		queue = q;
-		queueCount = keep + n;
-		queuePos = 0;
+		SetQueue(q, keep + n);
 	}
 	if(queuePos + k >= queueCount)
 		return false;
@@ -1915,10 +1944,7 @@ bool PandoraStartStation(const char *token, const char *name)
 		if(q)
 		{
 			memcpy(q, kept, sizeof(PandoraSong) * nKept);
-			free(queue);
-			queue = q;
-			queueCount = nKept;
-			queuePos = 0;
+			SetQueue(q, nKept);
 			ok = true;
 		}
 	}
@@ -1934,9 +1960,7 @@ bool PandoraStartStation(const char *token, const char *name)
 		{
 			// tim55: no songs: the list still holds the old station's, which must not be fetched
 			// (and kept) as this station's
-			free(queue);
-			queue = NULL;
-			queueCount = queuePos = 0;
+			SetQueue(NULL, 0);
 			LWP_MutexLock(infoLock);
 			haveCurrent = false;
 			LWP_MutexUnlock(infoLock);
@@ -1992,9 +2016,7 @@ bool PandoraStartStation(const char *token, const char *name)
 			StreamLogNote("station \"%s\": %s after %d s, with %u of %u kB of its first song", stationName,
 				startCancel ? "cancelled" : "NOT started", (int)diff_sec(t0, gettime()), (unsigned)(startHave/1024), (unsigned)(startTotal/1024));
 			LWP_MutexLock(netLock);
-			free(queue);
-			queue = NULL;
-			queueCount = queuePos = 0;
+			SetQueue(NULL, 0);
 			LWP_MutexLock(infoLock);
 			haveCurrent = false;
 			LWP_MutexUnlock(infoLock);
@@ -2039,22 +2061,13 @@ static int ChooseNext(PandoraSong *s, char *file, int size, int patience)
 	file[0] = 0;
 	while(controlledbygui != 2 && !ExitRequested)
 	{
-		// (the lock is not waited for: see Settle)
-		bool looked = LWP_MutexTryLock(netLock) == 0;
-		if(looked)
-		{
-			Settle();
-			n = 0;
-			for(int k = 0; queue && queuePos + k < queueCount && n < PF_AHEAD + 2; k++)
-				look[n++] = queue[queuePos + k];
-			LWP_MutexUnlock(netLock);
-		}
+		n = LookAhead(look, PF_AHEAD + 2);
 		int waited = (int)diff_sec(t0, gettime());
 
 		int dueState = PF_NONE, ready = -1, failed = 0;
 		float secs = 0;
 		LWP_MutexLock(pfLock);
-		for(int k = 0; looked && k < n; k++)
+		for(int k = 0; k < n; k++)
 		{
 			PfSlot *slot = FindSlot(look[k].trackToken);
 			int st = slot ? slot->songState : PF_NONE;
@@ -2105,14 +2118,9 @@ static int ChooseNext(PandoraSong *s, char *file, int size, int patience)
 		if(skip)
 		{
 			*s = look[ready];
-			LWP_MutexLock(netLock); // the queue may have been rebuilt meanwhile: find the song by its token
-			for(int i = queuePos; queue && i < queueCount; i++)
-				if(strcmp(queue[i].trackToken, look[ready].trackToken) == 0)
-				{
-					queuePos = i;
-					break;
-				}
-			LWP_MutexUnlock(netLock);
+			LWP_MutexLock(infoLock); // (more songs may have been added meanwhile, but only at the end)
+			owedSteps += ready;
+			LWP_MutexUnlock(infoLock);
 			StreamLogNote("passed over %d song%s not on the card (first: \"%s - %s\"); playing the next one that is",
 				ready, ready == 1 ? "" : "s", look[0].artist, look[0].title);
 			return NEXT_NEW;
@@ -2150,7 +2158,7 @@ bool PandoraAdvance()
 		more |= played[i].at != 0;
 	LWP_MutexUnlock(infoLock);
 	holdPlace = true; // until a new song plays
-	if(!more)
+	if(!more && LookAhead(NULL, 1) == 0)
 	{
 		// nothing to fall back on: Pandora is asked here and now when it has sent no more songs
 		LWP_MutexLock(netLock);
