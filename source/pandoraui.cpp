@@ -537,6 +537,8 @@ static void SetCurrent(const PandoraSong *s, const char *file)
 // streamlog.txt with how many songs came back, or Pandora's exact refusal (code and message),
 // and how many requests were made in the hour before. Pandora is known to refuse with code
 // 1039 ("too many requests for a new playlist") at some rate it does not publish.
+static bool HopSoon(); // (tim64, below)
+static volatile bool pandoraOut = false; // tim64: Pandora did not answer the last time it was asked for songs
 static u64 listTimes[64];
 static int listCount = 0;
 static int GetSongListFor(const char *token, PandoraSong **songs, const char *forName)
@@ -551,9 +553,11 @@ static int GetSongListFor(const char *token, PandoraSong **songs, const char *fo
 	if(!SignIn())
 	{
 		StreamLogNote("Pandora song list: not signed in (%s)", PandoraError());
+		pandoraOut = PandoraErrorCode() < 0;
 		return -1;
 	}
 	int n = PandoraGetPlaylist(token, songs);
+	pandoraOut = n < 0 && PandoraErrorCode() < 0;
 	char forWhom[100] = "";
 	if(forName)
 		snprintf(forWhom, sizeof(forWhom), " for \"%.60s\" (getting it ready)", forName);
@@ -1123,7 +1127,7 @@ static void *PrefetchThread(void *arg)
 		int n = 1;
 		// after a failed request for more songs: ask again in 30 s when Pandora didn't answer,
 		// in 10 minutes when Pandora answered with a refusal (it may limit how often songs are asked for)
-		bool asked = pandoraFailed == 0 || diff_sec(pandoraFailed, gettime()) >= (u32)pandoraWait;
+		bool asked = pandoraFailed == 0 || (!HopSoon() && diff_sec(pandoraFailed, gettime()) >= (u32)pandoraWait);
 		LWP_MutexLock(netLock);
 		if(stationGen != gen)
 		{
@@ -1166,8 +1170,9 @@ static void *PrefetchThread(void *arg)
 					}
 					break;
 				}
-				pandoraFailed = 0;
-				n++;
+				if(asked)
+					pandoraFailed = 0; // (tim64: only then. A song already in the list cleared it too, so the 30 s
+				n++;                   // and 10 min of waiting never happened: Pandora was asked without a break)
 			}
 		}
 		else
@@ -1308,7 +1313,7 @@ static void *PrefetchThread(void *arg)
 				continue;
 			}
 			// tim44: this station's songs ahead are all on the card: get another station ready
-			if(complete && settled && pandoraPlaying)
+			if(complete && settled && pandoraPlaying && !HopSoon())
 				PrepareStation(gen, dir);
 			continue;
 		}
@@ -1713,12 +1718,22 @@ static int PrepareOne(int gen, const char *dir, const char *token) // returns th
  * (Pandora's own "Shuffle" station is something else: it mixes single songs.)
  ***************************************************************************/
 #define SHUF_PAST 64
-static int shufCount = 0;                 // songs begun on this channel
+static int ShuffleSongs() { return WiiSettings.pandoraShuffleSongs > 0 ? WiiSettings.pandoraShuffleSongs : 5; }
+static volatile int shufCount = 0;        // songs begun on this channel
 static char shufNext[64] = "";            // guarded by infoLock: the channel to go to
 static char shufPast[SHUF_PAST][64];      // guarded by infoLock: channels played, newest at shufPastN-1
 static int shufPastN = 0;
 
 static bool ShufflePick(char *out, bool readyOnly); // (below, with the stations)
+
+// tim64: the last song of this channel is playing, the next channel is ready and Pandora does not
+// answer. Then nothing more is asked of it: each try holds netLock for up to a minute, one after the
+// other, and the change to the next channel needs it. (In a long outage in tools/puitest the shuffle
+// stayed on a channel until its last song.)
+static bool HopSoon()
+{
+	return WiiSettings.pandoraShuffle && pandoraOut && shufNext[0] && shufCount >= ShuffleSongs();
+}
 
 static void ShuffleStarted(const char *token) // a channel starts, by hand or by shuffle
 {
@@ -1729,8 +1744,6 @@ static void ShuffleStarted(const char *token) // a channel starts, by hand or by
 	shufPastN++;
 	LWP_MutexUnlock(infoLock);
 }
-
-static int ShuffleSongs() { return WiiSettings.pandoraShuffleSongs > 0 ? WiiSettings.pandoraShuffleSongs : 5; }
 
 // download thread: chooses the next channel and gets songs of it on the card. True when it took time.
 static bool PrepareNext(int gen, const char *dir)
@@ -2900,7 +2913,7 @@ static void *ArtThread(void *arg)
 			ReadyScan();
 		}
 		// (a station that is starting, or a sign-in, has the network to itself)
-		if(!haveStations || netWanted > 0 || pfStarting || !NetworkIsReady() || !ArtDir(dir, sizeof(dir)))
+		if(!haveStations || netWanted > 0 || pfStarting || HopSoon() || !NetworkIsReady() || !ArtDir(dir, sizeof(dir)))
 			continue;
 
 		// What to do next: for the stations on screen, their picture, then their seeds; then the
