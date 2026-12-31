@@ -216,6 +216,7 @@ static float orig_stream_cache_seek_min_percent=-1;
 static int orig_stream_cache_size=-1;
 static bool playing_file=false;
 static int film_running=0; // yt1: a video is on the screen (see wiiFilmWait)
+static int film_leave=0; // yt10: Home was pressed while the video waited for data: it is being closed
 int YouTubeStreamPart(void);
 static int force_frame_dropping=-1;
 #endif
@@ -5470,7 +5471,6 @@ static void low_cache_loop(void)
 // again and again from cache2.c, about every 10 ms, on the player's own thread). Shows
 // "Buffering". 1 = the viewer wants to leave: the video then ends.
 static int film_wait_shown = 0;
-static int film_leave = 0; // yt10: Home was pressed while the video waited for data: it is being closed
 
 int wiiFilmWait(void)
 {
