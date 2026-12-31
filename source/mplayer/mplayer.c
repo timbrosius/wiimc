@@ -216,6 +216,7 @@ static float orig_stream_cache_seek_min_percent=-1;
 static int orig_stream_cache_size=-1;
 static bool playing_file=false;
 static int film_running=0; // yt1: a video is on the screen (see wiiFilmWait)
+static int tiled_before=-1; // yt11: what wiiTiledRender was before a YouTube video switched it off
 static int film_leave=0; // yt10: Home was pressed while the video waited for data: it is being closed
 int YouTubeStreamPart(void);
 static int force_frame_dropping=-1;
@@ -1994,6 +1995,7 @@ static int late_worst_all = 0, relief_frames[3];
 extern volatile int wii_film_relief; // vd_ffmpeg.c
 void YouTubePlayed(int height, int frames, int late);
 void StreamLogNote(const char *fmt, ...);
+extern int copyScreen; // gx_supp.c
 static int is_youtube(void) { return mpctx->stream && mpctx->stream->url && strncmp(mpctx->stream->url, "ytv:", 4) == 0; }
 
 static void note_late(float behind)
@@ -4267,6 +4269,13 @@ stream_cache_min_percent=0.2;
     }
 
 #ifdef GEKKO
+  // yt11: YouTube videos play in the plain 640 mode for now, whatever "Enhanced Resolution" says.
+  // On Dec 30 leaving one that played in 720 mode left the screen black for good (the one in 640
+  // mode before it was left without trouble); 640 mode also draws each picture once, not twice.
+  if(is_youtube() && mpctx->sh_video) {
+     if(tiled_before < 0) tiled_before = wiiTiledRender;
+     wiiTiledRender = false;
+  } else
   if(wiiTiledAuto && mpctx->sh_video) {
    if(mpctx->sh_video->disp_w > 670)
      wiiTiledRender = true;
@@ -4783,7 +4792,7 @@ total_time_usage_start=GetTimer();
 			if (thp_vid)
 				mpctx->loop_times = -1;
 
-			if(wiiTiledAuto && mpctx->sh_video) {
+			if(wiiTiledAuto && mpctx->sh_video && !is_youtube()) {
 				if(mplayerwidth > 640 && mpctx->sh_video->aspect < 1.6f && CONF_GetAspectRatio() == CONF_ASPECT_16_9)
 					wiiTiledRender = true;
 			}
@@ -4960,6 +4969,7 @@ total_frame_cnt = drop_frame_cnt = 0;
 playing_file=false;
 film_running=0;
 film_leave=0;
+if(tiled_before >= 0) { wiiTiledRender = tiled_before; tiled_before = -1; }
 new_load = true; // hack for avi seek
 thp_vid=false;
 loop_st_point = 0;
@@ -5483,6 +5493,12 @@ int wiiFilmWait(void)
 		return 1;
 	if(film_leave) // (every read after that press ends at once, so the video ends; before yt10 only
 		return 1;  // the read that was waiting ended, and the next one waited again: Home did nothing)
+	if(film_running && (pause_gui || copyScreen)) // yt11: Home was pressed, the menus are due, and now
+	{                                             // the video runs out of data: don't sit waiting for it
+		film_leave = 1;
+		StreamLogNote("video: on the way to the menus it ran out of data; closing it");
+		return 1;
+	}
 	if(!film_running) // being opened: the menu's "Loading" box is on the screen
 		return 0;
 	if(now - last > 500)

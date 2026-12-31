@@ -809,6 +809,7 @@ static GuiArtSaver *artSaver = NULL; // Tim's build: Cover + Reflection / Full S
 // of them at a time touch the picture.
 static mutex_t panelLock = LWP_MUTEX_NULL;
 static volatile bool ssArtUp = false;   // a cover screensaver (Reflection / Pan / visualizer) is up
+static volatile bool menusFirstNote = false; // yt11: say in the log when the menus have drawn a picture again
 static volatile u64 guiTick = 0;        // the screen's last pass (GuiThread)
 static const char * volatile ssStage = "idle";
 static const char * volatile thumbStage = "idle";
@@ -821,6 +822,7 @@ void ScreenWatchCheck()
 {
 	static u64 reported = 0;
 	u64 t = guiTick;
+	BlankGuardReport(); // yt11
 	if(!t || ExitRequested || menuMode == 1) // (1: a video is playing; the menus' screen is off)
 		return;
 	u32 secs = diff_sec(t, gettime());
@@ -1581,6 +1583,11 @@ static void *GuiThread (void *arg)
 		}
 		drawPass = 0;
 		Menu_FrameDone();
+		if(menusFirstNote) // yt11
+		{
+			menusFirstNote = false;
+			StreamLogNote("menus: first picture drawn");
+		}
 		//VIDEO_SetNextFramebuffer(xfb[whichfb]);
 		//VIDEO_Flush();
 	}
@@ -10100,7 +10107,10 @@ void WiiMenu()
 	StartGuiThreads();
 	EnableRumble();
 	if(!firstboot)
+	{
 		StreamLogNote("menus: started again"); // yt10 (after a video)
+		menusFirstNote = true;
+	}
 
 	usleep(2000);
 	// Load settings (only happens once)

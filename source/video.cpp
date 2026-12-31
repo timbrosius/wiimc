@@ -20,6 +20,7 @@
 #include "wiimc.h"
 #include "utils/mem2_manager.h"
 #include "settings.h"
+#include "streamlog.h"
 
 #include "utils/vi_encoder.h"
 
@@ -57,6 +58,18 @@ bool delayrender = true; //fixes bottom screen garbage when loaded by channel.
 //bool menu_black = false;
 bool tiledBlack = false;
 unsigned timerBlack = 12;
+// yt11 (see vblank_cb)
+static volatile unsigned blankFrames = 0;
+static volatile bool blankWasStuck = false;
+
+void BlankGuardReport() // any thread, now and then
+{
+	if(!blankWasStuck)
+		return;
+	blankWasStuck = false;
+	StreamLogNote("screen: it was still blanked 2.5 s after the video left its 720 mode; shown again");
+}
+
 extern bool wiiTiledRender;
 extern bool ssIsActive;
 extern int sync_interlace;
@@ -193,8 +206,12 @@ void Menu_FrameStart()
 		if(!AutobootExit && timerBlack == 0)
 			VIDEO_SetBlack(FALSE);
 		if(timerBlack == 0)
+		{
 			tiledBlack = false;
+			blankFrames = 0;
+		}
 	}
+	BlankGuardReport();
 }
 
 void Menu_FrameDone()
@@ -567,8 +584,23 @@ void Draw_VIDEO()
 	flip_pending = true;
 }
 
+// yt11: the player blanks the screen when it leaves its 720 mode (SetMplTiledOff), and only the
+// menus' first frames show it again. On Dec 30 they never came, and the screen stayed black. Now
+// the screen is shown again after 2.5 s whatever else has happened (this runs at every retrace,
+// from the interrupt), and the log says so.
 static void vblank_cb(u32 retraceCnt)
 {
+	if(blankFrames && ++blankFrames > 150)
+	{
+		blankFrames = 0;
+		if(!ExitRequested && !AutobootExit)
+		{
+			tiledBlack = false;
+			VIDEO_SetBlack(FALSE);
+			VIDEO_Flush();
+			blankWasStuck = true;
+		}
+	}
 	if (flip_pending) {
 		if(sync_interlace == 1) {
 			if(!VIDEO_GetNextField()) {
@@ -922,6 +954,8 @@ void SetMplTiledOff()
 
 	timerBlack = 12; //12 is good, lower might be too annoying.
 	tiledBlack = true;
+	blankFrames = 1;
+	StreamLogNote("video: 720 mode off; the screen is blanked until the menus draw");
 	// VIDEO_SetBlack causes refresh message when in 576p
 	// it also causes 0 fps when changing music in ss
 	VIDEO_SetBlack(TRUE);
