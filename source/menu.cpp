@@ -298,6 +298,7 @@ static GuiText *topPath = NULL;
 static GuiWindow *bottomBar = NULL;   // grey bar and the volume control: on every screen
 static GuiImage *barImg = NULL;
 static GuiImage *volPanelImg = NULL;
+static u64 volUsed = 0; // tim65: when the volume slider was opened or last used
 static GuiImage *volBtnBg = NULL;
 static GuiImage *volBtnBgOver = NULL;
 static GuiText *audiobarModeTxt = NULL;
@@ -780,6 +781,7 @@ static bool doneSafe = true;
 //testing overlay
 static void ShowAudioVolumeLevelBar();
 static void DrawVolumeOverlay();
+static void VolumeSliderTimeout();
 
 static GuiImage *thumbImg;
 static GuiImage *noThumb = NULL; // tim46: what thumbImg is while no page has a picture (it used to be left pointing at a deleted one, or nowhere)
@@ -1876,6 +1878,7 @@ static void *GuiThread (void *arg)
 			}
 		}
 
+		VolumeSliderTimeout();
 		CheckSleepTimer();
 		StreamLogPoll(); // once a second: how is the internet stream doing (streamlog.txt)
 
@@ -8895,6 +8898,7 @@ static void AudioVolumeLevelCallback(void *ptr)
 
 			wiiSetVolume(WiiSettings.volume);
 		}
+		volUsed = gettime();
 		b->ResetState();
 	}
 
@@ -8925,8 +8929,11 @@ static void AudioVolumeLevelCallback(void *ptr)
 	audiobarVolumeLevelMidImg->SetPosition(VOL_X, VOL_Y-tile*4);
 }
 
+#define VOL_TIMEOUT 60  // seconds
+
 static void ShowAudioVolumeLevelBar()
 {
+	volUsed = gettime();
 	volPanelImg->SetVisible(true);
 	audiobarVolumeLevelBtn->SetVisible(true);
 	audiobarVolumeLevelBtn->SetState(STATE_DEFAULT);
@@ -8977,6 +8984,30 @@ static void HideAudioVolumeLevelBar()
 	audiobarVolumeLevelMidImg->SetTileVertical(0);
 	audiobarVolumeLevelLineImg->SetVisible(false);
 	audiobarVolumeLevelBottomImg->SetVisible(false);
+}
+
+// tim65: the slider closes by itself a minute after it was last used (Tim, Dec 31: it "never goes away
+// on its own"). Moving the pointer on it counts as use; a remote lying still and pointing at it does not.
+// It also closes when a box opens: the box switches the page off, DrawVolumeOverlay stops with it, and
+// the time of the song was then drawn over the slider. Once a pass, from the screen's thread.
+static void VolumeSliderTimeout()
+{
+	static float lastX = 0, lastY = 0;
+	if(!volPanelImg || !volPanelImg->IsVisible())
+		return;
+	int chan = audiobarVolumeLevelBtn->GetStateChan();
+	if(audiobarVolumeLevelBtn->GetState() == STATE_SELECTED && chan >= 0 && chan < 4 && userInput[chan].wpad->ir.valid)
+	{
+		float x = userInput[chan].wpad->ir.x, y = userInput[chan].wpad->ir.y;
+		if(fabsf(x - lastX) > 3 || fabsf(y - lastY) > 3)
+		{
+			lastX = x;
+			lastY = y;
+			volUsed = gettime();
+		}
+	}
+	if(diff_sec(volUsed, gettime()) >= VOL_TIMEOUT || (mainWindow == menuWindow && mainWindow->GetState() == STATE_DISABLED))
+		HideAudioVolumeLevelBar();
 }
 
 static void AudioVolumeCallback(void *ptr)
