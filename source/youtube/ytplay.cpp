@@ -148,11 +148,17 @@ static void Pace(int bytes)
 		since = 0;
 		return;
 	}
+	u32 rate = YtFilmNeeds(film);
+	int ready = YtFilmReady(film), ahead = wii_cache_ahead_kb();
+	if(ready < 10 && ahead < (int)(rate / 1024 * 10)) // after a jump, or running short: as fast as it can
+	{
+		since = 0;
+		return;
+	}
 	u64 now = gettime();
 	if(!since || diff_msec(since, now) > 4000) { since = now; got = 0; }
 	got += bytes;
-	u32 rate = YtFilmNeeds(film);
-	rate = YtFilmReady(film) < 30 ? rate * 3 : rate + rate / 2;
+	rate = ready < 30 ? rate * 3 : rate + rate / 2;
 	if(rate < 48*1024) rate = 48*1024;
 	int early = (int)((u64)got * 1000 / rate) - (int)diff_msec(since, now);
 	while(early > 20 && !stopNow)
