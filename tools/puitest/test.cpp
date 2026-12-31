@@ -22,12 +22,14 @@ static std::vector<std::string> notes; static pthread_mutex_t nm = PTHREAD_MUTEX
 void StreamLogNote(const char *f, ...) { char b[600]; va_list a; va_start(a, f); vsnprintf(b, sizeof b, f, a); va_end(a); pthread_mutex_lock(&nm); notes.push_back(b); if (!quietLog) printf("    %7.1f  log: %s\n", Now(), b); pthread_mutex_unlock(&nm); }
 static bool Noted(const char *part) { bool y = false; pthread_mutex_lock(&nm); for (auto &n : notes) y |= n.find(part) != std::string::npos; pthread_mutex_unlock(&nm); return y; }
 // ---- knobs
+static void Wait0(double secs) { for (double t = 0; t < secs; t += 0.1) usleep(100000); }
 static double listDelay = 0.5, rate = 1e6, stallFrom = -1; static int listCalls = 0, linkDown = 0; static volatile bool dead = false; static volatile double deadList = 25; static const unsigned SIZE = 2300000;
 extern "C" {
 volatile int http_cancel = 0;
 int PandoraLogin(const char *, const char *) { return 0; } int PandoraLoggedIn(void) { return 1; } void PandoraLogout(void) {}
 static int nStations = 3;
-int PandoraGetStations(PandoraStation **list) { if (nStations > 3) { PandoraStation *l = (PandoraStation *)calloc(nStations, sizeof *l); // SA..: 0-11 played before, 12.. never; 10 = Christmas, 11 = Pandora's own Shuffle
+static int failLists = 0, listAsks = 0;
+int PandoraGetStations(PandoraStation **list) { listAsks++; if (failLists > 0) { failLists--; Wait0(20); return -1; } if (nStations > 3) { PandoraStation *l = (PandoraStation *)calloc(nStations, sizeof *l); // SA..: 0-11 played before, 12.. never; 10 = Christmas, 11 = Pandora's own Shuffle
 		for (int i = 0; i < nStations; i++) { snprintf(l[i].token, 64, "S%c", 'A' + i); strcpy(l[i].id, l[i].token); snprintf(l[i].name, 128, i == 10 ? "Classical Christmas Radio" : i == 11 ? "Shuffle" : "%c Radio", 'A' + i); l[i].isQuickMix = i == 11; if (i < 12) l[i].lastPlayed = (time(NULL) - 86400.0 * (i + 1)) * 1000; } *list = l; return nStations; }
 	PandoraStation *l = (PandoraStation *)calloc(3, sizeof *l); const char *n[3] = {"Alpha Radio", "Beta Radio", "Gamma Radio"}, *t[3] = {"SA", "SB", "SC"};
 	for (int i = 0; i < 3; i++) { strcpy(l[i].name, n[i]); strcpy(l[i].token, t[i]); strcpy(l[i].id, t[i]); } *list = l; return 3; }
@@ -82,6 +84,14 @@ static bool Start(const char *token, const char *name, double cancelAt, double *
 	bool ok = PandoraStartStation(token, name); bool c = !ok && PandoraStartCancelled();
 	polling = 0; pthread_join(th, NULL); PandoraStartEnd(); *took = Now() - t0; if (wasCancelled) *wasCancelled = c; return ok;
 }
+// as StartPandoraStation does it since tim66, with something playing: false when the music was not touched
+static bool Fetch(const char *token, const char *name, double cancelAt, double *took)
+{
+	memset(&seen, 0, sizeof seen); seen.cancelAt = cancelAt; double t0 = Now(); PandoraStartBegin(token, name); polling = 1; pthread_t th; pthread_create(&th, NULL, Poll, NULL);
+	bool ok = PandoraFetchFirst(token, name); if (ok) { usleep(700000); loadedFile[0] = 0; controlledbygui = 0; ok = PandoraStartStation(token, name); }
+	polling = 0; pthread_join(th, NULL); PandoraStartEnd(); *took = Now() - t0; return ok;
+}
+static volatile int watching = 0; static double silent = 0; static void *Watch(void *) { silent = 0; while (watching) { if (!FileOk(loadedFile)) silent += 0.05; usleep(50000); } return NULL; }
 static void Wait(double secs) { for (double t = 0; t < secs; t += 0.1) usleep(100000); }
 int main()
 {
@@ -163,5 +173,21 @@ int main()
 	printf("    the link goes dead\n"); dead = true; ch.clear(); fl.clear(); slow = 0; gone = false; play(40, 120, ch, fl, slow, gone); std::vector<std::string> v = fl; std::sort(v.begin(), v.end()); int uniq = std::unique(v.begin(), v.end()) - v.begin(); printf("    40 songs, %d different; longest gap %.1f s\n", uniq, slow); std::sort(ch.begin(), ch.end()); int round = std::unique(ch.begin(), ch.end()) - ch.begin(); printf("    %d channels\n", round); Check(!gone && uniq >= 36 && slow < 14 && round >= 7, "without a connection it goes round the channels on the card");
 	dead = false; Wait(700); WiiSettings.pandoraShuffleAll = 1; ch.clear(); play(60, 120, ch, fl, slow, gone); never = 0; for (auto &x : ch) if (x[1] >= 'M') never++; Check(!gone && never > 5, "with all channels, those never played come too");
 	WiiSettings.pandoraShuffle = 0; PandoraShuffleSwitched(); ch.clear(); play(9, 60, ch, fl, slow, gone); bool stay = true; for (auto &x : ch) stay &= x == ch[0]; Check(stay && !gone, "switched off: it stays on its channel"); PandoraShuffleText(line, sizeof line); Check(!line[0], "and the page says nothing of it"); }
+	printf("\n11. Another station is picked while a song plays: the music goes on until its first song is on the card\n");
+	{ nStations = 24; dead = false; rate = 3e5; listDelay = 2; WiiSettings.pandoraShuffle = 0; PandoraListStart(true); Wait(6); ok = Start("SA", "A Radio", -1, &took, &canc); quietLog = true; Wait(150); quietLog = false; std::string was = loadedFile;
+	pthread_t w; watching = 1; pthread_create(&w, NULL, Watch, NULL); int calls = listCalls; ok = Fetch("SP", "P Radio", -1, &took); watching = 0; pthread_join(w, NULL); char st[64] = ""; PandoraPlaying(st, sizeof st);
+	printf("    took %.1f s; silent for %.1f s of it; %d request(s) to Pandora\n", took, silent, listCalls - calls); Check(ok && FileOk(loadedFile) && !strcmp(st, "SP"), "the new station plays, from the card"); Check(took > 8 && silent < 1.5, "the old song played until then"); Check(listCalls - calls == 1, "one request");
+	Check(seen.phases[PANDORA_START_SONGS] > 0 && seen.phases[PANDORA_START_DOWNLOAD] > 0 && !seen.backwards && seen.maxHave > SIZE/2, "the box saw both steps and the progress");
+	std::vector<std::string> f; f.push_back(loadedFile); bool bad = false; quietLog = true; for (int i = 0; i < 8; i++) { Wait(60); if (!PandoraAdvance() || !FileOk(loadedFile)) bad = true; PandoraPlaying(st, sizeof st); bad |= strcmp(st, "SP") != 0; f.push_back(loadedFile); } quietLog = false; std::sort(f.begin(), f.end()); Check(!bad && std::unique(f.begin(), f.end()) == f.end(), "and goes on with 8 more songs of its own, none twice");
+	was = loadedFile; rate = 5e4; ok = Fetch("SQ", "Q Radio", 10, &took); PandoraPlaying(st, sizeof st); Check(!ok && took < 11 && was == loadedFile && FileOk(loadedFile) && !strcmp(st, "SP"), "Cancel: the old station just plays on");
+	double t0 = Now(); ok = PandoraAdvance(); Check(ok && Now() - t0 < 1 && FileOk(loadedFile), "and its next song is there"); rate = 1e6;
+	Fetch("SR", "R Radio", 0.5, &took); ok = Fetch("SS", "S Radio", -1, &took); PandoraPlaying(st, sizeof st); Check(ok && !strcmp(st, "SS") && FileOk(loadedFile), "one cancelled while Pandora is asked, another picked at once: that one plays");
+	quietLog = true; Wait(150); quietLog = false; was = loadedFile; dead = true; pthread_t w2; watching = 1; pthread_create(&w2, NULL, Watch, NULL); ok = Fetch("ST", "T Radio", -1, &took); watching = 0; pthread_join(w2, NULL); Check(!ok && !strcmp(PandoraStartProblem(), "stand-in error") && silent < 0.1 && was == loadedFile, "no connection: it says so, and the music goes on"); printf("    after %.0f s\n", took); dead = false;
+	WiiSettings.pandoraShuffle = 1; WiiSettings.pandoraShuffleSongs = 3; PandoraShuffleSwitched(); quietLog = true; Wait(100); for (int i = 0; i < 2; i++) { PandoraAdvance(); Wait(60); } quietLog = false; PandoraPlaying(st, sizeof st); std::string on = st; rate = 5e4; polling = 0;
+	struct A { static void *Go(void *) { Wait(8); PandoraAdvance(); return NULL; } }; pthread_t a; pthread_create(&a, NULL, A::Go, NULL); ok = Fetch("SU", "U Radio", -1, &took); pthread_join(a, NULL); PandoraPlaying(st, sizeof st); Check(ok && !strcmp(st, "SU") && FileOk(loadedFile), "a song that ends meanwhile, with shuffle on: the picked station still comes"); rate = 1e6; WiiSettings.pandoraShuffle = 0; listDelay = 0.5; }
+
+	printf("\n12. Signing in: the connection breaks twice\n");
+	{ PandoraSignOut(); Wait(1); failLists = 2; int a0 = listAsks; double t0 = Now(); PandoraListStart(false); int tries = 0; while (PandoraListState(err, sizeof err) == PANDORA_LIST_WORKING) { tries = std::max(tries, PandoraListTry()); usleep(100000); }
+	Check(PandoraListState(err, sizeof err) == PANDORA_LIST_READY && listAsks - a0 == 3 && tries >= 2, "the third round gets the stations, by itself"); printf("    after %.0f s\n", Now() - t0); }
 	printf("\n%s\n", fails ? "FAILED" : "ALL OK"); ExitRequested = true; return fails != 0;
 }

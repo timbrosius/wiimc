@@ -46,6 +46,7 @@ typedef struct
 } PandoraTile;
 enum { PANDORA_LIST_NONE, PANDORA_LIST_WORKING, PANDORA_LIST_READY, PANDORA_LIST_FAILED };
 void PandoraListStart(bool again);              // sign in and read the stations in the background; again: also when there is a list
+int PandoraListTry();                           // tim66: which round of signing in this is (0: none going on)
 int PandoraListState(char *err, int size);      // one of the above; the reason in err when it failed
 int PandoraListVersion();                       // changes when the list, its order or its dates change
 int PandoraTiles(PandoraTile *out, int max);    // the stations, most recently played first
@@ -70,6 +71,7 @@ typedef struct
 	int cancelling;       // the user pressed Cancel
 } PandoraStartInfo;
 void PandoraStartBegin(const char *token, const char *name); // before the song that is playing is stopped
+bool PandoraFetchFirst(const char *token, const char *name); // tim66: gets its first song while the music plays on
 void PandoraStartEnd();                         // when PandoraStartStation has returned
 void PandoraStartStatus(PandoraStartInfo *out); // GUI thread
 void PandoraStartCancel();                      // give up on the station that is starting
