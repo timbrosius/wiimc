@@ -1265,6 +1265,7 @@ done:
 		ssStage = "ending";
 		SuspendGui();
 		w.Remove(audiobarNowPlayingBtn);
+		w.Remove(audiobar); // (it has no place here)
 
 		//artwork
 		w.Remove(thumbImg);
@@ -5002,11 +5003,11 @@ static void MenuBrowse(int menu)
 					FindFile();
 
 					// show the audio bar, if it is not up yet
-					if(!mainWindow->Find(audiobar))
+					if(!menuWindow->Find(audiobar)) // (tim69: not mainWindow, which may be the screensaver)
 					{
 						SuspendGui();
-						mainWindow->Remove(&backBtn);
-						mainWindow->Append(audiobar);
+						menuWindow->Remove(&backBtn);
+						menuWindow->Append(audiobar);
 						
 				// Trigger a refresh to avoid audiobar clipping some files.
 				//ChangeMenuNoHistory(MENU_BROWSE_ONLINEMEDIA);
@@ -5993,9 +5994,11 @@ static void MenuPandora()
 			shufBtn.SetPosition(song ? 270 : 370, song ? UI_CTRL_Y-4 : UI_TOP_Y-4);
 			topTitle->SetMaxWidth(song ? UI_TITLE_W : 370 - UI_TITLE_X); // (room for the button)
 			topPath->SetMaxWidth(song ? UI_TITLE_W : 370 - UI_TITLE_X);
-			if(audio && !mainWindow->Find(audiobar))
+			// tim69: on the page itself (menuWindow). While the screensaver is up, mainWindow is the screensaver:
+			// after a pause between two songs the bar was put on top of the cover, and stayed there
+			if(audio && !menuWindow->Find(audiobar))
 			{
-				mainWindow->Append(audiobar);
+				menuWindow->Append(audiobar);
 				audiobarProgressBtn->SetVisible(true);
 				audiobarProgressBtn->SetState(STATE_DEFAULT);
 				audiobarProgressBtn->SetAlpha(255);
@@ -6004,7 +6007,7 @@ static void MenuPandora()
 				audiobarPauseBtn->SetAlpha(255);
 			}
 			else if(!audio)
-				mainWindow->Remove(audiobar);
+				menuWindow->Remove(audiobar);
 			ResumeGui();
 			play = -1;
 		}
