@@ -112,13 +112,30 @@ extern "C" const char *http_last_error()
 	return http_stage;
 }
 
-static s32 tcp_socket(void)
+// tim70: what the Wii's system software said when it was last asked for a small receive window (0 = done;
+// -9999 = never asked)
+#ifndef SOL_SOCKET
+#define SOL_SOCKET 0xffff
+#endif
+#ifndef SO_RCVBUF
+#define SO_RCVBUF 0x1002
+#endif
+static int rcvbuf_result = -9999;
+extern "C" int http_rcvbuf_result() { return rcvbuf_result; }
+
+static s32 tcp_socket(u32 rcvbuf = 0)
 {
 	s32 s, res;
 
 	s = wiitls_socket(PF_INET, SOCK_STREAM, IPPROTO_IP);
 	if (s < 0)
 		return s;
+
+	if(rcvbuf) // before it connects: the sender is never told of more room than this
+	{
+		u32 size = rcvbuf;
+		rcvbuf_result = net_setsockopt(s, SOL_SOCKET, SO_RCVBUF, &size, sizeof(size));
+	}
 
 	// Switch off Nagle with TCP_NODELAY
 	u32 nodelay = 1;
@@ -141,14 +158,14 @@ static s32 tcp_socket(void)
 	return s;
 }
 
-static s32 tcp_connect(char *host, const u16 port)
+static s32 tcp_connect(char *host, const u16 port, u32 rcvbuf = 0)
 {
 	struct sockaddr_in sa;
 	struct in_addr val;
 	s32 s, res;
 	u64 t1;
 
-	s = tcp_socket();
+	s = tcp_socket(rcvbuf);
 	if (s < 0)
 	{
 		Stage("the Wii's network isn't ready (code %s%d)", "", s);
@@ -718,6 +735,7 @@ extern "C" u32 http_post_headers(const char *url, const char *headers, const cha
  * stopped.
  ***************************************************************************/
 extern "C" int http_download_part_live(const char *url, FILE *f, u32 from, u32 *total, volatile int *abort, volatile u32 *liveHave, volatile u32 *liveTotal);
+extern "C" int http_download_part_style(const char *url, FILE *f, u32 from, u32 *total, volatile int *abort, volatile u32 *liveHave, volatile u32 *liveTotal, u32 rate, u32 window);
 extern "C" int http_download_part(const char *url, FILE *f, u32 from, u32 *total, volatile int *abort)
 {
 	return http_download_part_live(url, f, from, total, abort, NULL, NULL);
@@ -725,6 +743,13 @@ extern "C" int http_download_part(const char *url, FILE *f, u32 from, u32 *total
 // tim57: the same, and while it runs *liveHave is how much of the file is on the card and *liveTotal its size
 // (either may be NULL), for a progress bar
 extern "C" int http_download_part_live(const char *url, FILE *f, u32 from, u32 *total, volatile int *abort, volatile u32 *liveHave, volatile u32 *liveTotal)
+{
+	return http_download_part_style(url, f, from, total, abort, liveHave, liveTotal, 0, 0);
+}
+// tim70: the same, gentler on the connection. rate: no faster than this many bytes a second (0 = as fast as it
+// comes); what is not read waits in the Wii's system software, and the sender holds back. window: the sender is
+// told of no more room than this many bytes (0 = the usual), so less is on its way at any moment.
+extern "C" int http_download_part_style(const char *url, FILE *f, u32 from, u32 *total, volatile int *abort, volatile u32 *liveHave, volatile u32 *liveTotal, u32 rate, u32 window)
 {
 	char cur[1024];
 	snprintf(cur, sizeof(cur), "%s", url);
@@ -751,7 +776,7 @@ extern "C" int http_download_part_live(const char *url, FILE *f, u32 from, u32 *
 		if(port == 0)
 			port = https ? 443 : 80;
 
-		int s = tcp_connect(host, port);
+		int s = tcp_connect(host, port, window);
 		if(s < 0)
 			return -1;
 		if(https && wiitls_attach(s, host, TCP_BLOCK_RECV_TIMEOUT) < 0)
@@ -857,6 +882,9 @@ extern "C" int http_download_part_live(const char *url, FILE *f, u32 from, u32 *
 		}
 		u32 got = from;
 		u64 lastData = gettime();
+		const u32 piece = rate ? 4096 : bufSize; // (paced: in small pieces)
+		const u32 paceFrom = got;
+		const u64 paceStart = gettime();
 		while(got < *total)
 		{
 			if((abort && *abort) || ExitRequested)
@@ -865,7 +893,7 @@ extern "C" int http_download_part_live(const char *url, FILE *f, u32 from, u32 *
 				break;
 			}
 			u32 want = *total - got;
-			if(want > bufSize) want = bufSize;
+			if(want > piece) want = piece;
 			s32 r = wiitls_recv(s, buf, want, 0);
 			if(r == -EAGAIN)
 			{
@@ -890,6 +918,13 @@ extern "C" int http_download_part_live(const char *url, FILE *f, u32 from, u32 *
 			got += r;
 			if(liveHave) *liveHave = got;
 			lastData = gettime();
+			if(rate) // ahead of the pace (with 8 kB to spare): wait
+			{
+				while(!(abort && *abort) && !ExitRequested &&
+					(u64)(got - paceFrom) * 1000 > (u64)rate * ticks_to_millisecs(diff_ticks(paceStart, gettime())) + 8192ULL * 1000)
+					usleep(20 * 1000);
+				lastData = gettime();
+			}
 		}
 		http_free(buf);
 		wiitls_close(s);

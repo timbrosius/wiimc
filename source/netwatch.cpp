@@ -170,7 +170,10 @@ static void *WatchThread(void *arg)
 			// tim43: after 30 s again (tim40 had 20). Dec 14: 122 restarts in 10 hours, then the
 			// network stopped coming back at all; some drops end by themselves within 11 to 32 s,
 			// and every restart avoided may help. The 12-song reserve covers the wait.
-			if(downSince && diff_sec(downSince, now) >= 30 && (lastRestart == 0 || diff_sec(lastRestart, now) >= 120))
+			// tim70: after 20 s. Of 900 drops in the logs, 360 ended by themselves, 260 of them within 21 s; the rest
+			// needed the restart, and each waited 10 s longer for it than it had to. On a bad day that is a quarter of
+			// the time the Wii is off the network.
+			if(downSince && diff_sec(downSince, now) >= 20 && (lastRestart == 0 || diff_sec(lastRestart, now) >= 120))
 			{
 				restarts++;
 				lastRestart = now;
