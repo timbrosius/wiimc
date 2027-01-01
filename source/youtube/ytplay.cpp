@@ -21,6 +21,7 @@
 #include "ytplay.h"
 #include "ytclient.h"
 #include "ytfilm.h"
+#include "ytlive.h"
 #include "ytnet.h"
 #include "../wiimc.h"
 #include "../filebrowser.h"
@@ -62,6 +63,8 @@ static int hitCount = 0;
 static YtVideo video;
 static YtFilm *film = NULL;
 static YtNet net;
+static YtLive *live = NULL;                // yt17: a live stream instead of a film
+static YtNet listNet;                      // and the connection for its lists
 static unsigned lastSpeed = 0;             // bytes a second, from the video before
 static u64 noteTime = 0;
 static bool heavy = false;                 // yt9: 480 lines came out late on this Wii: up to 360 from now on
@@ -85,6 +88,16 @@ static void Tick() // from whatever the thread is doing
 	{
 		stopNow = 1;
 		if(film) YtFilmStop(film);
+		if(live) YtLiveStop(live);
+	}
+	if(live && playerOpen && diff_sec(noteTime, gettime()) >= 60)
+	{
+		noteTime = gettime();
+		int worst = wii_late_worst;
+		wii_late_worst = 0;
+		StreamLogNote("YouTube live: player's buffer %d kB, %d s more on the card; connection %u kB/s, stream needs %u kB/s, %u connections made; picture at most %d ms late, %d pictures late so far",
+			wii_cache_ahead_kb(), YtLiveReady(live), YtLiveSpeed(live) / 1024, YtLiveNeeds(live) / 1024, net.opened + listNet.opened, worst, wii_late_frames);
+		StreamLogMemory("live stream playing");
 	}
 	if(film && playerOpen && diff_sec(noteTime, gettime()) >= 60)
 	{
@@ -144,13 +157,13 @@ static void Pace(int bytes)
 {
 	static u64 since = 0;
 	static u32 got = 0;
-	if(!playerOpen || !film)
+	if(!playerOpen || (!film && !live))
 	{
 		since = 0;
 		return;
 	}
-	u32 rate = YtFilmNeeds(film);
-	int ready = YtFilmReady(film), ahead = wii_cache_ahead_kb();
+	u32 rate = live ? YtLiveNeeds(live) : YtFilmNeeds(film);
+	int ready = live ? YtLiveReady(live) : YtFilmReady(film), ahead = wii_cache_ahead_kb();
 	if(ready < 10 && ahead < (int)(rate / 1024 * 10)) // after a jump, or running short: as fast as it can
 	{
 		since = 0;
@@ -159,7 +172,7 @@ static void Pace(int bytes)
 	u64 now = gettime();
 	if(!since || diff_msec(since, now) > 4000) { since = now; got = 0; }
 	got += bytes;
-	rate = ready < 30 ? rate * 3 : rate + rate / 2;
+	rate = live ? rate * 2 : ready < 30 ? rate * 3 : rate + rate / 2;
 	if(rate < 48*1024) rate = 48*1024;
 	int early = (int)((u64)got * 1000 / rate) - (int)diff_msec(since, now);
 	while(early > 20 && !stopNow)
@@ -171,6 +184,41 @@ static void Pace(int bytes)
 }
 static void ClusterLock(void *ctx, int on) { if(on) LWP_MutexLock(clusterLock); else LWP_MutexUnlock(clusterLock); }
 static void Note(const char *text) { StreamLogNote("%s", text); }
+
+// yt17: a live stream (ytlive.c)
+static int LiveGet(void *ctx, int which, const char *url)
+{
+	YtNet *n = which ? &net : &listNet;
+	int r = YtNetGet(n, url);
+	if(r != 0 && !stopNow)
+	{
+		char now[160];
+		snprintf(now, sizeof(now), "%s", n->error[0] ? n->error : http_last_error());
+		if(strcmp(now, askNote) != 0)
+		{
+			snprintf(askNote, sizeof(askNote), "%s", now);
+			StreamLogNote("YouTube live: a request for %s failed: %s", which ? "a piece" : "the list", now);
+		}
+	}
+	return r;
+}
+static int LiveRead(void *ctx, int which, unsigned char *buf, int len)
+{
+	int r = YtNetBody(which ? &net : &listNet, buf, len);
+	if(r > 0) askNote[0] = 0;
+	return r;
+}
+static int LiveRefresh(void *ctx, char *url, int size)
+{
+	static YtVideo again;
+	static int turn = 0;
+	YtClientForget();
+	YtClientTurn(turn++ & 1);
+	if(YtClientVideo(video.id, &again) != 0 || !again.live)
+		return -1;
+	snprintf(url, size, "%s", again.hls);
+	return 0;
+}
 
 static int Refresh(void *ctx, YtSource *v, YtSource *a) // the addresses have run out (after about 6 hours)
 {
@@ -291,6 +339,62 @@ static void DoSearch()
 	state = YOUTUBE_READY;
 }
 
+static void DoLive(const char *dir, u64 t0) // yt17
+{
+	char err[160];
+	YtLiveHost host = { NULL, LiveGet, LiveRead, Sleep, Now, ClusterLock, LiveRefresh, Note, Pace, &stopNow };
+	StreamLogNote("YouTube live: \"%s\" (%s); address after %d ms", video.title, video.id, (int)diff_msec(t0, gettime()));
+	StreamLogMemory("live stream");
+	askNote[0] = 0;
+	YtNetInit(&net, &sockets, &stopNow);
+	YtNetInit(&listNet, &sockets, &stopNow);
+	int lines = YtClientLines() >= 144 ? YtClientLines() : 360;
+	YtLive *f = YtLiveOpen(&host, video.hls, dir, lines, lastSpeed, err, sizeof(err));
+	if(!f)
+	{
+		if(!stopNow)
+		{
+			snprintf(error, sizeof(error), "%s", err);
+			StreamLogNote("YouTube live: %s", err);
+			state = YOUTUBE_FAILED;
+		}
+	}
+	else
+	{
+		StreamLogNote("YouTube live: %dx%d, first piece %d ms after the start, connection %u kB/s, stream needs %u kB/s", YtLiveWidth(f), YtLiveLines(f),
+			(int)diff_msec(t0, gettime()), YtLiveSpeed(f) / 1024, YtLiveNeeds(f) / 1024);
+		noteTime = gettime();
+		LWP_MutexLock(filmLock);
+		live = f;
+		LWP_MutexUnlock(filmLock);
+		if(stopNow) YtLiveStop(f);
+
+		YtLiveWork(f); // until stopped or failed
+
+		if(YtLiveError(f)[0] && !stopNow)
+		{
+			StreamLogNote("YouTube live: %s", YtLiveError(f));
+			snprintf(error, sizeof(error), "%s", YtLiveError(f));
+			if(state != YOUTUBE_READY)
+				state = YOUTUBE_FAILED;
+			else
+			{
+				snprintf(brokeWhy, sizeof(brokeWhy), "The live stream stopped: %s", YtLiveError(f));
+				broke = true;
+			}
+			while(playerOpen && !stopNow) Sleep(50);
+		}
+		if(YtLiveSpeed(f)) lastSpeed = YtLiveSpeed(f);
+		while(playerOpen) usleep(20 * 1000);
+		LWP_MutexLock(filmLock);
+		live = NULL;
+		LWP_MutexUnlock(filmLock);
+		YtLiveFree(f);
+	}
+	YtNetClose(&listNet);
+	YtNetClose(&net);
+}
+
 static void DoVideo()
 {
 	static char dir[1100];
@@ -309,6 +413,11 @@ static void DoVideo()
 		snprintf(error, sizeof(error), "%s", YtClientError());
 		StreamLogNote("YouTube: %s: %s (after %d ms)", wantId, error, (int)diff_msec(t0, gettime()));
 		if(!stopNow) state = YOUTUBE_FAILED;
+		return;
+	}
+	if(video.live)
+	{
+		DoLive(dir, t0);
 		return;
 	}
 	pick = Fits(lastSpeed ? lastSpeed : 0x7fffffff);
@@ -452,6 +561,7 @@ void YouTubeCancel()
 		return;
 	LWP_MutexLock(filmLock);
 	if(film) YtFilmStop(film);
+	if(live) YtLiveStop(live);
 	LWP_MutexUnlock(filmLock);
 }
 
@@ -461,6 +571,16 @@ int YouTubeLook(int *percent)
 	if(state != YOUTUBE_WORKING)
 		return state;
 	LWP_MutexLock(filmLock);
+	if(live && !YtLiveError(live)[0])
+	{
+		int ready = YtLiveReady(live), goal = YtLiveGoal(live);
+		*percent = ready >= goal ? 100 : ready * 100 / goal;
+		if(ready >= goal)
+		{
+			StreamLogNote("YouTube live: ready to play: %d s on the card, connection %u kB/s, stream needs %u kB/s", ready, YtLiveSpeed(live) / 1024, YtLiveNeeds(live) / 1024);
+			state = YOUTUBE_READY;
+		}
+	}
 	if(film && pickNext < 0 && !YtFilmError(film)[0])
 	{
 		int ready = YtFilmReady(film), goal = START_SECONDS;
@@ -549,9 +669,9 @@ int YouTubeStreamOpen(const char *url, unsigned int *size)
 	if(filmLock == LWP_MUTEX_NULL)
 		return -1;
 	LWP_MutexLock(filmLock);
-	if(film && state == YOUTUBE_READY && !stopNow && YouTubeIsVideo(url) && strcmp(url + strlen(YOUTUBE_PREFIX), video.id) == 0)
+	if((film || live) && state == YOUTUBE_READY && !stopNow && YouTubeIsVideo(url) && strcmp(url + strlen(YOUTUBE_PREFIX), video.id) == 0)
 	{
-		*size = YtFilmSize(film);
+		*size = live ? 0 : YtFilmSize(film); // (0: no end, and no jumping)
 		playerOpen = true;
 		ok = 0;
 	}
@@ -564,12 +684,12 @@ int YouTubeStreamRead(unsigned int pos, unsigned char *buf, int len)
 {
 	if(!playerOpen)
 		return -1;
-	int r = YtFilmRead(film, pos, buf, len);
+	int r = live ? YtLiveRead(live, pos, buf, len) : YtFilmRead(film, pos, buf, len);
 	return r > 0 ? r : -1;
 }
 
-int YouTubeStreamHas(unsigned int pos) { return playerOpen ? YtFilmHas(film, pos) : 1; }
-int YouTubeStreamPart() { return playerOpen ? YtFilmPart(film) : 0; }
+int YouTubeStreamHas(unsigned int pos) { return !playerOpen ? 1 : live ? YtLiveHas(live, pos) : YtFilmHas(film, pos); }
+int YouTubeStreamPart() { return !playerOpen ? 0 : live ? YtLivePart(live) : YtFilmPart(film); }
 
 // yt9: from mplayer.c when a video ends. Too many late pictures at 480 lines: smaller from now on
 // (until WiiMC is closed)
@@ -588,6 +708,6 @@ void YouTubeStreamClose()
 		return;
 	StreamLogNote("YouTube: the player closed the video");
 	stopNow = 1;
-	YtFilmStop(film);
+	if(live) YtLiveStop(live); else YtFilmStop(film);
 	playerOpen = false; // last: the thread may free the film now
 }

@@ -27,6 +27,8 @@ typedef struct
 	YtSource video[YT_QUALITIES];
 	int height[YT_QUALITIES], width[YT_QUALITIES], fps[YT_QUALITIES];
 	YtSource audio;
+	int live;          // yt17: a live stream: only hls counts then
+	char hls[3000];    // where its list of versions is (ytlive.h)
 } YtVideo;
 
 typedef struct

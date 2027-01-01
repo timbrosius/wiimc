@@ -29,6 +29,11 @@ static Client main_ = { "VISIONOS", "1.02", "101",
 static const Client second_ = { "IOS_PRODUCER", "0.147.945", "92",
 	"com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
 	"\"deviceMake\":\"Apple\",\"deviceModel\":\"iPhone16,2\",\"osName\":\"iPhone\",\"osVersion\":\"18.3.2.22D82\"" };
+// yt17: for live streams, when neither of the two gives an address. (It may stop after 30 seconds: YouTube
+// asks this app for a proof token then, which the Wii can't make.)
+static const Client third_ = { "IOS", "21.26.4", "5",
+	"com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)",
+	"\"deviceMake\":\"Apple\",\"deviceModel\":\"iPhone16,2\",\"osName\":\"iPhone\",\"osVersion\":\"18.3.2.22D82\"" };
 static char webVersion[32] = "2.20260708.00.00";
 
 static YtPostFn post_ = NULL;
@@ -166,7 +171,7 @@ static int Source(cJSON *f, YtSource *s)
 	return s->size && s->indexEnd ? 0 : -1;
 }
 
-static int Read(cJSON *r, const char *id, YtVideo *v) // 0 ok, 1 refused, -1 nothing the Wii can play
+static int Read(cJSON *r, const char *id, YtVideo *v) // 0 ok, 1 refused, 2 live but no address, -1 nothing the Wii can play
 {
 	cJSON *play = In(r, "playabilityStatus"), *info = In(r, "videoDetails"), *all = In(In(r, "streamingData"), "adaptiveFormats"), *f;
 	const char *status = Str(play, "status"); int best = -1, i, k, files = 0;
@@ -182,6 +187,13 @@ static int Read(cJSON *r, const char *id, YtVideo *v) // 0 ok, 1 refused, -1 not
 		Plain(why, sizeof(why), e[0] ? e : status);
 		snprintf(error_, sizeof(error_), "YouTube says: %s", why[0] ? why : "(nothing)");
 		return 1;
+	}
+	if(cJSON_IsTrue(In(info, "isLive")) || (cJSON_IsTrue(In(info, "isLiveContent")) && v->seconds == 0))
+	{
+		const char *u = Str(In(r, "streamingData"), "hlsManifestUrl");
+		if(u[0] && strlen(u) < sizeof(v->hls)) { v->live = 1; snprintf(v->hls, sizeof(v->hls), "%s", u); return 0; }
+		snprintf(error_, sizeof(error_), "YouTube gives no address for this live stream");
+		return 2;
 	}
 	cJSON_ArrayForEach(f, all)
 	{
@@ -211,22 +223,21 @@ static int Read(cJSON *r, const char *id, YtVideo *v) // 0 ok, 1 refused, -1 not
 		}
 	}
 	if(v->qualities && best >= 0) return 0;
-	if(cJSON_IsTrue(In(info, "isLive")) || (cJSON_IsTrue(In(info, "isLiveContent")) && v->seconds == 0))
-		snprintf(error_, sizeof(error_), "Live videos can't be played yet");
-	else
-		snprintf(error_, sizeof(error_), "YouTube has no version of this video that the Wii can play (%d files, %d fit)", files, v->qualities);
+	snprintf(error_, sizeof(error_), "YouTube has no version of this video that the Wii can play (%d files, %d fit)", files, v->qualities);
 	return -1;
 }
 
 int YtClientVideo(const char *id, YtVideo *v)
 {
-	int i, had = visitor_[0] != 0, res; char more[200], first[200] = "", note[260]; const char *c;
+	int i, had = visitor_[0] != 0, res = 0, live = 0; char more[200], first[200] = "", note[260]; const char *c;
 	for(c = id; *c; c++) if(!isalnum((unsigned char)*c) && *c != '-' && *c != '_') break;
 	if(*c || c == id || strlen(id) >= sizeof(v->id)) { snprintf(error_, sizeof(error_), "Not a YouTube video"); return -1; }
 	snprintf(more, sizeof(more), ",\"videoId\":\"%s\",\"contentCheckOk\":true,\"racyCheckOk\":true", id);
-	for(i = 0; i < 3; i++)
+	for(i = 0; i < 4; i++)
 	{
-		const Client *who = (i == 1) != (turn_ != 0) ? &second_ : &main_; cJSON *r;
+		const Client *who = i == 3 ? &third_ : (i == 1) != (turn_ != 0) ? &second_ : &main_; cJSON *r;
+		if(i == 3 && !live) break;
+		if(i == 2 && live) continue; // (a new visitor number gives a live stream no address)
 		if(i == 2) // perhaps the visitor number is too old
 		{
 			if(!had) break;
@@ -236,6 +247,12 @@ int YtClientVideo(const char *id, YtVideo *v)
 		r = Post("player", "", who, more, PLAYER_MAX);
 		if(!r) return -1;
 		res = Read(r, id, v);
+		if(res == 2)
+		{
+			cJSON *d = In(r, "streamingData");
+			live = 1;
+			if(note_) { snprintf(note, sizeof(note), "YouTube: live, as %s: %d separate files, %s DASH list", who->name, cJSON_GetArraySize(In(d, "adaptiveFormats")), Str(d, "dashManifestUrl")[0] ? "a" : "no"); note_(note); }
+		}
 		cJSON_Delete(r);
 		if(res == 0) { error_[0] = 0; return 0; }
 		if(note_) { snprintf(note, sizeof(note), "YouTube: %s as %s: %s", id, who->name, error_); note_(note); }

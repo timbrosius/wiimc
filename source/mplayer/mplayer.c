@@ -4442,7 +4442,9 @@ if (mpctx->sh_video)
 
 	if(strncmp(fileplaying,"ytv:",4) == 0) // yt1: 0.8 MB, about 12 s; the rest is on the card
 	{
-		stream_cache_min_percent=10;
+		// yt17: a live stream (no end) has 20 s in hand at the most: the rule that stops the picture until
+		// the buffer is 10% full would never let it go on (1: that rule is off; wiiFilmWait does it)
+		stream_cache_min_percent=mpctx->stream && mpctx->stream->end_pos==0 ? 1 : 10;
 		stream_cache_seek_min_percent=5;
 	}
 	else if(strncmp(fileplaying,"http:",5) == 0 || strncmp(fileplaying,"https:",6) == 0 || strncmp(fileplaying,"mms:",4) == 0)

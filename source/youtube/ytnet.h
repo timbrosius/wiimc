@@ -32,6 +32,7 @@ typedef struct
 	int used;                 // requests answered on this connection
 	int closing;              // the server closes it after this answer
 	unsigned int left;        // of the answer being read
+	int whole;                // yt17: that answer is a whole file (YtNetGet): 1 its length is known, 2 it comes in chunks, 3 until the server closes
 	unsigned char buf[4096]; int bufPos, bufLen;
 	char error[128];
 	unsigned int opened;      // connections made so far
@@ -40,6 +41,8 @@ typedef struct
 void YtNetInit(YtNet *n, const YtSockets *s, volatile int *stop);
 int YtNetAsk(YtNet *n, const char *url, unsigned int from, unsigned int len); // 0 ok; else an HTTP status, or -1
 int YtNetRead(YtNet *n, unsigned char *buf, int len);                         // > 0, or -1
+int YtNetGet(YtNet *n, const char *url);                                      // yt17: a whole file of unknown length. 0 ok; else an HTTP status, or -1
+int YtNetBody(YtNet *n, unsigned char *buf, int len);                         // the same, then: > 0, 0 at its end, or -1
 void YtNetClose(YtNet *n);
 
 #ifdef __cplusplus
