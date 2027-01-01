@@ -1338,8 +1338,9 @@ done:
 		ssStage = "idle";
 		PanelUnlock();
 		StreamLogNote("screensaver off");
-		if(screensaverThreadHalt == 2)
-			break;
+		// tim68: no way out of the thread here. StopGuiThreads waits for it to be suspended (at the top of this
+		// loop) and then lets it end; when WiiMC was closed with the screensaver up it ended here, and that
+		// wait never did (Jan 1, 1:06 am: settings not saved, the exit watchdog had to end WiiMC).
 	}
 	return NULL;
 }
@@ -1898,6 +1899,7 @@ static void *GuiThread (void *arg)
 			// Tim's build: start the exit watchdog first, so nothing below (or a menu
 			// that is busy waiting) can leave the app stuck behind a black screen
 			ActivateExitThread();
+			DisableRumble(); // tim68: nothing below would switch off a motor that is running
 			StreamLogNote("closing WiiMC: asked for%s", YouTubePlaying() ? " (a YouTube video is open)" : ""); // yt10
 			if(NetworkStarting() >= 0) // tim61
 				StreamLogNote("closing WiiMC while the Wii's network is still starting (%d s)", NetworkStarting());
@@ -2823,7 +2825,9 @@ bool OnScreenKeyboard(char *var, u32 maxlen)
 	{
 		usleep(THREAD_SLEEP);
 
-		if(okBtn.GetState() == STATE_CLICKED)
+		if(guiShutdown) // tim68: WiiMC is closing (it waited for this box until the exit watchdog's 6 s were over)
+			save = 0;
+		else if(okBtn.GetState() == STATE_CLICKED)
 			save = 1;
 		else if(cancelBtn.GetState() == STATE_CLICKED || userInput[0].pad.btns_d == PAD_BUTTON_B ||
 				userInput[0].cpad.data.down & CTR_BUTTON_B ||
@@ -2894,7 +2898,9 @@ bool OnScreenKeypad(char *var, u32 maxlen, bool enableNegative = false)
 	{
 		usleep(THREAD_SLEEP);
 
-		if(okBtn.GetState() == STATE_CLICKED)
+		if(guiShutdown) // tim68: WiiMC is closing (it waited for this box until the exit watchdog's 6 s were over)
+			save = 0;
+		else if(okBtn.GetState() == STATE_CLICKED)
 			save = 1;
 		else if(cancelBtn.GetState() == STATE_CLICKED)
 			save = 0;
@@ -2980,7 +2986,9 @@ SettingWindow(const char *title, GuiWindow *w)
 	{
 		usleep(THREAD_SLEEP);
 
-		if(okBtn.GetState() == STATE_CLICKED)
+		if(guiShutdown) // tim68: WiiMC is closing (it waited for this box until the exit watchdog's 6 s were over)
+			save = 0;
+		else if(okBtn.GetState() == STATE_CLICKED)
 			save = 1;
 		else if(cancelBtn.GetState() == STATE_CLICKED)
 			save = 0;
@@ -6943,7 +6951,9 @@ static void LanguageWindow(char *lang)
 	{
 		usleep(THREAD_SLEEP);
 
-		if(okBtn.GetState() == STATE_CLICKED)
+		if(guiShutdown) // tim68: WiiMC is closing (it waited for this box until the exit watchdog's 6 s were over)
+			save = 0;
+		else if(okBtn.GetState() == STATE_CLICKED)
 			save = 1;
 		else if(cancelBtn.GetState() == STATE_CLICKED)
 			save = 0;
@@ -8315,7 +8325,9 @@ static void CodepageWindow()
 	{
 		usleep(THREAD_SLEEP);
 
-		if(okBtn.GetState() == STATE_CLICKED)
+		if(guiShutdown) // tim68: WiiMC is closing (it waited for this box until the exit watchdog's 6 s were over)
+			save = 0;
+		else if(okBtn.GetState() == STATE_CLICKED)
 			save = 1;
 		else if(cancelBtn.GetState() == STATE_CLICKED)
 			save = 0;
