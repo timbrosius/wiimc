@@ -5311,7 +5311,7 @@ void wiiRumbleOff(int untilMenus); // input.cpp
 
 void PauseAndGotoGUI()
 {
-<<<<<<< HEAD
+	wiiRumbleOff(1); // tim67: nothing switches it off until the menus draw
 	// yt10: each step of leaving a video for the menus goes into the log (the Wii froze here on
 	// Dec 30, and the log could not say where)
 	unsigned int leave0 = GetTimerMS();
@@ -5328,9 +5328,6 @@ void PauseAndGotoGUI()
 	}
 	StreamLogNote("video: pausing it for the menus (720 mode %s)", wiiTiledRender ? "on" : "off");
 	StreamLogMemory("leaving the video");
-=======
-	wiiRumbleOff(1); // tim67: nothing switches it off until the menus draw
->>>>>>> design
 	SetLastDVDMotorTime();
 
 	//Set FPS back if altered
@@ -5537,6 +5534,7 @@ int wiiFilmWait(void)
 		mp_cmd_free(cmd);
 		film_leave = 1;
 		StreamLogNote("video: Home pressed while it was waiting for data; closing the video");
+		wiiRumbleOff(1);
 		return 1;
 	}
 
