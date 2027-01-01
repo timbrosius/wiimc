@@ -112,7 +112,7 @@ GuiKeyboard::GuiKeyboard(char * t, u32 max)
 
 	kbText = new GuiText(GetDisplayText(kbtextstr), 20, UI_TEXT);
 	kbText->SetAlignment(ALIGN_CENTRE, ALIGN_TOP);
-	kbText->SetPosition(0, 13);
+	kbText->SetPosition(0, 9);
 	this->Append(kbText);
 
 	key = new GuiImageData(keyboard_key_png);
@@ -196,8 +196,8 @@ GuiKeyboard::GuiKeyboard(char * t, u32 max)
 				keyImg[i][j] = new GuiImage(key);
 				keyImgOver[i][j] = new GuiImage(keyOver);
 				keyTxt[i][j] = new GuiText(txt, 20, UI_TEXT);
-				keyTxt[i][j]->SetAlignment(ALIGN_CENTRE, ALIGN_BOTTOM);
-				keyTxt[i][j]->SetPosition(0, -10);
+				keyTxt[i][j]->SetAlignment(ALIGN_CENTRE, ALIGN_MIDDLE);
+				keyTxt[i][j]->SetPosition(0, 0);
 				keyBtn[i][j] = new GuiButton(key->GetWidth(), key->GetHeight());
 				keyBtn[i][j]->SetImage(keyImg[i][j]);
 				keyBtn[i][j]->SetImageOver(keyImgOver[i][j]);
