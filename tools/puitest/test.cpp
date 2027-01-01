@@ -55,6 +55,8 @@ int http_download_part_live(const char *url, FILE *f, u32 from, u32 *total, vola
 	return got;
 }
 int http_download_part(const char *url, FILE *f, u32 from, u32 *total, volatile int *abort) { return http_download_part_live(url, f, from, total, abort, NULL, NULL); }
+int http_download_part_style(const char *url, FILE *f, u32 from, u32 *total, volatile int *abort, volatile u32 *lh, volatile u32 *lt, u32, u32) { return http_download_part_live(url, f, from, total, abort, lh, lt); }
+int http_rcvbuf_result() { return 0; }
 void wiitls_clear_error(void) {} void CheckMplayerNetwork() {}
 void *_mem2_calloc(u32 a, u32 b, const int, const char *, int) { return calloc(a, b); } void _mem2_free(void *p, const int, const char *, int) { free(p); } char *_mem2_strdup(const char *s, const int, const char *, int) { return strdup(s); }
 }

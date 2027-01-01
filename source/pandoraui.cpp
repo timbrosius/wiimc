@@ -1037,6 +1037,13 @@ static bool PeekAhead(int k, PandoraSong *out)
 // tim59: *part is how much of the file is there already, from an earlier round (0 = none), and
 // on failure how much there is now. A second round used to begin again from nothing: on Dec 28 a
 // song given up at 3098 of 3305 kB started over.
+// tim70: On a bad day a download at full speed stalls after about 2 MB and the Wii is off the network again
+// (Dec 23, Dec 28, Dec 31 late, Jan 1: 1.4 to 2.2 MB a stall; good days 12 to 50). Songs are fetched in three
+// ways in turn, and every try says in the log which and how far it got, to see which one the connection
+// survives: as before; no faster than 64 kB/s (four times what playing needs); with a receive window of 8 kB.
+// A station's first song, with its box on the screen, always comes at full speed.
+static const char *const fetchStyle[3] = { "full speed", "paced 64", "window 8k" };
+
 static bool FetchSong(const PandoraSong *s, const char *path, float *seconds, u32 *part)
 {
 	FILE *f = *part ? fopen(path, "r+b") : NULL;
@@ -1058,6 +1065,11 @@ static bool FetchSong(const PandoraSong *s, const char *path, float *seconds, u3
 		StreamLogNote("download: going on from %u kB: \"%s - %s\"", have/1024, s->artist, s->title);
 	// tim57: the box on the screen follows the download of a starting station's first song
 	bool live = (pfStarting || wantState == WANT_BUSY) && startTok[0] && strcmp(s->trackToken, startTok) == 0;
+	static int turn = 0;
+	int style = live ? 0 : (turn++ % 3);
+	int nothing = 0;       // tries in a row that brought nothing although the router answers
+	u32 tryKb = 0;
+	float trySecs = 0;
 	// (the connection can drop for minutes at a time: a few seconds apart at first, then every 15 s)
 	while(!pfAbort && !ExitRequested && (tries == 0 || diff_sec(t0, gettime()) < 300))
 	{
@@ -1065,10 +1077,24 @@ static bool FetchSong(const PandoraSong *s, const char *path, float *seconds, u3
 		if(live)
 			startTries = tries;
 		u32 t = 0;
-		int r = http_download_part_live(s->audioUrl, f, have, &t, &pfAbort, live ? &startHave : NULL, live ? &startTotal : NULL);
+		u32 before = have;
+		u64 tryStart = gettime();
+		int r = http_download_part_style(s->audioUrl, f, have, &t, &pfAbort, live ? &startHave : NULL, live ? &startTotal : NULL,
+			style == 1 ? 64 * 1024 : 0, style == 2 ? 8 * 1024 : 0);
 		if(t) total = t;
 		if(r >= 0) // (less than before when the server sent the whole file again)
 			have = r;
+		tryKb = have > before ? (have - before) / 1024 : 0;
+		trySecs = diff_msec(tryStart, gettime()) / 1000.0f;
+		if(style == 2 && tries == 1)
+		{
+			static int said = -9998;
+			if(http_rcvbuf_result() != said)
+			{
+				said = http_rcvbuf_result();
+				StreamLogNote("download: asked the Wii's system software for a receive window of 8 kB: it answered %d (0 = done)", said);
+			}
+		}
 		if(total && have >= total)
 		{
 			ok = true;
@@ -1078,21 +1104,43 @@ static bool FetchSong(const PandoraSong *s, const char *path, float *seconds, u3
 			break;
 		char reason[100], net[160];
 		snprintf(reason, sizeof(reason), "%s", http_last_error());
-		http_net_check(net, sizeof(net));
-		StreamLogNote("download: try %d stopped at %u of %u kB (%s); %s", tries, have/1024, total/1024, reason, net);
+		int down = NetWatchDownSecs();
+		if(down > 0) // (tim70: the link watch knows already; the check takes up to 12 s when nothing answers)
+			snprintf(net, sizeof(net), "router: not answering for %d s (link watch)", down);
+		else
+			http_net_check(net, sizeof(net));
+		StreamLogNote("download: try %d stopped at %u of %u kB (%s); %s [%s: %u kB in %.1f s]", tries, have/1024, total/1024,
+			reason, net, fetchStyle[style], tryKb, trySecs);
+		// a gentler way that brings nothing while the connection is there: full speed for the rest of this song
+		if(style && have <= before && down == 0 && strstr(net, "router: connected"))
+		{
+			if(++nothing >= 2)
+			{
+				StreamLogNote("download: \"%s\" brought nothing twice with the connection there; going on at full speed", fetchStyle[style]);
+				style = 0;
+			}
+		}
+		else
+			nothing = 0;
+		// tim70: the next try comes as soon as the router answers again. It used to come after 3 s, and from the
+		// third try on after 15 s, whatever the connection was doing; on a bad day the connection is only there for
+		// half a minute at a time, and tries were made into the gaps.
 		int pause = tries < 3 ? 30 : 150; // tenths of a second
-		for(int i = 0; i < pause && !pfAbort && !ExitRequested; i++)
+		for(int i = 0; i < pause && !pfAbort && !ExitRequested && NetWatchDownSecs() == 0; i++)
+			usleep(100000);
+		for(int i = 0; i < 900 && !pfAbort && !ExitRequested && (NetWatchDownSecs() > 0 || !NetworkIsReady()); i++)
 			usleep(100000);
 	}
 	fclose(f);
 	*seconds = diff_msec(t0, gettime()) / 1000.0f;
 	if(ok)
-		StreamLogNote("download: song ready, %u kB in %.1f s (%d tr%s): \"%s - %s\"",
-			total/1024, *seconds, tries, tries == 1 ? "y" : "ies", s->artist, s->title);
+		StreamLogNote("download: song ready, %u kB in %.1f s (%d tr%s): \"%s - %s\" [%s: %u kB in %.1f s]",
+			total/1024, *seconds, tries, tries == 1 ? "y" : "ies", s->artist, s->title, fetchStyle[style], tryKb, trySecs);
 	else
 	{
-		StreamLogNote("download: gave up after %.1f s, %u of %u kB%s: \"%s - %s\"", *seconds,
-			have/1024, total/1024, (pfAbort || ExitRequested) ? " (no longer needed)" : "", s->artist, s->title);
+		StreamLogNote("download: gave up after %.1f s, %u of %u kB%s: \"%s - %s\" [%s: %u kB in %.1f s]", *seconds,
+			have/1024, total/1024, (pfAbort || ExitRequested) ? " (no longer needed)" : "", s->artist, s->title,
+			fetchStyle[style], tryKb, trySecs);
 		if(pfAbort || ExitRequested)
 		{
 			remove(path);
