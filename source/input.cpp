@@ -37,6 +37,7 @@
 
 static bool rumbleDisabled = false;
 static int rumbleOn[4] = {0,0,0,0};
+static u64 rumbleAgain[4] = {0,0,0,0}; // tim67: when to say "off" a second time
 static u64 timeprev[4];
 static u64 now[4];
 static int osdLevel = 0;
@@ -108,11 +109,22 @@ static void ShutoffRumble(int i, int cooloff)
 	timeprev[i] = gettime() + cooloff;
 	WPAD_Rumble(i, 0); // rumble off
 	rumbleOn[i] = 0;
+	rumbleAgain[i] = gettime();
 }
 
 void ShutoffRumble()
 {
 	ShutoffRumble(0, RUMBLE_COOLOFF*3);
+}
+
+// tim67: for the player (C). A motor that runs is only stopped by the next picture drawn (DoRumble), and
+// none is drawn while a video is being closed: the remote shook all that time.
+extern "C" void wiiRumbleOff(int untilMenus)
+{
+	if(untilMenus)
+		DisableRumble(); // the menus switch it on again
+	else
+		ShutoffRumble();
 }
 
 void DisableRumble()
@@ -162,6 +174,11 @@ void DoRumble(int i)
 
 		if(diff_usec(timeprev[i], now[i]) > RUMBLE_MAX)
 			ShutoffRumble(i, RUMBLE_COOLOFF);
+	}
+	else if(rumbleAgain[i] && diff_msec(rumbleAgain[i], gettime()) > 200)
+	{
+		rumbleAgain[i] = 0;
+		WPAD_Rumble(i, 0); // in case the first one got lost on its way (a full queue to the remote)
 	}
 }
 

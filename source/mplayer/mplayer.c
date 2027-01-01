@@ -4929,6 +4929,7 @@ total_time_usage_start=GetTimer();
 
 goto_next_file:  // don't jump here after ao/vo/getch initialization!
 #ifdef GEKKO
+    if(mpctx->sh_video) { void wiiRumbleOff(int); wiiRumbleOff(0); } // tim67 (a video has ended)
     wii_player_busy = 2;
 #endif
 
@@ -5306,8 +5307,11 @@ static float timing_sleep(float time_frame)
 
 //extern bool tiledBlack;
 
+void wiiRumbleOff(int untilMenus); // input.cpp
+
 void PauseAndGotoGUI()
 {
+<<<<<<< HEAD
 	// yt10: each step of leaving a video for the menus goes into the log (the Wii froze here on
 	// Dec 30, and the log could not say where)
 	unsigned int leave0 = GetTimerMS();
@@ -5324,6 +5328,9 @@ void PauseAndGotoGUI()
 	}
 	StreamLogNote("video: pausing it for the menus (720 mode %s)", wiiTiledRender ? "on" : "off");
 	StreamLogMemory("leaving the video");
+=======
+	wiiRumbleOff(1); // tim67: nothing switches it off until the menus draw
+>>>>>>> design
 	SetLastDVDMotorTime();
 
 	//Set FPS back if altered
