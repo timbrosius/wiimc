@@ -8,3 +8,4 @@ for, a stalled one that is given up after 4 minutes (never streamed, since tim59
 It writes its files under `/tmp/puih_app`. Added for tim57.
 Case 10 (tim63): channel shuffle for 89 songs, then 40 without a connection, all channels, and off again. All cases take about 35 minutes.
 Cases 11 and 12 (tim66): another station picked while a song plays; signing in over a breaking connection.
+Case 13 (tim71): shuffle changes channel while a song is coming in. `./t 13` runs it alone (about 2 minutes).

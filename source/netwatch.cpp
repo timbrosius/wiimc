@@ -77,6 +77,7 @@ static void Nap(int tenths)
 }
 
 void ScreenWatchCheck(); // menu.cpp (tim41)
+void PandoraFinishCheck(); // pandoraui.cpp (tim71)
 
 static void *WatchThread(void *arg)
 {
@@ -102,6 +103,7 @@ static void *WatchThread(void *arg)
 			notReadySince = 0;
 			continue;
 		}
+		PandoraFinishCheck();
 		ScreenWatchCheck(); // tim41: say so in the log if the screen has stopped updating
 
 		if(!NetworkIsReady())
