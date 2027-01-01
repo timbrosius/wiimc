@@ -1001,6 +1001,7 @@ class GuiKeyboard : public GuiWindow
 		void *operator new[](size_t size);
 		void operator delete[](void *p);		
 
+		void Draw();
 		void Update(GuiTrigger * t);
 		char kbtextstr[256];
 	protected:
@@ -1009,6 +1010,7 @@ class GuiKeyboard : public GuiWindow
 		int caps;
 		GuiText * kbText;
 		GuiImage * keyTextboxImg;
+		GuiText * keySpaceText;
 		GuiText * keyCapsText;
 		GuiImage * keyCapsImg;
 		GuiImage * keyCapsOverImg;

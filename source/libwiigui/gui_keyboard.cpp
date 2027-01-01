@@ -41,6 +41,8 @@ GuiKeyboard::GuiKeyboard(char * t, u32 max)
 	focus = 1; // allow focus
 	alignmentHor = ALIGN_CENTRE;
 	alignmentVert = ALIGN_MIDDLE;
+	if(max > sizeof(kbtextstr) - 1) // (the folder settings ask for 1024)
+		max = sizeof(kbtextstr) - 1;
 	strncpy(kbtextstr, t, max);
 	kbtextstr[max] = 0;
 	kbtextmaxlen = max;
@@ -172,6 +174,8 @@ GuiKeyboard::GuiKeyboard(char * t, u32 max)
 	keySpace = new GuiButton(keyLarge->GetWidth(), keyLarge->GetHeight());
 	keySpace->SetImage(keySpaceImg);
 	keySpace->SetImageOver(keySpaceOverImg);
+	keySpaceText = new GuiText("Space", 20, UI_TEXT);
+	keySpace->SetLabel(keySpaceText);
 	//keySpace->SetSoundOver(keySoundOver);
 	//keySpace->SetSoundClick(keySoundClick);
 	keySpace->SetTrigger(trigA);
@@ -231,6 +235,7 @@ GuiKeyboard::~GuiKeyboard()
 	delete keyBack;
 	delete keySpaceImg;
 	delete keySpaceOverImg;
+	delete keySpaceText;
 	delete keySpace;
 	delete key;
 	delete keyOver;
@@ -295,6 +300,21 @@ void GuiKeyboard::operator delete[](void *p)
 	gui_free(p);
 }
 
+// tim67: a light page under the keys. Before, the list behind showed between them.
+void GuiKeyboard::Draw()
+{
+	Menu_DrawRectangle(0, 0, screenwidth, screenheight, (GXColor){0xE9, 0xED, 0xF1, 244}, 1);
+	GuiWindow::Draw();
+}
+
+// tim67: the lit key after a press. Used with the d-pad it stays lit until the next step (-1: nobody's
+// pointer can leave it); used with the pointer it belongs to that pointer and goes out when that leaves.
+// It was always the first kind, so every key pressed with the pointer stayed blue.
+static void KeepLit(GuiElement *key, GuiTrigger *t)
+{
+	key->SetState(STATE_SELECTED, t->wpad->ir.valid ? t->chan : -1);
+}
+
 void GuiKeyboard::Update(GuiTrigger * t)
 {
 	if(_elements.size() == 0 || (state == STATE_DISABLED && parentElement))
@@ -306,6 +326,18 @@ void GuiKeyboard::Update(GuiTrigger * t)
 		catch (const std::exception& e) { }
 	}
 
+	// one key is lit at a time: the one the pointer is on
+	if(t->wpad->ir.valid)
+	{
+		int on = -1;
+		for(u32 i = 0; i < _elements.size(); i++)
+			if(_elements.at(i)->IsClickable() && _elements.at(i)->IsInside(t->wpad->ir.x, t->wpad->ir.y))
+				on = i;
+		for(u32 i = 0; i < _elements.size() && on >= 0; i++)
+			if((int)i != on && _elements.at(i)->GetState() == STATE_SELECTED)
+				_elements.at(i)->ResetState();
+	}
+
 	bool update = false;
 
 	if(keySpace->GetState() == STATE_CLICKED)
@@ -313,16 +345,9 @@ void GuiKeyboard::Update(GuiTrigger * t)
 		if(strlen(kbtextstr) < kbtextmaxlen)
 		{
 			kbtextstr[strlen(kbtextstr)] = ' ';
-			kbText->SetText(kbtextstr);
+			kbText->SetText(GetDisplayText(kbtextstr));
 		}
-		keySpace->SetState(STATE_SELECTED, t->chan);
-		
-		//don't reset pos
-		if(focus)
-		{
-			int selected = this->GetSelected();
-			_elements.at(selected)->SetState(STATE_SELECTED);
-		}
+		KeepLit(keySpace, t);
 	}
 	else if(keyBack->GetState() == STATE_CLICKED)
 	{
@@ -331,25 +356,18 @@ void GuiKeyboard::Update(GuiTrigger * t)
 			kbtextstr[strlen(kbtextstr)-1] = 0;
 			kbText->SetText(GetDisplayText(kbtextstr));
 		}
-		keyBack->SetState(STATE_SELECTED, t->chan);
-		
-		//don't reset pos
-		if(focus)
-		{
-			int selected = this->GetSelected();
-			_elements.at(selected)->SetState(STATE_SELECTED);
-		}
+		KeepLit(keyBack, t);
 	}
 	else if(keyShift->GetState() == STATE_CLICKED)
 	{
 		shift ^= 1;
-		keyShift->SetState(STATE_SELECTED, t->chan);
+		KeepLit(keyShift, t);
 		update = true;
 	}
 	else if(keyCaps->GetState() == STATE_CLICKED)
 	{
 		caps ^= 1;
-		keyCaps->SetState(STATE_SELECTED, t->chan);
+		KeepLit(keyCaps, t);
 		update = true;
 	}
 
@@ -387,14 +405,7 @@ void GuiKeyboard::Update(GuiTrigger * t)
 						}
 					}
 					kbText->SetText(GetDisplayText(kbtextstr));
-					keyBtn[i][j]->SetState(STATE_SELECTED, t->chan);
-
-					//don't reset pos
-					if(focus)
-					{
-						int selected = this->GetSelected();
-						_elements.at(selected)->SetState(STATE_SELECTED);
-					}
+					KeepLit(keyBtn[i][j], t);
 
 					if(shift)
 					{

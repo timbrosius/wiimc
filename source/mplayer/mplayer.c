@@ -4871,6 +4871,7 @@ total_time_usage_start=GetTimer();
 
 goto_next_file:  // don't jump here after ao/vo/getch initialization!
 #ifdef GEKKO
+    if(mpctx->sh_video) { void wiiRumbleOff(int); wiiRumbleOff(0); } // tim67 (a video has ended)
     wii_player_busy = 2;
 #endif
 
@@ -5236,8 +5237,11 @@ static float timing_sleep(float time_frame)
 
 //extern bool tiledBlack;
 
+void wiiRumbleOff(int untilMenus); // input.cpp
+
 void PauseAndGotoGUI()
 {
+	wiiRumbleOff(1); // tim67: nothing switches it off until the menus draw
 	SetLastDVDMotorTime();
 
 	//Set FPS back if altered
