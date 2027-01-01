@@ -44,19 +44,20 @@ int PandoraRate(const PandoraSong *, int) { return 0; } int PandoraGetSeedArt(co
 long PandoraClockOffset(void) { return 0; } void PandoraSetTries(int) {} const char *PandoraError(void) { return "stand-in error"; } int PandoraErrorCode(void) { return -1; }
 void PandoraSetTransportError(const char *(*)(void)) {} void PandoraWebForget(void) {} int PandoraWebStations(const char *, const char *, PandoraWebStationFn, void *) { return 0; } const char *PandoraWebError(void) { return ""; }
 const char *http_last_error() { return "stand-in: no data"; } void http_net_check(char *o, int n) { snprintf(o, n, "router: connected; internet: connected"); }
+static volatile double inFlight = -1; // how much of the file now coming in is there (0..1), -1 = nothing
+struct Flight { ~Flight() { inFlight = -1; } };
 int http_download_part_live(const char *url, FILE *f, u32 from, u32 *total, volatile int *abort, volatile u32 *lh, volatile u32 *lt)
 {
+	Flight flight;
 	if (strncmp(url, "http://x/", 9)) { *total = 0; return -1; }
 	if (dead) { *total = 0; for (int i = 0; i < 80 && !(abort && *abort); i++) usleep(100000); return -1; }
 	*total = SIZE; if (lt) *lt = SIZE; if (lh) *lh = from; fseek(f, from, SEEK_SET); static char z[32768]; u32 got = from;
 	while (got < SIZE) { if (abort && *abort) break; if (dead) { for (int i = 0; i < 150 && !(abort && *abort); i++) usleep(100000); return got; } u32 want = SIZE - got; if (want > sizeof z) want = sizeof z;
 		if (stallFrom >= 0 && got >= stallFrom * SIZE) { for (int i = 0; i < 150 && !(abort && *abort); i++) usleep(100000); return got; } // "no data for 15 s"
-		usleep((unsigned)(want / rate * 1e6)); fwrite(z, 1, want, f); got += want; if (lh) *lh = got; }
+		usleep((unsigned)(want / rate * 1e6)); fwrite(z, 1, want, f); got += want; inFlight = (double)got / SIZE; if (lh) *lh = got; }
 	return got;
 }
 int http_download_part(const char *url, FILE *f, u32 from, u32 *total, volatile int *abort) { return http_download_part_live(url, f, from, total, abort, NULL, NULL); }
-int http_download_part_style(const char *url, FILE *f, u32 from, u32 *total, volatile int *abort, volatile u32 *lh, volatile u32 *lt, u32, u32) { return http_download_part_live(url, f, from, total, abort, lh, lt); }
-int http_rcvbuf_result() { return 0; }
 void wiitls_clear_error(void) {} void CheckMplayerNetwork() {}
 void *_mem2_calloc(u32 a, u32 b, const int, const char *, int) { return calloc(a, b); } void _mem2_free(void *p, const int, const char *, int) { free(p); } char *_mem2_strdup(const char *s, const int, const char *, int) { return strdup(s); }
 }
@@ -95,7 +96,41 @@ static bool Fetch(const char *token, const char *name, double cancelAt, double *
 }
 static volatile int watching = 0; static double silent = 0; static void *Watch(void *) { silent = 0; while (watching) { if (!FileOk(loadedFile)) silent += 0.05; usleep(50000); } return NULL; }
 static void Wait(double secs) { for (double t = 0; t < secs; t += 0.1) usleep(100000); }
-int main()
+
+void PandoraFinishCheck(); // (the link watch calls it every few seconds)
+static volatile bool tick13 = true; static void *Ticks(void *) { while (tick13) { PandoraFinishCheck(); usleep(5000000); } return NULL; }
+static int Count(size_t from, const char *what) { int n = 0; for (size_t i = from; i < notes.size(); i++) n += notes[i].find(what) != std::string::npos; return n; }
+static void Case13()
+{
+	printf("\n13. Shuffle goes on while a song is coming in: it is finished and kept for its channel, or thrown away\n");
+	double took; bool canc; nStations = 24; dead = false; rate = 1e6; PandoraListStart(true); Wait(6); WiiSettings.pandoraShuffleSongs = 3; WiiSettings.pandoraShuffle = 1; WiiSettings.pandoraShuffleAll = 0; PandoraShuffleSwitched();
+	pthread_t t; pthread_create(&t, NULL, Ticks, NULL); quietLog = true; Start("SA", "A Radio", -1, &took, &canc); Wait(60);
+	int hops = 0, kept = 0, more = 0, bad = 0, broken = 0;
+	rate = 6e4; // 38 s a song
+	for (int i = 0; i < 90 && hops < 6; i++)
+	{
+		Wait(20); char a[64] = "", b[64] = ""; PandoraPlaying(a, sizeof a);
+		for (int k = 0; k < 900 && !(inFlight > 0.3 && inFlight < 0.6); k++) usleep(100000);
+		bool flying = inFlight > 0.3; size_t n0 = notes.size();
+		if (!PandoraAdvance() || !FileOk(loadedFile)) bad++;
+		PandoraPlaying(b, sizeof b); if (!flying || !strcmp(a, b)) continue;
+		hops++; int before = PandoraStationReady(a); Wait(45); int k = Count(n0, "went on: kept for"); kept += k; (void)before; more += Count(n0, "(no longer needed)");
+	}
+	// every song named in a list is a whole file
+	char line[3300]; FILE *p = popen("cat /tmp/puih_app/pandora_cache/st_*.txt | grep ^song | cut -f2 | sort", "r"); std::string last; int listed = 0, twice = 0; while (p && fgets(line, sizeof line, p)) { line[strcspn(line, "\n")] = 0; listed++; if (!FileOk(line)) broken++; twice += last == line; last = line; } if (p) pclose(p);
+	printf("    %d changes of channel with a song coming in: %d finished and kept, %d thrown away; %d songs in the lists\n", hops, kept, more, listed);
+	Check(hops >= 4 && kept >= hops - 1, "the song was finished and kept for its channel"); Check(!bad, "the music went on each time, from whole files"); Check(listed > 0 && !broken && !twice, "every song in the lists is a whole file, none is there twice");
+	int thrown = 0, late = 0; hops = 0; rate = 8e3; // 290 s a song: too slow to be worth it
+	for (int i = 0; i < 60 && hops < 2; i++)
+	{
+		Wait(20); char a[64] = "", b[64] = ""; PandoraPlaying(a, sizeof a); for (int k = 0; k < 1500 && !(inFlight > 0.05 && inFlight < 0.5); k++) usleep(100000);
+		bool flying = inFlight > 0.05; size_t n0 = notes.size(); PandoraAdvance(); PandoraPlaying(b, sizeof b); if (!flying || !strcmp(a, b)) continue;
+		hops++; double t0 = Now(); while (Now() - t0 < 130 && !Count(n0, "(no longer needed)")) usleep(200000); thrown += Count(n0, "(no longer needed)") > 0; if (Now() - t0 > 105) late++; if (Count(n0, "went on: kept for")) late++;
+	}
+	printf("    %d changes with a very slow connection: %d thrown away\n", hops, thrown); Check(hops >= 1 && thrown == hops && !late, "one that can't be finished in a minute and a half is thrown away");
+	quietLog = false; rate = 1e6; tick13 = false; pthread_join(t, NULL); WiiSettings.pandoraShuffle = 0; PandoraShuffleSwitched();
+}
+int main(int argc, char **argv)
 {
 	setvbuf(stdout, NULL, _IOLBF, 0); T0 = gettime();
 	system("rm -rf /tmp/puih_app && mkdir -p /tmp/puih_app"); strcpy(appPath, "/tmp/puih_app");
@@ -103,6 +138,7 @@ int main()
 	PandoraListStart(false); char err[200]; for (int i = 0; i < 100 && PandoraListState(err, sizeof err) != PANDORA_LIST_READY; i++) usleep(100000);
 	Check(PandoraListState(err, sizeof err) == PANDORA_LIST_READY, "station list read"); Wait(4);
 	double took; bool canc;
+	if (argc > 1 && !strcmp(argv[1], "13")) { Case13(); printf("\n%s\n", fails ? "FAILED" : "ALL OK"); ExitRequested = true; return fails != 0; }
 
 	printf("\n1. A station with nothing on the card (songs in 0.5 s, 1 MB/s)\n");
 	bool ok = Start("SA", "Alpha Radio", -1, &took, &canc);
@@ -191,5 +227,6 @@ int main()
 	printf("\n12. Signing in: the connection breaks twice\n");
 	{ PandoraSignOut(); Wait(1); failLists = 2; int a0 = listAsks; double t0 = Now(); PandoraListStart(false); int tries = 0; while (PandoraListState(err, sizeof err) == PANDORA_LIST_WORKING) { tries = std::max(tries, PandoraListTry()); usleep(100000); }
 	Check(PandoraListState(err, sizeof err) == PANDORA_LIST_READY && listAsks - a0 == 3 && tries >= 2, "the third round gets the stations, by itself"); printf("    after %.0f s\n", Now() - t0); }
+	Case13();
 	printf("\n%s\n", fails ? "FAILED" : "ALL OK"); ExitRequested = true; return fails != 0;
 }

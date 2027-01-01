@@ -693,6 +693,18 @@ static mutex_t pfLock = LWP_MUTEX_NULL;   // guards pfSlots and pfGen
 static PfSlot pfSlots[PF_SLOTS];
 static int pfGen = 0;                     // goes up when a station starts: work begun before that is dropped
 static volatile int pfAbort = 0;
+// tim71: shuffle goes on to another channel while a song of the old one is coming in: that song is finished
+// and kept for its channel, if that takes no longer than this; otherwise it is thrown away as before (on Jan 1
+// 24 songs were, 51 MB, one of them at 4846 of 4873 kB)
+#define FINISH_SECS 90
+static volatile int pfInSong = 0;         // FetchSong is running
+static volatile u32 pfFinishBy = 0;       // the second by which that song has to be there; 0 = nothing of the kind
+void PandoraFinishCheck() // (link watch, every few seconds; FetchSong between two tries)
+{
+	u32 by = pfFinishBy;
+	if(by && pfInSong && (int)((u32)ticks_to_secs(gettime()) - by) >= 0)
+		pfAbort = 1;
+}
 static volatile int pfStarting = 0;      // a station is starting: its first song is wanted on the card
 static int pfCounter = 0;
 static void SaveKept(); // (tim40, below; download thread only)
@@ -723,6 +735,7 @@ static char wantTok[64] = "", wantName[96] = "";
 static PandoraSong *wantMore = NULL; // the other songs Pandora sent with it
 static int wantMoreN = 0;
 static void FetchWanted(const char *dir);
+static void KeepForChannel(const char *dir, const char *token, const PandoraSong *s, const char *song); // (tim71)
 static volatile int saveWanted = 0; // other threads: ask the download thread to rewrite saved.txt
 
 static bool CacheDir(char *dir, size_t size)
@@ -1037,13 +1050,8 @@ static bool PeekAhead(int k, PandoraSong *out)
 // tim59: *part is how much of the file is there already, from an earlier round (0 = none), and
 // on failure how much there is now. A second round used to begin again from nothing: on Dec 28 a
 // song given up at 3098 of 3305 kB started over.
-// tim70: On a bad day a download at full speed stalls after about 2 MB and the Wii is off the network again
-// (Dec 23, Dec 28, Dec 31 late, Jan 1: 1.4 to 2.2 MB a stall; good days 12 to 50). Songs are fetched in three
-// ways in turn, and every try says in the log which and how far it got, to see which one the connection
-// survives: as before; no faster than 64 kB/s (four times what playing needs); with a receive window of 8 kB.
-// A station's first song, with its box on the screen, always comes at full speed.
-static const char *const fetchStyle[3] = { "full speed", "paced 64", "window 8k" };
-
+// (tim70 tried gentler downloads, paced and with a small receive window: on Jan 1 neither got more through
+// between two stalls than full speed on a bad connection, and both took twice as long)
 static bool FetchSong(const PandoraSong *s, const char *path, float *seconds, u32 *part)
 {
 	FILE *f = *part ? fopen(path, "r+b") : NULL;
@@ -1061,13 +1069,12 @@ static bool FetchSong(const PandoraSong *s, const char *path, float *seconds, u3
 	u32 have = *part, total = 0;
 	int tries = 0;
 	bool ok = false;
+	pfFinishBy = 0; // (left by a change of channel in the very moment the song before was done)
+	pfInSong = 1;
 	if(have)
 		StreamLogNote("download: going on from %u kB: \"%s - %s\"", have/1024, s->artist, s->title);
 	// tim57: the box on the screen follows the download of a starting station's first song
 	bool live = (pfStarting || wantState == WANT_BUSY) && startTok[0] && strcmp(s->trackToken, startTok) == 0;
-	static int turn = 0;
-	int style = live ? 0 : (turn++ % 3);
-	int nothing = 0;       // tries in a row that brought nothing although the router answers
 	u32 tryKb = 0;
 	float trySecs = 0;
 	// (the connection can drop for minutes at a time: a few seconds apart at first, then every 15 s)
@@ -1079,27 +1086,18 @@ static bool FetchSong(const PandoraSong *s, const char *path, float *seconds, u3
 		u32 t = 0;
 		u32 before = have;
 		u64 tryStart = gettime();
-		int r = http_download_part_style(s->audioUrl, f, have, &t, &pfAbort, live ? &startHave : NULL, live ? &startTotal : NULL,
-			style == 1 ? 64 * 1024 : 0, style == 2 ? 8 * 1024 : 0);
+		int r = http_download_part_live(s->audioUrl, f, have, &t, &pfAbort, live ? &startHave : NULL, live ? &startTotal : NULL);
 		if(t) total = t;
 		if(r >= 0) // (less than before when the server sent the whole file again)
 			have = r;
 		tryKb = have > before ? (have - before) / 1024 : 0;
 		trySecs = diff_msec(tryStart, gettime()) / 1000.0f;
-		if(style == 2 && tries == 1)
-		{
-			static int said = -9998;
-			if(http_rcvbuf_result() != said)
-			{
-				said = http_rcvbuf_result();
-				StreamLogNote("download: asked the Wii's system software for a receive window of 8 kB: it answered %d (0 = done)", said);
-			}
-		}
 		if(total && have >= total)
 		{
 			ok = true;
 			break;
 		}
+		PandoraFinishCheck();
 		if(pfAbort || ExitRequested)
 			break;
 		char reason[100], net[160];
@@ -1109,19 +1107,8 @@ static bool FetchSong(const PandoraSong *s, const char *path, float *seconds, u3
 			snprintf(net, sizeof(net), "router: not answering for %d s (link watch)", down);
 		else
 			http_net_check(net, sizeof(net));
-		StreamLogNote("download: try %d stopped at %u of %u kB (%s); %s [%s: %u kB in %.1f s]", tries, have/1024, total/1024,
-			reason, net, fetchStyle[style], tryKb, trySecs);
-		// a gentler way that brings nothing while the connection is there: full speed for the rest of this song
-		if(style && have <= before && down == 0 && strstr(net, "router: connected"))
-		{
-			if(++nothing >= 2)
-			{
-				StreamLogNote("download: \"%s\" brought nothing twice with the connection there; going on at full speed", fetchStyle[style]);
-				style = 0;
-			}
-		}
-		else
-			nothing = 0;
+		StreamLogNote("download: try %d stopped at %u of %u kB (%s); %s [%u kB in %.1f s]", tries, have/1024, total/1024,
+			reason, net, tryKb, trySecs);
 		// tim70: the next try comes as soon as the router answers again. It used to come after 3 s, and from the
 		// third try on after 15 s, whatever the connection was doing; on a bad day the connection is only there for
 		// half a minute at a time, and tries were made into the gaps.
@@ -1129,18 +1116,23 @@ static bool FetchSong(const PandoraSong *s, const char *path, float *seconds, u3
 		for(int i = 0; i < pause && !pfAbort && !ExitRequested && NetWatchDownSecs() == 0; i++)
 			usleep(100000);
 		for(int i = 0; i < 900 && !pfAbort && !ExitRequested && (NetWatchDownSecs() > 0 || !NetworkIsReady()); i++)
+		{
 			usleep(100000);
+			PandoraFinishCheck();
+		}
 	}
+	pfInSong = 0;
+	pfFinishBy = 0;
 	fclose(f);
 	*seconds = diff_msec(t0, gettime()) / 1000.0f;
 	if(ok)
-		StreamLogNote("download: song ready, %u kB in %.1f s (%d tr%s): \"%s - %s\" [%s: %u kB in %.1f s]",
-			total/1024, *seconds, tries, tries == 1 ? "y" : "ies", s->artist, s->title, fetchStyle[style], tryKb, trySecs);
+		StreamLogNote("download: song ready, %u kB in %.1f s (%d tr%s): \"%s - %s\" [%u kB in %.1f s]",
+			total/1024, *seconds, tries, tries == 1 ? "y" : "ies", s->artist, s->title, tryKb, trySecs);
 	else
 	{
-		StreamLogNote("download: gave up after %.1f s, %u of %u kB%s: \"%s - %s\" [%s: %u kB in %.1f s]", *seconds,
+		StreamLogNote("download: gave up after %.1f s, %u of %u kB%s: \"%s - %s\" [%u kB in %.1f s]", *seconds,
 			have/1024, total/1024, (pfAbort || ExitRequested) ? " (no longer needed)" : "", s->artist, s->title,
-			fetchStyle[style], tryKb, trySecs);
+			tryKb, trySecs);
 		if(pfAbort || ExitRequested)
 		{
 			remove(path);
@@ -1186,6 +1178,7 @@ static void *PrefetchThread(void *arg)
 	// except while the player waits for the next one. plan[2..]: the songs after it.
 	static PandoraSong plan[PF_AHEAD + 2];
 	static char playing[1100], cleanedFor[512], dir[1100], path[1100];
+	static char planStation[64]; // tim71: the station the plan is for
 	u64 pandoraFailed = 0;
 	int pandoraWait = 30;
 
@@ -1223,6 +1216,7 @@ static void *PrefetchThread(void *arg)
 			LWP_MutexUnlock(netLock);
 			continue;
 		}
+		snprintf(planStation, sizeof(planStation), "%s", stationToken);
 		LWP_MutexLock(infoLock);
 		bool have = haveCurrent;
 		plan[0] = current;
@@ -1407,6 +1401,7 @@ static void *PrefetchThread(void *arg)
 
 		bool pause = false;
 		bool saveNow = false;
+		bool keep = false;
 		bool aborted = pfAbort != 0;
 		LWP_MutexLock(pfLock);
 		if(gen == pfGen && strcmp(slot->token, plan[job].trackToken) == 0)
@@ -1429,9 +1424,13 @@ static void *PrefetchThread(void *arg)
 				pause = !aborted;
 			}
 		}
+		else if(ok && !jobCover)
+			keep = true; // another station started meanwhile (tim71: it was thrown away)
 		else if(ok)
-			remove(path); // a new station started meanwhile
+			remove(path);
 		LWP_MutexUnlock(pfLock);
+		if(keep)
+			KeepForChannel(dir, planStation, &plan[job], path);
 		if(saveNow)
 			SaveKept();
 		for(int i = 0; pause && i < 100 && !pfAbort && !ExitRequested; i++) // 10 s
@@ -1722,12 +1721,11 @@ static int CountKept(const char *dir, const char *token)
 	return n;
 }
 
-static void AppendKept(const char *dir, const char *token, const PandoraSong *s, const char *song, const char *cover)
+static void AppendKeptIn(const char *dir, const char *token, const PandoraSong *s, const char *song, const char *cover) // call with saveLock held
 {
 	char path[1200];
 	static char line[3200];
 	StationFile(dir, token, path, sizeof(path));
-	LWP_MutexLock(saveLock);
 	struct stat sb;
 	bool isNew = stat(path, &sb) != 0;
 	FILE *f = fopen(path, "ab");
@@ -1739,8 +1737,85 @@ static void AppendKept(const char *dir, const char *token, const PandoraSong *s,
 		fputs(line, f);
 		fclose(f);
 	}
-	LWP_MutexUnlock(saveLock);
 	readyDirty = 1;
+}
+static void AppendKept(const char *dir, const char *token, const PandoraSong *s, const char *song, const char *cover)
+{
+	LWP_MutexLock(saveLock);
+	AppendKeptIn(dir, token, s, song, cover);
+	LWP_MutexUnlock(saveLock);
+}
+
+// tim71: call with saveLock and netLock held: song s, just finished, joins the songs of the channel that is
+// playing, behind those already on the card
+static bool JoinQueue(const PandoraSong *s, const char *song)
+{
+	LWP_MutexLock(pfLock);
+	bool ours = stationGen == pfGen; // (otherwise another station is being set up)
+	LWP_MutexUnlock(pfLock);
+	Settle();
+	if(!ours || !queue || queuePos >= queueCount)
+		return false;
+	int n = queueCount - queuePos, at = 1; // (the first is the one playing or due)
+	PandoraSong *q = (PandoraSong *)malloc(sizeof(PandoraSong) * (n + 1));
+	if(!q)
+		return false;
+	LWP_MutexLock(pfLock);
+	PfSlot *slot = NULL;
+	for(int i = 0; i < PF_SLOTS && !slot; i++)
+		if(!pfSlots[i].token[0])
+			slot = &pfSlots[i];
+	if(slot)
+	{
+		memset(slot, 0, sizeof(*slot));
+		snprintf(slot->token, sizeof(slot->token), "%s", s->trackToken);
+		snprintf(slot->song, sizeof(slot->song), "%s", song);
+		slot->songState = PF_DONE;
+		for(; at < n; at++)
+		{
+			PfSlot *o = FindSlot(queue[queuePos + at].trackToken);
+			if(!o || o->songState != PF_DONE)
+				break;
+		}
+	}
+	LWP_MutexUnlock(pfLock);
+	if(!slot)
+	{
+		free(q);
+		return false;
+	}
+	memcpy(q, &queue[queuePos], sizeof(PandoraSong) * at);
+	q[at] = *s;
+	memcpy(&q[at + 1], &queue[queuePos + at], sizeof(PandoraSong) * (n - at));
+	SetQueue(q, n + 1);
+	SaveKeptIn(true);
+	return true;
+}
+
+// tim71 (download thread): a song that was finished after shuffle had gone on goes into its channel's list on
+// the card. When its channel is the one playing now (it was being got ready and is the one shuffle went to:
+// the usual case) it joins the songs there. (A change of channel holds saveLock and netLock, in this order;
+// netLock can be held for a minute by a question to Pandora, and saveLock must not be held all that time.)
+static void KeepForChannel(const char *dir, const char *token, const PandoraSong *s, const char *song)
+{
+	while(true)
+	{
+		LWP_MutexLock(saveLock);
+		if(LWP_MutexTryLock(netLock) == 0)
+			break;
+		LWP_MutexUnlock(saveLock);
+		usleep(50000);
+	}
+	bool keep = token[0] != 0, here = keep && strcmp(token, stationToken) == 0;
+	if(here)
+		keep = JoinQueue(s, song);
+	else if(keep)
+		AppendKeptIn(dir, token, s, song, "");
+	LWP_MutexUnlock(netLock);
+	LWP_MutexUnlock(saveLock);
+	if(!keep)
+		remove(song);
+	StreamLogNote("download: finished after shuffle went on: %s: \"%s - %s\"", !keep ? "not kept" : here ? "kept for the channel playing now" : "kept for its channel", s->artist, s->title);
 }
 
 // tim66: download thread: the first song of the station the user has picked. It is added to that
@@ -1854,6 +1929,12 @@ static int PrepareOne(int gen, const char *dir, const char *token) // returns th
 		u32 part = 0;
 		if(!FetchSong(s, song, &secs, &part))
 			continue; // (FetchSong removes a failed download)
+		if(gen != pfGen) // tim71: shuffle has gone on meanwhile
+		{
+			KeepForChannel(dir, token, s, song);
+			got++;
+			break;
+		}
 		cover[0] = 0;
 		if(s->coverArt[0])
 		{
@@ -2001,12 +2082,19 @@ static void StartPrefetch()
 }
 
 // a new station: nothing fetched for the old one is wanted
-static void ForgetPrefetch()
+// finish (tim71, shuffle only): a song that is coming in may still be finished, for its own channel
+static void ForgetPrefetch(bool finish = false)
 {
 	if(pfLock == LWP_MUTEX_NULL)
 		return;
 	LWP_MutexLock(pfLock);
-	pfAbort = 1;
+	if(finish && pfInSong && !pfAbort)
+	{
+		if(!pfFinishBy)
+			pfFinishBy = (u32)ticks_to_secs(gettime()) + FINISH_SECS;
+	}
+	else
+		pfAbort = 1;
 	pfGen++;
 	memset(pfSlots, 0, sizeof(pfSlots));
 	LWP_MutexUnlock(pfLock);
@@ -2465,6 +2553,8 @@ static int ChooseNext(PandoraSong *s, char *file, int size, int patience)
 					pfAbort = 1;
 			}
 		}
+		if(ready == 0 && pfFinishBy)
+			pfAbort = 1; // tim71: this channel's own song is needed now
 		LWP_MutexUnlock(pfLock);
 
 		if(ready == 0)
@@ -2566,7 +2656,7 @@ static bool ShuffleHop()
 		SaveKeptIn(true); // this station's songs wait for its next turn
 		snprintf(old, sizeof(old), "%s", stationToken);
 		snprintf(oldName, sizeof(oldName), "%s", stationName);
-		ForgetPrefetch();
+		ForgetPrefetch(true);
 		n = LoadKeptIn(next, keptSongs, PF_AHEAD + 1);
 		if(n > 0 && (q = (PandoraSong *)malloc(sizeof(PandoraSong) * n)) != NULL)
 		{

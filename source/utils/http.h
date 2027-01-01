@@ -32,10 +32,6 @@ int http_download_part(const char *url, FILE *f, u32 from, u32 *total, volatile 
 extern "C"
 #endif
 int http_download_part_live(const char *url, FILE *f, u32 from, u32 *total, volatile int *abort, volatile u32 *liveHave, volatile u32 *liveTotal); // tim57: with its progress
-extern "C"
-int http_download_part_style(const char *url, FILE *f, u32 from, u32 *total, volatile int *abort, volatile u32 *liveHave, volatile u32 *liveTotal, u32 rate, u32 window); // tim70: paced, or with a small receive window
-extern "C"
-int http_rcvbuf_result(); // tim70
 #ifdef __cplusplus
 extern "C" {
 #endif
