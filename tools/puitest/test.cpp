@@ -4,6 +4,7 @@
 #include <sys/stat.h>
 #include <string>
 #include <vector>
+#include <set>
 #include <algorithm>
 #include "pandora/pandora.h"
 #include "pandoraui.h"
@@ -130,14 +131,37 @@ static void Case13()
 	printf("    %d changes with a very slow connection: %d thrown away\n", hops, thrown); Check(hops >= 1 && thrown == hops && !late, "one that can't be finished in a minute and a half is thrown away");
 	quietLog = false; rate = 1e6; tick13 = false; pthread_join(t, NULL); WiiSettings.pandoraShuffle = 0; PandoraShuffleSwitched();
 }
+static const char *F(const char *f, ...) { static char b[400]; va_list a; va_start(a, f); vsnprintf(b, 400, f, a); va_end(a); return b; }
+static void Case14()
+{
+	printf("\n14. Channel shuffle from channels chosen one by one\n");
+	double took; bool canc; nStations = 24; dead = false; rate = 1e6; unlink("/tmp/puih_app/pandora_shuffle.txt"); PandoraListStart(true); Wait(6);
+	WiiSettings.pandoraShuffleSongs = 3; WiiSettings.pandoraShuffle = 1; WiiSettings.pandoraShuffleAll = 2; quietLog = true; PandoraPicksChanged(); PandoraShuffleSwitched();
+	static PandoraPick p[200]; static PandoraTile tl[200]; int total, n = PandoraPicks(p, 200), m = PandoraTiles(tl, 200), on = PandoraPickCount(&total), wrong = 0, order = 0, expect = 0;
+	for (int i = 0; i < m; i++) { bool xmas = strcasestr(tl[i].name, "christmas") != NULL; if (!tl[i].shuffle && tl[i].last > 0 && !xmas) expect++; for (int k = 0; k < n; k++) if (!strcmp(p[k].token, tl[i].token)) wrong += p[k].on != (tl[i].last > 0 && !xmas) || tl[i].shuffle; }
+	for (int i = 1; i < n; i++) order += strcasecmp(p[i-1].name, p[i].name) > 0;
+	printf("    %d stations, %d to choose from, %d chosen to begin with\n", m, n, on); Check(n == total && on == expect && !wrong && !order, "at first: those played before, in the order of their names"); Check(access("/tmp/puih_app/pandora_shuffle.txt", 0) == 0, "they are saved");
+	auto visit = [&](int songs, std::set<std::string> &to) { int fails2 = 0; for (int i = 0; i < songs; i++) { Wait(40); if (!PandoraAdvance() || !FileOk(loadedFile)) fails2++; char a[64] = ""; PandoraPlaying(a, sizeof a); if (i >= 3) to.insert(a); } return fails2; };
+	std::set<std::string> to; PandoraPickSet(NULL, false); std::string x = p[n/3].token, y = p[n/2].token, z = p[n-2].token; for (auto &k : {x, y, z}) PandoraPickSet(k.c_str(), true); PandoraPicksChanged();
+	Start("SA", "A Radio", -1, &took, &canc); int f = visit(20, to); printf("    three chosen: went to %d channels\n", (int)to.size()); Check(!f && to == std::set<std::string>({x, y, z}), "only the three that were chosen");
+	PandoraPickSet(z.c_str(), false); PandoraPicksChanged(); to.clear(); f = visit(14, to); Check(!f && !to.count(z) && to.size() == 2, F("one taken out: it is not gone to any more (%d others)", (int)to.size()));
+	PandoraPickSet(y.c_str(), false); PandoraPicksChanged(); to.clear(); f = visit(10, to); char txt[200]; PandoraShuffleText(txt, sizeof txt); Check(!f && to.size() == 1 && to.count(x) && !strcmp(txt, "Only this channel is chosen"), F("a single one: it plays on, and the page says so (\"%s\")", txt));
+	PandoraPickSet(NULL, false); PandoraPicksChanged(); to.clear(); f = visit(14, to); Check(!f && to.size() >= 3, F("none: those played before (%d channels)", (int)to.size()));
+	char b[400]; int lines = 0; PandoraPickSet(x.c_str(), true); PandoraPickSet(z.c_str(), true); PandoraPicksChanged(); FILE *g = fopen("/tmp/puih_app/pandora_shuffle.txt", "r"); std::string all; while (g && fgets(b, sizeof b, g)) { lines++; all += b; } if (g) fclose(g); Check(lines == 2 && all.find(x + "\t") != std::string::npos && all.find(z + "\t") != std::string::npos, "the file has the two that are chosen");
+	PandoraListStart(true); Wait(6); Check(PandoraPickCount(&total) == 2, "a list read again keeps them");
+	quietLog = false; WiiSettings.pandoraShuffle = 0; WiiSettings.pandoraShuffleAll = 0; PandoraShuffleSwitched();
+}
+// after a restart of WiiMC: a run of its own, after one of case 14
+static void Case14b() { int total; nStations = 24; dead = false; rate = 1e6; WiiSettings.pandoraShuffleAll = 2; PandoraListStart(true); Wait(8); int on = PandoraPickCount(&total); Check(on == 2 && total > 2, F("after a restart %d of %d are chosen", on, total)); }
 int main(int argc, char **argv)
 {
 	setvbuf(stdout, NULL, _IOLBF, 0); T0 = gettime();
-	system("rm -rf /tmp/puih_app && mkdir -p /tmp/puih_app"); strcpy(appPath, "/tmp/puih_app");
+	if (!(argc > 1 && !strcmp(argv[1], "14b"))) system("rm -rf /tmp/puih_app && mkdir -p /tmp/puih_app"); strcpy(appPath, "/tmp/puih_app");
 	strcpy(WiiSettings.pandoraEmail, "a@b.c"); strcpy(WiiSettings.pandoraPassword, "x");
 	PandoraListStart(false); char err[200]; for (int i = 0; i < 100 && PandoraListState(err, sizeof err) != PANDORA_LIST_READY; i++) usleep(100000);
 	Check(PandoraListState(err, sizeof err) == PANDORA_LIST_READY, "station list read"); Wait(4);
 	double took; bool canc;
+	if (argc > 1 && !strncmp(argv[1], "14", 2)) { if (argv[1][2]) Case14b(); else Case14(); printf("\n%s\n", fails ? "FAILED" : "ALL OK"); ExitRequested = true; return fails != 0; }
 	if (argc > 1 && !strcmp(argv[1], "13")) { Case13(); printf("\n%s\n", fails ? "FAILED" : "ALL OK"); ExitRequested = true; return fails != 0; }
 
 	printf("\n1. A station with nothing on the card (songs in 0.5 s, 1 MB/s)\n");
@@ -228,5 +252,6 @@ int main(int argc, char **argv)
 	{ PandoraSignOut(); Wait(1); failLists = 2; int a0 = listAsks; double t0 = Now(); PandoraListStart(false); int tries = 0; while (PandoraListState(err, sizeof err) == PANDORA_LIST_WORKING) { tries = std::max(tries, PandoraListTry()); usleep(100000); }
 	Check(PandoraListState(err, sizeof err) == PANDORA_LIST_READY && listAsks - a0 == 3 && tries >= 2, "the third round gets the stations, by itself"); printf("    after %.0f s\n", Now() - t0); }
 	Case13();
+	Case14();
 	printf("\n%s\n", fails ? "FAILED" : "ALL OK"); ExitRequested = true; return fails != 0;
 }

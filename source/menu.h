@@ -72,7 +72,8 @@ enum
 	MENU_SETTINGS_NETWORK_FTP,
 	MENU_SETTINGS_SUBTITLES,
 	MENU_HOME = 100, // Tim's build: the Home screen. Not in the row above: those numbers are saved in settings.xml
-	MENU_SETTINGS_ABOUT = 101 // tim58
+	MENU_SETTINGS_ABOUT = 101, // tim58
+	MENU_SETTINGS_SHUFFLE = 102 // tim72: the channels for Pandora's channel shuffle, from Online Media
 };
 
 #endif

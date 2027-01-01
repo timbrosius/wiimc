@@ -60,6 +60,9 @@ GuiText *GuiSettingsView::Text(int size, GXColor c, int align)
 	return t;
 }
 
+// a page that is opened from a group: it always begins at its top
+static bool SubPage(int menu) { return menu == MENU_SETTINGS_NETWORK_SMB || menu == MENU_SETTINGS_NETWORK_FTP || menu == MENU_SETTINGS_SHUFFLE; }
+
 GuiSettingsView::GuiSettingsView(int g, int m, OptionList *l)
 {
 	width = screenwidth;
@@ -156,8 +159,7 @@ GuiSettingsView::GuiSettingsView(int g, int m, OptionList *l)
 	for(int i = 0; i < 4; i++)
 		measure[i] = Text(sizes[i], UI_TEXT); // never drawn
 
-	bool main = menu != MENU_SETTINGS_NETWORK_SMB && menu != MENU_SETTINGS_NETWORK_FTP;
-	if(main)
+	if(!SubPage(menu))
 	{
 		sel = keptSel[group];
 		top = keptTop[group];
@@ -166,7 +168,7 @@ GuiSettingsView::GuiSettingsView(int g, int m, OptionList *l)
 
 GuiSettingsView::~GuiSettingsView()
 {
-	if(menu != MENU_SETTINGS_NETWORK_SMB && menu != MENU_SETTINGS_NETWORK_FTP)
+	if(!SubPage(menu))
 	{
 		keptSel[group] = sel;
 		keptTop[group] = top;

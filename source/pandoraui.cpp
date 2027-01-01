@@ -1970,6 +1970,7 @@ static int PrepareOne(int gen, const char *dir, const char *token) // returns th
 #define SHUF_PAST 64
 static int ShuffleSongs() { return WiiSettings.pandoraShuffleSongs > 0 ? WiiSettings.pandoraShuffleSongs : 5; }
 static volatile int shufCount = 0;        // songs begun on this channel
+static volatile int shufAsked = 0;         // tim72: goes up when other channels are chosen for it
 static char shufNext[64] = "";            // guarded by infoLock: the channel to go to
 static char shufPast[SHUF_PAST][64];      // guarded by infoLock: channels played, newest at shufPastN-1
 static int shufPastN = 0;
@@ -2007,6 +2008,7 @@ static bool PrepareNext(int gen, const char *dir)
 	if(have || (lastLook && diff_sec(lastLook, now) < 5))
 		return false;
 	lastLook = now;
+	int asked = shufAsked;
 	// after a failure (no connection, or Pandora refuses): for 10 minutes only channels with songs already
 	bool ask = !failedAt || diff_sec(failedAt, now) >= 600;
 	if(!ShufflePick(tok, !ask))
@@ -2025,7 +2027,7 @@ static bool PrepareNext(int gen, const char *dir)
 	if(kept < 1 && (!ShufflePick(tok, true) || CountKept(dir, tok) < 1))
 		return took;
 	LWP_MutexLock(infoLock);
-	if(gen == pfGen)
+	if(gen == pfGen && asked == shufAsked) // (tim72: the channels to choose from may have been changed meanwhile)
 		snprintf(shufNext, sizeof(shufNext), "%s", tok);
 	LWP_MutexUnlock(infoLock);
 	return took;
@@ -2827,6 +2829,7 @@ typedef struct
 	int version;      // goes up when the picture on the card changes; 0 = none
 	double last;      // last played, seconds since 1970 UTC; 0 = not known
 	int shuffle;
+	int pick;         // tim72: chosen for channel shuffle (when Shuffle From is "Channels I choose")
 	int place;        // in Pandora's own order
 	u64 waitFrom;     // a fetch failed then: leave it alone for waitFor seconds
 	int waitFor;
@@ -3002,6 +3005,165 @@ static void SaveStationInfo()
 	LWP_MutexUnlock(stLock);
 }
 
+/****************************************************************************
+ * tim72: the channels chosen for channel shuffle, one by one (Tim, Jan 1: "an
+ * option to choose which individual stations are included in the station
+ * shuffle"). In <app folder>/pandora_shuffle.txt, a line for each: its token
+ * and its name. Until some have been chosen for the first time, those that
+ * took part anyway are (not the Christmas ones, which would then play all
+ * year: a chosen channel plays in any season).
+ ***************************************************************************/
+static bool picksKnown = false, picksDirty = false; // guarded by stLock
+static bool IsChristmas(const char *name);
+
+static bool PicksPath(char *path, size_t size)
+{
+	if(!appPath[0])
+		return false;
+	snprintf(path, size, "%s/pandora_shuffle.txt", appPath);
+	return true;
+}
+
+static void LoadPicks() // call with stLock held
+{
+	char path[1100], line[300];
+	FILE *f = PicksPath(path, sizeof(path)) ? fopen(path, "rb") : NULL;
+	if(!f)
+		return;
+	picksKnown = true;
+	while(fgets(line, sizeof(line), f))
+	{
+		line[strcspn(line, "\t\r\n")] = 0;
+		StInfo *st = FindStation(line);
+		if(st && !st->shuffle)
+			st->pick = 1;
+	}
+	fclose(f);
+}
+
+static void FirstPicks() // call with stLock held
+{
+	if(picksKnown || stCount == 0)
+		return;
+	picksKnown = picksDirty = true;
+	for(int i = 0; i < stCount; i++)
+		stInfo[i].pick = !stInfo[i].shuffle && !IsChristmas(stInfo[i].name) && (WiiSettings.pandoraShuffleAll == 1 || stInfo[i].last > 0);
+}
+
+// (page thread) the channels to choose from, by name; returns how many
+static int ByName(const void *a, const void *b) { return strcasecmp(((const PandoraPick *)a)->name, ((const PandoraPick *)b)->name); }
+int PandoraPicks(PandoraPick *out, int max)
+{
+	if(stLock == LWP_MUTEX_NULL)
+		return 0;
+	int n = 0;
+	LWP_MutexLock(stLock);
+	FirstPicks();
+	for(int i = 0; i < stCount && n < max; i++)
+	{
+		const StInfo *st = &stInfo[i];
+		if(st->shuffle)
+			continue; // Pandora's own Shuffle is not a channel
+		memset(&out[n], 0, sizeof(out[n]));
+		snprintf(out[n].token, sizeof(out[n].token), "%s", st->token);
+		snprintf(out[n].name, sizeof(out[n].name), "%s", st->name);
+		int l = strlen(out[n].name);
+		if(l > 6 && strcmp(&out[n].name[l - 6], " Radio") == 0)
+			out[n].name[l - 6] = 0; // (as on the stations page)
+		out[n].on = st->pick != 0;
+		n++;
+	}
+	LWP_MutexUnlock(stLock);
+	qsort(out, n, sizeof(PandoraPick), ByName);
+	return n;
+}
+
+// token NULL: all of them
+void PandoraPickSet(const char *token, bool on)
+{
+	if(stLock == LWP_MUTEX_NULL)
+		return;
+	LWP_MutexLock(stLock);
+	FirstPicks();
+	for(int i = 0; i < stCount; i++)
+		if(!stInfo[i].shuffle && (!token || strcmp(stInfo[i].token, token) == 0))
+			stInfo[i].pick = on;
+	picksDirty = true;
+	LWP_MutexUnlock(stLock);
+}
+
+int PandoraPickCount(int *total) // how many are chosen; total: of how many (0: there is no station list yet)
+{
+	int n = 0;
+	*total = 0;
+	if(stLock == LWP_MUTEX_NULL)
+		return 0;
+	LWP_MutexLock(stLock);
+	if(WiiSettings.pandoraShuffleAll == 2)
+		FirstPicks();
+	for(int i = 0; i < stCount; i++)
+		if(!stInfo[i].shuffle)
+		{
+			(*total)++;
+			n += stInfo[i].pick != 0;
+		}
+	LWP_MutexUnlock(stLock);
+	return n;
+}
+
+static bool OnlyPick(const char *token) // tim72: nowhere to go on to
+{
+	bool only = false;
+	if(stLock == LWP_MUTEX_NULL)
+		return false;
+	LWP_MutexLock(stLock);
+	StInfo *st = FindStation(token);
+	if(st && st->pick)
+	{
+		only = true;
+		for(int i = 0; i < stCount; i++)
+			if(&stInfo[i] != st && stInfo[i].pick && !stInfo[i].shuffle)
+				only = false;
+	}
+	LWP_MutexUnlock(stLock);
+	return only;
+}
+
+// Shuffle From or the chosen channels have changed: the card, and the channel that was to be next
+void PandoraPicksChanged()
+{
+	char path[1100];
+	if(stLock == LWP_MUTEX_NULL)
+		return;
+	int n = 0;
+	LWP_MutexLock(stLock);
+	if(WiiSettings.pandoraShuffleAll == 2)
+		FirstPicks();
+	FILE *f = picksDirty && WiiSettings.pandoraShuffleAll == 2 && PicksPath(path, sizeof(path)) ? fopen(path, "wb") : NULL;
+	for(int i = 0; i < stCount; i++)
+		if(stInfo[i].pick)
+		{
+			n++;
+			if(f)
+				fprintf(f, "%s\t%s\n", stInfo[i].token, stInfo[i].name);
+		}
+	if(f)
+	{
+		fclose(f);
+		picksDirty = false;
+	}
+	LWP_MutexUnlock(stLock);
+	if(infoLock != LWP_MUTEX_NULL)
+	{
+		LWP_MutexLock(infoLock);
+		shufAsked++;
+		shufNext[0] = 0; // it may not be among them any more: another one is chosen
+		LWP_MutexUnlock(infoLock);
+	}
+	static const char *from[3] = { "channels played before", "all channels", "channels chosen" };
+	StreamLogNote("channel shuffle: from %s (%d chosen)", from[WiiSettings.pandoraShuffleAll % 3], n);
+}
+
 // a list has come from Pandora (warm-up thread, netLock held)
 static void PutStations(const PandoraStation *list, int n)
 {
@@ -3039,6 +3201,8 @@ static void PutStations(const PandoraStation *list, int n)
 	stCount = n;
 	if(first)
 		LoadStationInfo();
+	if(!picksDirty) // (each time: one may have come back that was missing from the list before)
+		LoadPicks();
 	OrderStations();
 	stDirty = true;
 	LWP_MutexUnlock(stLock);
@@ -3390,14 +3554,18 @@ bool PandoraStationName(const char *token, char *out, int size)
 }
 
 // tim63: Christmas stations only take part in channel shuffle from Nov 20 to Jan 1
-static bool OutOfSeason(const char *name)
+static bool IsChristmas(const char *name)
 {
 	char low[96];
 	int i = 0;
 	for(; name[i] && i < 95; i++)
 		low[i] = tolower((unsigned char)name[i]);
 	low[i] = 0;
-	if(!strstr(low, "christmas") && !strstr(low, "xmas"))
+	return strstr(low, "christmas") || strstr(low, "xmas");
+}
+static bool OutOfSeason(const char *name)
+{
+	if(!IsChristmas(name))
 		return false;
 	time_t t = time(NULL);
 	struct tm *d = localtime(&t);
@@ -3418,7 +3586,15 @@ static bool ShufflePick(char *out, bool readyOnly)
 		return false;
 	LWP_MutexLock(stLock);
 	int n = 0;
-	for(int all = WiiSettings.pandoraShuffleAll ? 1 : 0; all < 2 && n < 3; all++)
+	if(WiiSettings.pandoraShuffleAll == 2) // tim72: those chosen, however few
+	{
+		FirstPicks();
+		for(int i = 0; i < stCount && n < PANDORA_MAX_STATIONS; i++)
+			if(stInfo[i].pick && !stInfo[i].shuffle)
+				pool[n++] = i;
+	}
+	bool chosen = n > 0; // (none chosen: those played before)
+	for(int all = WiiSettings.pandoraShuffleAll == 1 ? 1 : 0; !chosen && all < 2 && n < 3; all++)
 	{
 		// only those played before; all of them if that leaves fewer than 3
 		n = 0;
@@ -3484,7 +3660,14 @@ void PandoraShuffleText(char *out, int size)
 	LWP_MutexLock(infoLock);
 	int n = shufCount;
 	snprintf(next, sizeof(next), "%s", shufNext);
+	static char here[64];
+	snprintf(here, sizeof(here), "%s", shufPastN ? shufPast[(shufPastN - 1) % SHUF_PAST] : "");
 	LWP_MutexUnlock(infoLock);
+	if(WiiSettings.pandoraShuffleAll == 2 && !next[0] && OnlyPick(here))
+	{
+		snprintf(out, size, "Only this channel is chosen");
+		return;
+	}
 	bool known = next[0] && PandoraStationName(next, name, sizeof(name));
 	if(n < ShuffleSongs())
 		snprintf(out, size, known ? "Song %d of %d, then %s" : "Song %d of %d", n, ShuffleSongs(), name);

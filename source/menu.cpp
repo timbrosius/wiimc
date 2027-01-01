@@ -6225,7 +6225,7 @@ class SettingsList
 			view = NULL;
 			if(SettingsWide())
 			{
-				int main = (menu == MENU_SETTINGS_NETWORK_SMB || menu == MENU_SETTINGS_NETWORK_FTP) ? MENU_SETTINGS_NETWORK : menu, g = 0;
+				int main = (menu == MENU_SETTINGS_NETWORK_SMB || menu == MENU_SETTINGS_NETWORK_FTP) ? MENU_SETTINGS_NETWORK : menu == MENU_SETTINGS_SHUFFLE ? MENU_SETTINGS_ONLINEMEDIA : menu, g = 0;
 				for(int i = 0; i < SV_GROUPS; i++)
 					if(settingsGroup[i] == main)
 						g = i;
@@ -7510,6 +7510,8 @@ static void MenuSettingsOnlineMedia()
 	sprintf(options.name[i++], "Pandora Channel Shuffle");
 	sprintf(options.name[i++], "Songs per Channel");
 	sprintf(options.name[i++], "Shuffle From");
+	sprintf(options.name[i++], "Shuffle Channels");
+	int picks = -1, pickTotal = -1;
 
 	options.length = i;
 
@@ -7636,11 +7638,23 @@ static void MenuSettingsOnlineMedia()
 				break;
 			}
 			case 9:
-				WiiSettings.pandoraShuffleAll = !WiiSettings.pandoraShuffleAll;
+				WiiSettings.pandoraShuffleAll = (WiiSettings.pandoraShuffleAll + 1) % 3;
+				PandoraPicksChanged();
+				break;
+			case 10:
+				if(pickTotal > 0)
+					ChangeMenuNoHistory(MENU_SETTINGS_SHUFFLE);
+				else
+					ErrorPrompt("The stations have not been read from Pandora yet. Open Pandora first.");
 				break;
 		}
 
-		if(ret >= 0 || firstRun)
+		int total, n = PandoraPickCount(&total); // (the list may come in while this page is open)
+		bool counted = n != picks || total != pickTotal;
+		picks = n;
+		pickTotal = total;
+
+		if(ret >= 0 || firstRun || counted)
 		{
 			firstRun = false;
 
@@ -7679,7 +7693,11 @@ static void MenuSettingsOnlineMedia()
 			sprintf(options.value[6], "%s", WiiSettings.pandoraPassword[0] ? "********" : "(not set)");
 			sprintf(options.value[7], "%s", WiiSettings.pandoraShuffle ? "On" : "Off");
 			sprintf(options.value[8], "%d", WiiSettings.pandoraShuffleSongs);
-			sprintf(options.value[9], "%s", WiiSettings.pandoraShuffleAll ? "All channels" : "Channels played before");
+			sprintf(options.value[9], "%s", WiiSettings.pandoraShuffleAll == 2 ? "Channels I choose" : WiiSettings.pandoraShuffleAll ? "All channels" : "Played before");
+			if(total > 0 && WiiSettings.pandoraShuffleAll == 2)
+				sprintf(options.value[10], "%d of %d", n, total);
+			else
+				sprintf(options.value[10], "Choose");
 			optionBrowser.TriggerUpdate();
 		}
 
@@ -7687,6 +7705,88 @@ static void MenuSettingsOnlineMedia()
 		{
 			SettingsBack();
 		}
+	}
+	SuspendGui();
+	mainWindow->Remove(optionBrowser.El());
+	mainWindow->Remove(&w);
+	mainWindow->Remove(&titleTxt);
+}
+
+/****************************************************************************
+ * MenuSettingsShuffle (tim72)
+ * The channels that take part in Pandora's channel shuffle, by name, each On
+ * or Off. Opened from Online Media.
+ ***************************************************************************/
+static void MenuSettingsShuffle()
+{
+	static PandoraPick pick[MAX_OPTIONS - 2];
+	static OptionList options;
+	bool firstRun = true, changed = false;
+	int ret, count = PandoraPicks(pick, MAX_OPTIONS - 2);
+
+	memset(&options, 0, sizeof(options));
+	sprintf(options.name[0], "Turn all on");
+	sprintf(options.name[1], "Turn all off");
+	for(int i = 0; i < count; i++)
+	{
+		snprintf(options.name[i + 2], sizeof(options.name[0]), "%s", pick[i].name);
+		// (a name cut in the middle of a letter with an accent)
+		for(int l = strlen(options.name[i + 2]); l == sizeof(options.name[0]) - 1 && l > 0 && (options.name[i + 2][l - 1] & 0x80); l = strlen(options.name[i + 2]))
+			options.name[i + 2][l - 1] = 0;
+	}
+	options.length = count + 2;
+
+	GuiText titleTxt("Shuffle Channels", 21, UI_TEXT);
+	titleTxt.SetAlignment(ALIGN_LEFT, ALIGN_TOP);
+	titleTxt.SetPosition(UI_TITLE_X, UI_TOP_Y+9);
+	titleTxt.SetMaxWidth(UI_TITLE_W);
+
+	UI_BACK_BUTTON();
+
+	SettingsList optionBrowser(MENU_SETTINGS_SHUFFLE, 7, &options);
+
+	SuspendGui();
+	GuiWindow w(screenwidth, screenheight);
+	w.Append(&backBtn);
+	mainWindow->Append(optionBrowser.El());
+	mainWindow->Append(&w);
+	mainWindow->Append(&titleTxt);
+	ResumeGui();
+
+	while(menuCurrent == MENU_SETTINGS_SHUFFLE && !guiShutdown)
+	{
+		usleep(THREAD_SLEEP);
+
+		ret = optionBrowser.GetClickedOption();
+		if(ret == 0 || ret == 1)
+		{
+			PandoraPickSet(NULL, ret == 0);
+			for(int i = 0; i < count; i++)
+				pick[i].on = ret == 0;
+			changed = true;
+		}
+		else if(ret >= 2 && ret < count + 2)
+		{
+			pick[ret - 2].on = !pick[ret - 2].on;
+			PandoraPickSet(pick[ret - 2].token, pick[ret - 2].on);
+			changed = true;
+		}
+
+		if(ret >= 0 || firstRun)
+		{
+			firstRun = false;
+			for(int i = 0; i < count; i++)
+				strcpy(options.value[i + 2], pick[i].on ? "On" : "Off");
+			optionBrowser.TriggerUpdate();
+		}
+
+		if(backBtn.GetState() == STATE_CLICKED)
+			ChangeMenuNoHistory(MENU_SETTINGS_ONLINEMEDIA);
+	}
+	if(changed)
+	{
+		WiiSettings.pandoraShuffleAll = 2;
+		PandoraPicksChanged();
 	}
 	SuspendGui();
 	mainWindow->Remove(optionBrowser.El());
@@ -10390,6 +10490,9 @@ void WiiMenu()
 				break;
 			case MENU_SETTINGS_ONLINEMEDIA:
 				MenuSettingsOnlineMedia();
+				break;
+			case MENU_SETTINGS_SHUFFLE:
+				MenuSettingsShuffle();
 				break;
 			case MENU_SETTINGS_DVD:
 				MenuSettingsDVD();

@@ -18,6 +18,7 @@
 #define SMB MENU_SETTINGS_NETWORK_SMB
 #define FTP MENU_SETTINGS_NETWORK_FTP
 #define S MENU_SETTINGS_SUBTITLES
+#define C MENU_SETTINGS_SHUFFLE
 #define A MENU_SETTINGS_ABOUT
 #define TENS "10%|20%|30%|40%|50%|60%|70%|80%|90%|100%"
 #define SKIPS "5 sec|10 sec|15 sec|30 sec|60 sec|120 sec|300 sec|600 sec|1200 sec"
@@ -80,7 +81,8 @@ const SettingInfo settingInfos[] = {
 {O, "Pandora Password", SI_OPEN, "Type a new password", "The password of your Pandora account. It is saved on the SD card as plain text."},
 {O, "Pandora Channel Shuffle", SI_CHOICE, "On|Off", "Pandora goes on to another channel after a few songs. Button 2 on the Pandora pages does the same."},
 {O, "Songs per Channel", SI_CHOICE, "3|5|8|10", "How many songs Channel Shuffle plays before it moves on."},
-{O, "Shuffle From", SI_CHOICE, "Channels played before|All channels", "Which channels take part. Christmas channels only do from November 20 to January 1."},
+{O, "Shuffle From", SI_CHOICE, "Played before|All channels|Channels I choose", "Which channels take part. Christmas ones only from November 20 to January 1, unless you choose them."},
+{O, "Shuffle Channels", SI_OPEN, "Choose channels", "Pick the channels for Channel Shuffle one by one. This sets Shuffle From to Channels I choose."},
 
 {N, "Add SMB Share", SI_OPEN, "Add", "A folder shared by a computer or a network drive. It then shows among the drives."},
 {N, "Add FTP Site", SI_OPEN, "Add", "Files on an FTP server. It then shows among the drives."},
@@ -98,6 +100,10 @@ const SettingInfo settingInfos[] = {
 {FTP, "Port", SI_OPEN, "Type a number", "The server's port. Nearly always 21."},
 {FTP, "Mode", SI_INFO, "", "How the connection is made. It can't be changed here."},
 {FTP, "Delete this site", SI_OPEN, "Delete", "Removes it from WiiMC. The files on the server stay as they are."},
+
+{C, "Turn all on", SI_OPEN, "Turn all on", "Every channel takes part."},
+{C, "Turn all off", SI_OPEN, "Turn all off", "Then turn on the few you want. With none on, the channels you have played before are used."},
+{C, "", SI_CHOICE, "On|Off", "On: Channel Shuffle plays this channel, at any time of the year. Off: it leaves it out."},
 
 {S, "Visibility", SI_CHOICE, "On|Off", "Shows subtitles when a video has them."},
 {S, "Monospaced", SI_CHOICE, "On|Off", "Subtitles in letters that are all equally wide."},
@@ -118,5 +124,7 @@ const SettingInfo *FindSetting(int menu, const char *name)
 	for(int i = 0; i < settingInfoCount; i++)
 		if(settingInfos[i].menu == menu && strcmp(settingInfos[i].name, name) == 0)
 			return &settingInfos[i];
+	if(menu == C && name[0]) // (tim72: the channels' names are not in the table)
+		return FindSetting(C, "");
 	return NULL;
 }
