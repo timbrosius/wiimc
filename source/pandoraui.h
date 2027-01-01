@@ -80,6 +80,12 @@ bool PandoraStartCancelled();
 int PandoraStationReady(const char *token);     // songs on the card for a station
 bool PandoraStationName(const char *token, char *out, int size);
 void PandoraShuffleSwitched();                  // tim63: after WiiSettings.pandoraShuffle was changed
+// tim72: the channels chosen for channel shuffle
+typedef struct { char token[64]; char name[96]; bool on; } PandoraPick;
+int PandoraPicks(PandoraPick *out, int max);     // by name; 0: no station list yet
+void PandoraPickSet(const char *token, bool on); // token NULL: all of them
+int PandoraPickCount(int *total);
+void PandoraPicksChanged();                     // after changes to them or to Shuffle From: saves them
 void PandoraShuffleText(char *out, int size);   // tim63: channel shuffle: "Song 2 of 5, then ..."; "" when it is off
 bool PandoraPrevious(PandoraSong *out, char *cover, int size); // the song before the current one, and its cover on the card
 

@@ -53,7 +53,13 @@ NOOPC(nightfade_cb) NOOPC(nofade_cb) NOOPC(SetDoubleStrike) NOOPC(SetDoubleStrik
 NOOPC(wiiSetTiledVar) NOOPC(wiiSetTiledAuto) NOOPC(wiiSetTiledOFF) NOOPC(wiiSetVidFull) NOOPC(wiiSetVolNorm) NOOPC(wiiSetVolNorm0) NOOPC(wiiUseAltFont) NOOPC(wiiMainFont)
 void ChangeLanguage() { Call("ChangeLanguage"); } void SetSleepTimer() { Call("SetSleepTimer"); } void CloseShare(int) { Call("CloseShare"); } void CloseFTP(int) { Call("CloseFTP"); }
 #define NOOP(f) template<class... X> static void f(X...) { Call(#f); }
-NOOP(wiiSetVolume_) NOOP(ResetSleepTimer_) NOOP(PandoraSignOut) NOOP(PandoraShuffleSwitched)
+NOOP(wiiSetVolume_) NOOP(ResetSleepTimer_)
+#include "pandoraui.h"
+void PandoraSignOut() { Call("PandoraSignOut"); } void PandoraShuffleSwitched() { Call("PandoraShuffleSwitched"); } void PandoraPicksChanged() { Call("PandoraPicksChanged"); }
+static std::vector<PandoraPick> picks; static void Stations() { const char *n[] = { "Alison Krauss", "Bach", "Bill Evans Trio", "Bon Iver", "Classical Christmas", "Daft Punk", "Debussy", "Ella Fitzgerald", "Explosions In The Sky", "Fleet Foxes", "Hans Zimmer", "Instrumental Folk & Acoustic Guitar for Reading", "Joe Hisaishi", "Khruangbin", "Miles Davis", "Nujabes", "Philip Glass", "Radiohead", "Sufjan Stevens", "Yo-Yo Ma" };
+	int i = 0; for (const char *x : n) { PandoraPick p; memset(&p, 0, sizeof p); snprintf(p.token, 64, "T%d", i); snprintf(p.name, 96, "%s", x); p.on = i % 3 != 1; picks.push_back(p); i++; } }
+int PandoraPicks(PandoraPick *o, int max) { int n = 0; for (auto &p : picks) if (n < max) o[n++] = p; return n; } void PandoraPickSet(const char *t, bool on) { for (auto &p : picks) if (!t || !strcmp(t, p.token)) p.on = on; }
+int PandoraPickCount(int *t) { int n = 0; *t = picks.size(); for (auto &p : picks) n += p.on; return n; }
 #define wiiSetVolume wiiSetVolume_
 #define ResetSleepTimer ResetSleepTimer_
 void CleanupPath(char *p) { int n = strlen(p); if (n && p[n-1] != '/') strcat(p, "/"); } bool SaveSettings(bool) { Call("save"); return true; } static bool IsOnlineMediaPath(const char *) { return false; }
@@ -180,6 +186,13 @@ static void User()
 	// 3. with the d-pad alone
 	Group(6); v = TheView(); ToRow("Color"); std::string color = Value(); Press(WPAD_BUTTON_RIGHT); Check(v->col == 2, "Right goes into the panel"); Press(WPAD_BUTTON_DOWN); Press(WPAD_BUTTON_A); Settle(); Check(color != Value(), "Down and A pick another colour: %s, then %s", color.c_str(), Value());
 	Press(WPAD_BUTTON_LEFT); Press(WPAD_BUTTON_LEFT); Check(v->col == 0 && v->gsel == 6, "Left twice goes to the groups"); Press(WPAD_BUTTON_UP); Press(WPAD_BUTTON_UP); Press(WPAD_BUTTON_A); Frame(4); Check(menuCurrent == MENU_SETTINGS_ONLINEMEDIA, "Up twice and A open Online Media");
+	// 3b. the channels for the shuffle
+	Group(4); ToRow("Shuffle Channels"); calls.clear(); Press(WPAD_BUTTON_A); Settle(); Check(calls.find("error") != std::string::npos && menuCurrent == MENU_SETTINGS_ONLINEMEDIA, "no station list yet: it says so"); Stations(); Settle();
+	WiiSettings.pandoraShuffleAll = 0; ToRow("Shuffle From"); Settle(); Shot(out + "/set_from.ppm"); ToRow("Shuffle Channels"); Press(WPAD_BUTTON_A); Frame(6); v = TheView(); Check(menuCurrent == MENU_SETTINGS_SHUFFLE && v->group == 4 && v->count == 22 && v->sel == 0, "the page opens, Online Media stays lit (%d rows)", v->count);
+	ToRow("Bon Iver"); Shot(out + "/set_channels.ppm"); bool was = picks[3].on; Press(WPAD_BUTTON_A); Settle(); Check(picks[3].on != was && !strcmp(Value(), picks[3].on ? "On" : "Off"), "A turns a channel on or off"); v->PickChoice(v->Current() ? 0 : 1); Settle(); Check(picks[3].on == was, "a choice in the panel does too");
+	for (int i = 0; i < v->count; i++) { while (v->sel != i) { v->col = 1; Press(v->sel < i ? WPAD_BUTTON_DOWN : WPAD_BUTTON_UP); } Frame(2); int end = v->nLines ? v->lineY[v->nLines-1] + 16 : 0; if (!v->info || end > v->ChoiceY(0)) Check(false, "row %d: the panel's text does not fit", i);}
+	ToRow("Instrumental Folk & Acoustic Guitar for Reading"); Shot(out + "/set_channels2.ppm"); ToRow("Turn all off"); Shot(out + "/set_channels3.ppm"); Press(WPAD_BUTTON_A); Settle(); int t, n = PandoraPickCount(&t); Check(n == 0, "Turn all off"); ToRow("Turn all on"); Press(WPAD_BUTTON_A); Settle(); n = PandoraPickCount(&t); Check(n == t, "Turn all on"); ToRow("Bach"); Press(WPAD_BUTTON_A); Settle();
+	Press(WPAD_BUTTON_B); Frame(6); v = TheView(); Check(menuCurrent == MENU_SETTINGS_ONLINEMEDIA && WiiSettings.pandoraShuffleAll == 2 && !strcmp(v->options->name[v->real[v->sel]], "Shuffle Channels") && !strcmp(Value(), "19 of 20"), "Back: on the same row, \"%s\", and Shuffle From is the chosen ones", Value()); Shot(out + "/set_online2.ppm");
 	// 4. shares
 	Group(5); v = TheView(); Check(v->count == 2, "Network with nothing set up shows the two Add rows"); ToRow("Add SMB Share"); Press(WPAD_BUTTON_A); Frame(6); v = TheView(); Check(menuCurrent == MENU_SETTINGS_NETWORK_SMB && v->count == 5 && v->group == 5, "Add SMB Share opens a new share");
 	kbd = "PC"; ToRow("Display Name"); Press(WPAD_BUTTON_A); Settle(); kbd = "Films"; ToRow("Share Name"); Press(WPAD_BUTTON_A); Settle(); Shot(out + "/set_share.ppm"); Press(WPAD_BUTTON_B); Frame(6); v = TheView();
@@ -197,7 +210,7 @@ int main(int argc, char **argv)
 	std::thread u(User); int turns = 0;
 	while (!guiShutdown && turns++ < 400)
 		switch (menuCurrent) { case MENU_SETTINGS: MenuSettings(); break; case MENU_SETTINGS_GLOBAL: MenuSettingsGlobal(); break; case MENU_SETTINGS_VIDEOS: MenuSettingsVideos(); break; case MENU_SETTINGS_MUSIC: MenuSettingsMusic(); break; case MENU_SETTINGS_DVD: MenuSettingsDVD(); break;
-			case MENU_SETTINGS_ONLINEMEDIA: MenuSettingsOnlineMedia(); break; case MENU_SETTINGS_NETWORK: MenuSettingsNetwork(); break; case MENU_SETTINGS_NETWORK_SMB: MenuSettingsNetworkSMB(); break; case MENU_SETTINGS_NETWORK_FTP: MenuSettingsNetworkFTP(); break; case MENU_SETTINGS_SUBTITLES: MenuSettingsSubtitles(); break; case MENU_SETTINGS_ABOUT: MenuSettingsAbout(); break;
+			case MENU_SETTINGS_ONLINEMEDIA: MenuSettingsOnlineMedia(); break; case MENU_SETTINGS_SHUFFLE: MenuSettingsShuffle(); break; case MENU_SETTINGS_NETWORK: MenuSettingsNetwork(); break; case MENU_SETTINGS_NETWORK_SMB: MenuSettingsNetworkSMB(); break; case MENU_SETTINGS_NETWORK_FTP: MenuSettingsNetworkFTP(); break; case MENU_SETTINGS_SUBTITLES: MenuSettingsSubtitles(); break; case MENU_SETTINGS_ABOUT: MenuSettingsAbout(); break;
 			default: { static bool once = false; if (!once) { once = true; Check(menuCurrent == MENU_BROWSE_VIDEOS && settingsChanged, "Back leaves Settings for where it was opened from"); } Pump(); } }
 	u.join(); printf("\n%s\n", bad ? "FAILED" : "ALL OK"); return bad != 0;
 }

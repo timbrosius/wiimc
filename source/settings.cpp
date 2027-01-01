@@ -996,7 +996,7 @@ static void FixInvalidSettings()
 		WiiSettings.pandoraShuffle = 0;
 	if(WiiSettings.pandoraShuffleSongs < 1 || WiiSettings.pandoraShuffleSongs > 20)
 		WiiSettings.pandoraShuffleSongs = 5;
-	if(WiiSettings.pandoraShuffleAll < 0 || WiiSettings.pandoraShuffleAll > 1)
+	if(WiiSettings.pandoraShuffleAll < 0 || WiiSettings.pandoraShuffleAll > 2)
 		WiiSettings.pandoraShuffleAll = 0;
 	if(WiiSettings.onlineBanners < 0 || WiiSettings.onlineBanners > 1)
 		WiiSettings.onlineBanners = 1;
