@@ -1085,10 +1085,11 @@ void GuiArtSaver::Draw()
 	float since = frameSince;
 	bool useVis = UseVis();
 
-	// current cover: the embedded art, or the browser thumbnail when the song has none
+	// current cover: the embedded art, or the browser thumbnail when the song has none (tim73: not for
+	// Pandora: the thumbnail is the cover of the song that played when the screensaver came on)
 	u8 *data; int w, h;
 	if(art.data) { data = art.data; w = art.w; h = art.h; }
-	else if(fallback) { data = fallback->GetImage(); w = fallback->GetWidth(); h = fallback->GetHeight(); }
+	else if(fallback && !fromPandora) { data = fallback->GetImage(); w = fallback->GetWidth(); h = fallback->GetHeight(); }
 	else { data = NULL; w = h = 0; }
 
 	if(mode == ART_REFLECT && !useVis && data && (!blur || blurKey != data))
@@ -1109,7 +1110,9 @@ void GuiArtSaver::Draw()
 		DrawVis();
 	else
 	{
-		if(mode != ART_PAN || !data)
+		if(!data && fromPandora) // no cover (yet): plain blue, like the Pandora pages
+			Menu_DrawGradient(0, 0, sw, sh, Col(28, 61, 216, 255), Col(15, 35, 146, 255));
+		else if(mode != ART_PAN || !data)
 			Menu_DrawGradient(0, 0, sw, sh, Col(0, 0, 0, 255), Col(0, 0, 0, 255));
 
 		bool fading = f < 1 && prevArt.data;

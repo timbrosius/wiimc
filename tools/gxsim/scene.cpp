@@ -36,7 +36,7 @@ int PandoraTiles(PandoraTile*o,int m){int n=nst<m?nst:m;for(int i=0;i<n;i++){mem
 void PandoraWhen(double l,char*o,int s){static const char*W[]={"2 days ago","Today","","Yesterday","2 days ago","5 days ago","9 days ago","10 days ago","11 days ago","13 days ago","","2 months ago","1 year ago"};snprintf(o,s,"%s",l>=0&&l<13?W[(int)l]:"");}
 int artv=1;int PandoraArtFile(const char*t,char*o,int s){int i=atoi(t+1);if(i%8==5)return 0;snprintf(o,s,"/tmp/pvart/%d.jpg",i%9);return artv;}
 void PandoraArtShow(int,bool){}
-int PandoraCoverFile(const PandoraSong*,char*o,int s){snprintf(o,s,"/tmp/pvart/8.jpg");return 1;}
+int PandoraCoverFile(const PandoraSong*,char*o,int s){if(getenv("NOCOVER"))return 0;snprintf(o,s,"/tmp/pvart/8.jpg");return 1;}
 bool PandoraPrevious(PandoraSong*o,char*c,int s){memset(o,0,sizeof*o);strcpy(o->trackToken,"prev");strcpy(o->title,"O Holy Night (Live at the Royal Albert Hall)");snprintf(c,s,"/tmp/pvart/7.jpg");return true;}}
 
 // the sound playing "now": 48 kHz stereo from $PCM at frame simFrame (60 a second), else silence
