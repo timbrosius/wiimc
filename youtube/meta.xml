@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<app version="1">
+  <name>WiiMC (Tim's build)</name>
+  <version>3.0.0-yt23</version>
+  <coder>Tantric, rodries, SuperrSonic, Tim</coder>
+  <release_date>20261203</release_date>
+  <ahb_access/>
+  <short_description>Wii Media Player</short_description>
+  <long_description>WiiMC-SS with Tim's changes:
+- Music: press + on the ".." row to queue or unqueue a whole folder
+- Music: press 1 to start the screensaver right away
+- Larger memory pool for long folders and queues
+- Two new music screensavers (Settings > Music > Screensaver Art):
+  Cover + Reflection, and Full Screen Pan. Both use the cover
+  embedded in the playing MP3 and show the song in the bottom left.
+
+Install in apps/wiimc-custom. Settings are shared with apps/wiimc.</long_description>
+  <arguments>
+	<arg>theme="random"</arg>
+  </arguments>
+</app>
