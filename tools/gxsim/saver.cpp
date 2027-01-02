@@ -191,7 +191,7 @@ int main(int argc, char **argv)
 		{"reflect", "/tmp/pvart/6.jpg", ART_REFLECT, true, "Amid the Falling Snow", "Enya", "And Winter Came...", "2008"},
 		{"local", "/tmp/pvart/2.jpg", ART_PAN, false, "Amid the Falling Snow", "Enya", "And Winter Came...", "2008"}};
 	for (auto &p : P) {
-		simPandora = p.pandora; s.Start(p.mode); s.pendingArt.data = Cover(p.cover); s.pendingArt.w = s.pendingArt.h = 448;
+		simPandora = p.pandora; s.Start(p.mode); s.pendingArt.data = Cover(p.cover); s.pendingArt.w = s.pendingArt.h = 448; if (getenv("NOCOVER")) { static GuiImageData old(tab_home_png); s.pendingArt.data = NULL; s.SetFallback(new GuiImage(&old)); } // (tim73: a picture in the panel must not show)
 		strcpy(s.pendingTitle, p.t); strcpy(s.pendingArtist, p.a); strcpy(s.pendingAlbum, p.l); strcpy(s.pendingYear, p.y); s.pendingReady = true;
 		int n0 = simFrame; char nm[64];
 		for (int i = 0; i < frames; i++, simFrame++) { sim_clear(0, 0, 0); s.Draw();

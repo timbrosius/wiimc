@@ -31,6 +31,7 @@ static inline int puih_usleep(unsigned us) { return usleep((useconds_t)(us / pui
 #define diff_usec(a, b) ((uint64_t)(((b) - (a)) / 1000ull))
 #define diff_ticks(a, b) ((b) - (a))
 #define ticks_to_secs(t) ((uint64_t)((t) / 1000000000ull))
+#define secs_to_ticks(s) ((uint64_t)(s) * 1000000000ull)
 #define ticks_to_millisecs(t) ((uint64_t)((t) / 1000000ull))
 #define ATTRIBUTE_ALIGN(n)
 #ifdef __cplusplus

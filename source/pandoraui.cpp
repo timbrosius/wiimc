@@ -682,6 +682,8 @@ typedef struct
 	char song[1100];   // its file on the card
 	char cover[1100];  // its cover on the card
 	int songState, coverState;
+	int coverRounds;   // tim73: rounds of trying to get the cover that failed
+	u64 coverAgain;    // and when the next one may start
 	int songRounds;    // rounds of trying to download the song that failed
 	u32 partial;       // (tim59) how much of it those rounds brought: the next one goes on from there
 	float seconds;     // how long the song's download took
@@ -697,6 +699,7 @@ static volatile int pfAbort = 0;
 // and kept for its channel, if that takes no longer than this; otherwise it is thrown away as before (on Jan 1
 // 24 songs were, 51 MB, one of them at 4846 of 4873 kB)
 #define FINISH_SECS 90
+#define COVER_ROUNDS 8 // tim73: a cover that did not arrive is asked for again, every 20 s at first, up to this often
 static volatile int pfInSong = 0;         // FetchSong is running
 static volatile u32 pfFinishBy = 0;       // the second by which that song has to be there; 0 = nothing of the kind
 void PandoraFinishCheck() // (link watch, every few seconds; FetchSong between two tries)
@@ -1300,8 +1303,16 @@ static void *PrefetchThread(void *arg)
 			if(pfSlots[i].token[0] && !wanted)
 				memset(&pfSlots[i], 0, sizeof(PfSlot));
 		}
-		for(int pass = 0; pass < 2 * n && job < 0; pass++)
+		int there = 0; // tim73: songs ahead that are on the card
+		for(int i = 1; i < n; i++)
 		{
+			PfSlot *sl = FindSlot(plan[i].trackToken);
+			if(sl && sl->songState == PF_DONE && strcmp(plan[i].trackToken, plan[0].trackToken) != 0)
+				there++;
+		}
+		for(int round = 0, pass = 0; round < 2 && job < 0; pass + 1 < 2 * n ? pass++ : (pass = 0, round++))
+		{
+			// (round 1: what is left when everything else is there: covers that failed before)
 			// order: the due song (when the player is waiting for it), the playing song's cover,
 			// then each song ahead followed by its cover
 			int i = pass == 0 ? 1 : pass == 1 ? 0 : pass / 2;
@@ -1335,6 +1346,10 @@ static void *PrefetchThread(void *arg)
 			if(cover)
 			{
 				if(s->coverState != PF_NONE || (!isPlaying && s->songState != PF_DONE))
+					continue;
+				// tim73: a cover that failed: after a while, and the songs come first. The one playing
+				// needs only two of them on the card: it is looked at now
+				if(s->coverRounds && ((s64)(gettime() - s->coverAgain) < 0 || (round == 0 && (!isPlaying || there < 2))))
 					continue;
 				if(isPlaying)
 				{
@@ -1407,7 +1422,18 @@ static void *PrefetchThread(void *arg)
 		if(gen == pfGen && strcmp(slot->token, plan[job].trackToken) == 0)
 		{
 			if(jobCover)
-				slot->coverState = ok ? PF_DONE : PF_FAILED;
+			{
+				// tim73: it was given up after one round (two tries), and the song went without its
+				// cover for good. Now it is asked for again while the song is waiting or playing.
+				if(!ok && !aborted)
+				{
+					slot->coverRounds++;
+					slot->coverAgain = gettime() + secs_to_ticks(slot->coverRounds < 4 ? 20 : 60);
+				}
+				slot->coverState = ok ? PF_DONE : slot->coverRounds >= COVER_ROUNDS ? PF_FAILED : PF_NONE;
+				if(!ok)
+					slot->cover[0] = 0;
+			}
 			else if(ok)
 			{
 				slot->songState = PF_DONE;
@@ -1651,7 +1677,8 @@ static int LoadKeptIn(const char *token, PandoraSong *kept, int max) // call wit
 			snprintf(slot->token, sizeof(slot->token), "%s", track);
 			snprintf(slot->song, sizeof(slot->song), "%s", song);
 			slot->songState = PF_DONE;
-			if(strcmp(cover, "-") != 0 && stat(cover, &sb) == 0)
+			// (tim73: tim55 to tim72 could save the station's picture here; then the cover is fetched)
+			if(strcmp(cover, "-") != 0 && !strstr(cover, "/pandora_art/") && stat(cover, &sb) == 0)
 			{
 				snprintf(slot->cover, sizeof(slot->cover), "%s", cover);
 				slot->coverState = PF_DONE;
@@ -2152,30 +2179,25 @@ static void WaitForFirst(const PandoraSong *s, char *out, size_t size)
 	}
 }
 
-// For the screensaver: the cover of s on the card. 1 = ready (path in out), 0 = not yet, -1 = there is none
-// (tim55: a song without a cover, or whose cover could not be fetched, gets its station's picture)
+// The cover of s on the card. 1 = ready (path in out), 0 = not yet, -1 = there is none.
+// tim73: only ever the song's own. From tim55 a song without one got its station's picture. That is
+// the cover of another album, and looked like the wrong cover (Tim, Jan 1: Rumours for a song by
+// Blue Oyster Cult).
 int PandoraCoverFile(const PandoraSong *s, char *out, int size)
 {
 	out[0] = 0;
-	if(!s || pfLock == LWP_MUTEX_NULL)
+	if(!s || pfLock == LWP_MUTEX_NULL || !s->coverArt[0])
 		return -1;
-	if(!s->coverArt[0])
-		return PandoraArtFile(s->stationToken, out, size) ? 1 : -1;
 	LWP_MutexLock(pfLock);
 	PfSlot *slot = FindSlot(s->trackToken);
 	int st = slot ? slot->coverState : PF_NONE;
 	if(st == PF_DONE)
 		snprintf(out, size, "%s", slot->cover);
 	LWP_MutexUnlock(pfLock);
-	if(st != PF_DONE)
-	{
-		PlayedCover(s->trackToken, out, size); // tim59: a song played again
-		if(out[0])
-			return 1;
-	}
-	if(st == PF_FAILED)
-		return PandoraArtFile(s->stationToken, out, size) ? 1 : -1;
-	return st == PF_DONE ? 1 : 0;
+	if(st == PF_DONE)
+		return 1;
+	PlayedCover(s->trackToken, out, size); // tim59: a song played again
+	return out[0] ? 1 : st == PF_FAILED ? -1 : 0;
 }
 
 // tim46: remembers where the current song's cover is, before its slot is given up

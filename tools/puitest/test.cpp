@@ -25,6 +25,7 @@ static bool Noted(const char *part) { bool y = false; pthread_mutex_lock(&nm); f
 // ---- knobs
 static void Wait0(double secs) { for (double t = 0; t < secs; t += 0.1) usleep(100000); }
 static double listDelay = 0.5, rate = 1e6, stallFrom = -1; static int listCalls = 0, linkDown = 0; static volatile bool dead = false; static volatile double deadList = 25; static const unsigned SIZE = 2300000;
+static volatile int coverMode = -1; static std::set<std::string> coverAsked; // case 15: -1 no covers, 0 they come, 1 the first round (two tries) of each fails, 2 none comes
 extern "C" {
 volatile int http_cancel = 0;
 int PandoraLogin(const char *, const char *) { return 0; } int PandoraLoggedIn(void) { return 1; } void PandoraLogout(void) {}
@@ -39,7 +40,7 @@ void PandoraRememberStation(char *recent, int max, const char *token) { char o[1
 	char *save = NULL; for (char *k = strtok_r(o, ",", &save); k; k = strtok_r(NULL, ",", &save)) if (strcmp(k, token)) n += snprintf(recent + n, max - n, ",%s", k); }
 int PandoraGetPlaylist(const char *st, PandoraSong **songs) { static int serial = 0; listCalls++; if (dead) { for (double t = 0; t < deadList; t += 0.1) usleep(100000); return -1; } for (double t = 0; t < listDelay; t += 0.05) usleep(50000);
 	PandoraSong *s = (PandoraSong *)calloc(4, sizeof *s); for (int i = 0; i < 4; i++) { int k = __sync_add_and_fetch(&serial, 1); snprintf(s[i].trackToken, sizeof s[i].trackToken, "%s-%d", st, k);
-		snprintf(s[i].audioUrl, sizeof s[i].audioUrl, "http://x/%d", k); strcpy(s[i].format, "mp3"); s[i].length = 180; s[i].bitrate = 128; strcpy(s[i].stationToken, st); snprintf(s[i].title, sizeof s[i].title, "Song %d", k); strcpy(s[i].artist, "Artist"); }
+		snprintf(s[i].audioUrl, sizeof s[i].audioUrl, "http://x/%d", k); strcpy(s[i].format, "mp3"); s[i].length = 180; s[i].bitrate = 128; strcpy(s[i].stationToken, st); snprintf(s[i].title, sizeof s[i].title, "Song %d", k); strcpy(s[i].artist, "Artist"); if (coverMode >= 0) snprintf(s[i].coverArt, sizeof s[i].coverArt, "http://c/%d", k); }
 	*songs = s; return 4; }
 int PandoraRate(const PandoraSong *, int) { return 0; } int PandoraGetSeedArt(const char *, char *c, int, char *a, int) { c[0] = a[0] = 0; return -1; }
 long PandoraClockOffset(void) { return 0; } void PandoraSetTries(int) {} const char *PandoraError(void) { return "stand-in error"; } int PandoraErrorCode(void) { return -1; }
@@ -50,6 +51,7 @@ struct Flight { ~Flight() { inFlight = -1; } };
 int http_download_part_live(const char *url, FILE *f, u32 from, u32 *total, volatile int *abort, volatile u32 *lh, volatile u32 *lt)
 {
 	Flight flight;
+	if (!strncmp(url, "http://c/", 9)) { *total = 0; usleep(300000); bool a = coverAsked.count(url), b = coverAsked.count(std::string(url) + "b"); coverAsked.insert(a ? std::string(url) + "b" : url); if (coverMode == 2 || (coverMode == 1 && !b)) return -1; fputs(url, f); *total = strlen(url); return *total; }
 	if (strncmp(url, "http://x/", 9)) { *total = 0; return -1; }
 	if (dead) { *total = 0; for (int i = 0; i < 80 && !(abort && *abort); i++) usleep(100000); return -1; }
 	*total = SIZE; if (lt) *lt = SIZE; if (lh) *lh = from; fseek(f, from, SEEK_SET); static char z[32768]; u32 got = from;
@@ -153,6 +155,31 @@ static void Case14()
 }
 // after a restart of WiiMC: a run of its own, after one of case 14
 static void Case14b() { int total; nStations = 24; dead = false; rate = 1e6; WiiSettings.pandoraShuffleAll = 2; PandoraListStart(true); Wait(8); int on = PandoraPickCount(&total); Check(on == 2 && total > 2, F("after a restart %d of %d are chosen", on, total)); }
+// tim73: the cover that is shown belongs to the song
+static void Case15()
+{
+	printf("\n15. Covers: each song's own, or none\n");
+	double took; bool canc; nStations = 24; dead = false; rate = 1e6; coverMode = 0; PandoraListStart(true); Wait(6); quietLog = true; WiiSettings.pandoraShuffleSongs = 3; WiiSettings.pandoraShuffle = 1; WiiSettings.pandoraShuffleAll = 0; PandoraShuffleSwitched();
+	system("mkdir -p /tmp/puih_app/pandora_art"); Start("SA", "A Radio", -1, &took, &canc);
+	const char *say[3] = {"all come", "the first round of each fails", "none comes"};
+	for (int mode = 0; mode < 3; mode++)
+	{
+		coverMode = mode; int own = 0, other = 0, none = 0, songs = 24;
+		if (mode == 2) { system("rm -rf /tmp/puih_app/pandora_cache/st_*"); }
+		for (int i = 0; i < songs + (mode == 2 ? 16 : 0); i++)
+		{
+			PandoraAdvance(); Wait(100); PandoraSong s; if (!PandoraSongInfo(loadedFile, &s)) { other++; continue; } if (i >= songs) continue;
+			char f[1100], b[100] = ""; int st = PandoraCoverFile(&s, f, sizeof f); if (st != 1) { none++; continue; } FILE *g = fopen(f, "r"); if (g) { fgets(b, sizeof b, g); fclose(g); } char want[100]; snprintf(want, sizeof want, "http://c/%s", s.title + 5); if (!strcmp(b, want)) own++; else { other++; printf("      %s shows %s (%s)\n", s.title, b, f); }
+		}
+		printf("    %s: %d songs, %d with their own cover, %d without, %d wrong\n", say[mode], songs, own, none, other); Check(!other && (mode == 2 || none <= 1), mode == 2 ? "never another one's" : "every song has its own");
+	}
+	// a list on the card from an older build, with the station's picture as a song's cover
+	coverMode = 0; WiiSettings.pandoraShuffle = 0; PandoraShuffleSwitched(); system("echo station > /tmp/puih_app/pandora_art/SH_1.jpg; head -c 2300000 /dev/zero > /tmp/puih_app/pandora_cache/p99001.mp3; cp /tmp/puih_app/pandora_cache/p99001.mp3 /tmp/puih_app/pandora_cache/p99002.mp3");
+	FILE *g = fopen("/tmp/puih_app/pandora_cache/st_SH.txt", "w"); fprintf(g, "station\tSH\n"); for (int i = 1; i < 3; i++) fprintf(g, "song\t/tmp/puih_app/pandora_cache/p9900%d.mp3\t/tmp/puih_app/pandora_art/SH_1.jpg\tSH-9%d\tmp3\t128\t180\thttp://c/9%d\tArtist\tAlbum\tSong 9%d\tSH\n", i, i, i, i); fclose(g);
+	Start("SH", "H Radio", -1, &took, &canc); Wait(60); PandoraSong s; char f[1100] = "", b[100] = ""; bool is = PandoraSongInfo(loadedFile, &s); int st = PandoraCoverFile(&s, f, sizeof f); g = fopen(f, "r"); if (g) { fgets(b, sizeof b, g); fclose(g); }
+	printf("    from the old list: %s, cover %s\n", s.title, b); Check(is && st == 1 && !strncmp(s.title, "Song 9", 6) && !strcmp(b, (std::string("http://c/") + (s.title + 5)).c_str()), "a station's picture saved by an older build is replaced by the cover");
+	quietLog = false; coverMode = -1;
+}
 int main(int argc, char **argv)
 {
 	setvbuf(stdout, NULL, _IOLBF, 0); T0 = gettime();
@@ -161,6 +188,7 @@ int main(int argc, char **argv)
 	PandoraListStart(false); char err[200]; for (int i = 0; i < 100 && PandoraListState(err, sizeof err) != PANDORA_LIST_READY; i++) usleep(100000);
 	Check(PandoraListState(err, sizeof err) == PANDORA_LIST_READY, "station list read"); Wait(4);
 	double took; bool canc;
+	if (argc > 1 && !strcmp(argv[1], "15")) { Case15(); printf("\n%s\n", fails ? "FAILED" : "ALL OK"); ExitRequested = true; return fails != 0; }
 	if (argc > 1 && !strncmp(argv[1], "14", 2)) { if (argv[1][2]) Case14b(); else Case14(); printf("\n%s\n", fails ? "FAILED" : "ALL OK"); ExitRequested = true; return fails != 0; }
 	if (argc > 1 && !strcmp(argv[1], "13")) { Case13(); printf("\n%s\n", fails ? "FAILED" : "ALL OK"); ExitRequested = true; return fails != 0; }
 
@@ -253,5 +281,6 @@ int main(int argc, char **argv)
 	Check(PandoraListState(err, sizeof err) == PANDORA_LIST_READY && listAsks - a0 == 3 && tries >= 2, "the third round gets the stations, by itself"); printf("    after %.0f s\n", Now() - t0); }
 	Case13();
 	Case14();
+	Case15();
 	printf("\n%s\n", fails ? "FAILED" : "ALL OK"); ExitRequested = true; return fails != 0;
 }
